@@ -1,0 +1,89 @@
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+from streamlit.testing.v1 import AppTest
+
+from app.application import inventory
+from app.infrastructure.database.models import Opportunity
+
+SCRIPT = Path(__file__).resolve().parents[2] / "app" / "dashboard" / "streamlit_app.py"
+
+
+@pytest.fixture
+def panel(engine: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch) -> AppTest:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    return AppTest.from_file(str(SCRIPT), default_timeout=30)
+
+
+def _click(panel: AppTest, text: str) -> None:
+    next(b for b in panel.button if b.label == text).click().run()
+    assert not panel.exception
+    assert not panel.error, panel.error[0].value
+
+
+def test_empty_panel_shows_simulation_mode(panel: AppTest) -> None:
+    panel.run()
+    assert not panel.exception
+    assert "Modo simulación" in panel.warning[0].value
+
+
+def test_outdated_database_is_explained(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'vacia.db'}")
+    panel = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
+    assert not panel.exception and "init_db.py" in panel.error[0].value
+
+
+def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> None:
+    panel.run()
+    _click(panel, "Cargar datos de esta fuente")
+    variant_box = panel.selectbox(key="calc_variant")
+    demo = next(o for o in variant_box.options if "DEMO-001" in o)
+    variant_box.select(demo)
+
+    panel.text_input(key="calc_price").input("ciento veinte")
+    next(b for b in panel.button if b.label == "Calcular").click().run()
+    assert "Precio de compra" in panel.error[0].value
+
+    panel.text_input(key="calc_price").input("120,00")
+    panel.text_input(key="calc_fee").input("8,5")
+    panel.text_input(key="calc_outbound").input("7")
+    _click(panel, "Calcular")
+    opportunity = session.scalar(select(Opportunity))
+    assert opportunity.estimated_acquisition_cost_minor == 12000
+    assert any("DATOS FICTICIOS" in t.value for t in panel.text)
+
+    panel.selectbox(key="purchase_variant").select(demo)
+    panel.text_input(key="purchase_price").input("120")
+    panel.selectbox(key="purchase_status").select("Recibida")
+    _click(panel, "Guardar compra")
+    panel.text_input(key="sale_gross").input("180")
+    _click(panel, "Guardar venta")
+    panel.selectbox(key="sale_action_1").select("Completada").run()
+    panel.text_input(key="gross_sale_minor_1").input("175,50")
+    _click(panel, "Guardar cambio")
+    _click(panel, "Guardar cambio")  # la primera opción pasa a ser marcarla como cobrada
+    (sale,) = inventory.list_sales(session, simulation=True)
+    assert inventory.sale_realized_profit(sale) == 5550
+    assert "55.50 EUR" in {m.value for m in panel.metric}
+
+
+def test_real_purchase_closes_the_opportunity(
+    panel: AppTest, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SIMULATION_MODE", "false")
+    panel.run()
+    assert "Modo real" in panel.info[0].value
+    _click(panel, "Cargar datos de esta fuente")
+    demo = next(o for o in panel.selectbox(key="calc_variant").options if "DEMO-001" in o)
+    panel.selectbox(key="calc_variant").select(demo)
+    for key, value in (("calc_price", "120"), ("calc_fee", "10"), ("calc_outbound", "7")):
+        panel.text_input(key=key).input(value)
+    _click(panel, "Calcular")
+    panel.selectbox(key="purchase_variant").select(demo)
+    panel.text_input(key="purchase_price").input("120")
+    panel.selectbox(key="purchase_status").select("Pedida")
+    _click(panel, "Guardar compra")
+    assert session.scalar(select(Opportunity)).status == "purchased"
+    assert len(inventory.list_purchases(session, simulation=False)) == 1

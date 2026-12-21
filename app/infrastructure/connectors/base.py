@@ -1,0 +1,94 @@
+"""Contrato común de las fuentes de mercado.
+
+Un conector solo lee datos autorizados y los devuelve normalizados
+(``ObservationInput``). No guarda nada, no puntúa y no compra.
+"""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from app.domain.models import ObservationInput, SourceType
+
+
+class ConnectorError(RuntimeError):
+    """Fallo esperado de una fuente (red, formato, permisos...)."""
+
+
+class RateLimitError(ConnectorError):
+    """La fuente pide esperar antes de la siguiente consulta."""
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorInfo:
+    """Identidad y permisos de una fuente.
+
+    ``permission_verified`` debe ser ``True`` solo si se han revisado las
+    condiciones de uso; con ``False`` el conector no se ejecuta.
+    """
+
+    key: str
+    source_name: str
+    source_type: SourceType
+    access_method: str
+    permission_verified: bool
+    permission_note: str
+    min_interval: timedelta
+    terms_url: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Availability:
+    available: bool
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class FetchScope:
+    """Alcance de una consulta. ``skus=None`` significa sin filtro de SKU."""
+
+    skus: frozenset[str] | None = None
+    since: datetime | None = None
+    limit: int = 500
+
+    def __post_init__(self) -> None:
+        if self.limit < 1:
+            raise ValueError("limit debe ser al menos 1")
+
+    def includes(self, observation: ObservationInput) -> bool:
+        return (self.skus is None or observation.sku in self.skus) and (
+            self.since is None or observation.observed_at >= self.since
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RowError:
+    row_number: int  # posición en el origen (en CSV, línea del archivo; la cabecera es la 1)
+    reasons: tuple[str, ...]
+
+
+@dataclass(slots=True)
+class FetchResult:
+    """Observaciones normalizadas y filas rechazadas, sin descartes silenciosos."""
+
+    rows: list[tuple[int, ObservationInput]] = field(default_factory=list)
+    errors: list[RowError] = field(default_factory=list)
+
+
+class MarketConnector(ABC):
+    """Interfaz que implementa toda fuente de mercado."""
+
+    @property
+    @abstractmethod
+    def info(self) -> ConnectorInfo:
+        """Identificador, permisos, método de acceso y límite de frecuencia."""
+
+    @abstractmethod
+    def availability(self) -> Availability:
+        """Indica si puede consultarse ahora. No debe lanzar excepciones."""
+
+    @abstractmethod
+    def fetch(self, scope: FetchScope) -> FetchResult:
+        """Obtiene observaciones dentro del alcance o lanza ``ConnectorError``."""

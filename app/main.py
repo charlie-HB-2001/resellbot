@@ -3,10 +3,29 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
+from app.api.routes import connectors, drops, inventory, opportunities, products
+from app.application.errors import ApplicationError, ConflictError, NotFoundError
 from app.config import get_settings
+from app.infrastructure.database.session import create_db_engine, create_session_factory
+from app.infrastructure.telegram.client import build_notifier
+
+
+def _status_code(exc: ApplicationError) -> int:
+    if isinstance(exc, NotFoundError):
+        return 404
+    if isinstance(exc, ConflictError):
+        return 409
+    return 422
+
+
+def _application_error(_request: Request, exc: ApplicationError) -> JSONResponse:
+    return JSONResponse(status_code=_status_code(exc), content={"detail": str(exc)})
 
 
 def create_app() -> FastAPI:
@@ -14,7 +33,19 @@ def create_app() -> FastAPI:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
 
-    app = FastAPI(title="ResellBot", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = create_db_engine(settings.database_url)
+        app.state.session_factory = create_session_factory(engine)
+        yield
+        engine.dispose()
+
+    app = FastAPI(title="ResellBot", version="0.2.0", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.notifier = build_notifier(settings)
+    app.add_exception_handler(ApplicationError, _application_error)
+    for module in (products, drops, opportunities, inventory, connectors):
+        app.include_router(module.router)
 
     @app.get("/health")
     def health() -> dict[str, object]:

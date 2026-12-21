@@ -1,0 +1,295 @@
+"""Contratos de entrada y salida de la API.
+
+Los importes son enteros en céntimos (``*_minor``) y las fechas exigen zona
+horaria. Los campos desconocidos se rechazan para detectar erratas.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from app.domain.models import (
+    Category,
+    Condition,
+    OpportunityStatus,
+    PurchaseStatus,
+    ReleaseStatus,
+    SaleStatus,
+    SourceType,
+)
+from app.domain.money import BASE_CURRENCY
+
+MAX_AMOUNT_MINOR = 100_000_000_00
+Amount = Annotated[int, Field(strict=True, ge=0, le=MAX_AMOUNT_MINOR)]
+Quantity = Annotated[int, Field(strict=True, ge=1, le=10_000)]
+
+
+class In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Out(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProductCreate(In):
+    brand: str = Field(max_length=100)
+    name: str = Field(max_length=200)
+    category: Category | None = None
+    description: str | None = None
+
+
+class ProductUpdate(In):
+    brand: str | None = Field(default=None, max_length=100)
+    name: str | None = Field(default=None, max_length=200)
+    category: Category | None = None
+    description: str | None = None
+
+
+class VariantCreate(In):
+    size: str = Field(max_length=32)
+    sku: str | None = Field(default=None, max_length=64)
+    colorway: str | None = Field(default=None, max_length=100)
+    region: str | None = Field(default=None, max_length=32)
+
+
+class VariantOut(Out):
+    id: int
+    product_id: int
+    size: str
+    sku: str | None
+    colorway: str | None
+    region: str | None
+
+
+class ProductOut(Out):
+    id: int
+    brand: str
+    name: str
+    category: str | None
+    description: str | None
+    created_at: AwareDatetime
+    updated_at: AwareDatetime
+    variants: list[VariantOut]
+
+
+class SourceCreate(In):
+    name: str = Field(max_length=100)
+    source_type: SourceType
+    access_method: str | None = Field(default=None, max_length=200)
+    terms_url: str | None = Field(default=None, max_length=500)
+
+
+class SourceOut(Out):
+    id: int
+    name: str
+    source_type: str
+    access_method: str | None
+    terms_url: str | None
+    enabled: bool
+    last_success_at: AwareDatetime | None
+    last_error_at: AwareDatetime | None
+    last_error_message: str | None
+
+
+class DropCreate(In):
+    product_id: int
+    source_id: int
+    release_at: AwareDatetime | None = None
+    release_status: ReleaseStatus = ReleaseStatus.RUMOR
+    retail_price_minor: Amount | None = None
+    currency: str = BASE_CURRENCY
+    official_url: str | None = Field(default=None, max_length=500)
+    last_verified_at: AwareDatetime | None = None
+    notes: str | None = None
+
+
+class DropUpdate(In):
+    source_id: int | None = None
+    release_at: AwareDatetime | None = None
+    release_status: ReleaseStatus | None = None
+    retail_price_minor: Amount | None = None
+    currency: str | None = None
+    official_url: str | None = Field(default=None, max_length=500)
+    last_verified_at: AwareDatetime | None = None
+    notes: str | None = None
+
+
+class DropOut(Out):
+    id: int
+    product_id: int
+    source_id: int
+    release_at: AwareDatetime | None
+    release_status: str
+    is_confirmed: bool
+    retail_price_minor: int | None
+    currency: str
+    official_url: str | None
+    last_verified_at: AwareDatetime | None
+    notes: str | None
+
+
+class OpportunityCalculate(In):
+    """Los costes de venta principales son obligatorios: no se inventan comisiones."""
+
+    variant_id: int
+    condition: Condition = Condition.NEW
+    purchase_price_minor: Amount
+    inbound_shipping_minor: Amount = 0
+    taxes_minor: Amount = 0
+    other_acquisition_costs_minor: Amount = 0
+    fee_basis_points: int = Field(strict=True, ge=0, le=10_000, description="850 = 8,5 %")
+    fixed_fee_minor: Amount = 0
+    outbound_shipping_minor: Amount
+    other_selling_costs_minor: Amount = 0
+
+
+class OpportunityStatusUpdate(In):
+    status: OpportunityStatus
+
+
+class OpportunityOut(Out):
+    id: int
+    variant_id: int
+    calculated_at: AwareDatetime
+    currency: str
+    estimated_sale_price_minor: int
+    estimated_fees_minor: int
+    estimated_shipping_minor: int
+    estimated_other_costs_minor: int
+    estimated_acquisition_cost_minor: int
+    estimated_profit_minor: int
+    estimated_roi_basis_points: int
+    score: int | None
+    confidence: str | None
+    status: str
+    calculation_version: str
+    explanation: str | None
+    uses_demo_data: bool
+    alerted_at: AwareDatetime | None
+
+
+class OpportunityCalculated(BaseModel):
+    opportunity: OpportunityOut
+    alert: str
+
+
+class PurchaseCreate(In):
+    variant_id: int
+    quantity: Quantity
+    unit_purchase_price_minor: Amount
+    currency: str = BASE_CURRENCY
+    status: PurchaseStatus = PurchaseStatus.PLANNED
+    purchase_at: AwareDatetime | None = None
+    retailer: str | None = Field(default=None, max_length=100)
+    order_reference: str | None = Field(default=None, max_length=100)
+    inbound_shipping_minor: Amount = 0
+    taxes_minor: Amount = 0
+    other_costs_minor: Amount = 0
+    condition: Condition = Condition.NEW
+    opportunity_id: int | None = None
+
+
+class PurchaseStatusUpdate(In):
+    status: PurchaseStatus
+    condition: Condition = Condition.NEW
+
+
+class PurchaseOut(Out):
+    id: int
+    variant_id: int
+    quantity: int
+    unit_purchase_price_minor: int
+    currency: str
+    purchase_at: AwareDatetime | None
+    retailer: str | None
+    order_reference: str | None
+    inbound_shipping_minor: int
+    taxes_minor: int
+    other_costs_minor: int
+    status: str
+    is_simulated: bool
+
+
+class LotOut(Out):
+    id: int
+    purchase_id: int
+    variant_id: int
+    quantity_acquired: int
+    quantity_available: int
+    unit_cost_basis_minor: int
+    currency: str
+    condition: str
+
+
+class SaleCreate(In):
+    """Los importes son totales de la venta, no por unidad."""
+
+    inventory_lot_id: int
+    quantity: Quantity
+    gross_sale_minor: Amount
+    status: SaleStatus = SaleStatus.LISTED
+    platform_fee_minor: Amount = 0
+    outbound_shipping_minor: Amount = 0
+    other_costs_minor: Amount = 0
+    sold_at: AwareDatetime | None = None
+    settled_at: AwareDatetime | None = None
+    marketplace: str | None = Field(default=None, max_length=100)
+    sale_reference: str | None = Field(default=None, max_length=100)
+
+
+class SaleUpdate(In):
+    status: SaleStatus | None = None
+    gross_sale_minor: Amount | None = None
+    platform_fee_minor: Amount | None = None
+    outbound_shipping_minor: Amount | None = None
+    refund_minor: Amount | None = None
+    other_costs_minor: Amount | None = None
+    sold_at: AwareDatetime | None = None
+    settled_at: AwareDatetime | None = None
+    marketplace: str | None = Field(default=None, max_length=100)
+    sale_reference: str | None = Field(default=None, max_length=100)
+    restock: bool = False
+
+
+class SaleOut(Out):
+    id: int
+    inventory_lot_id: int
+    quantity: int
+    gross_sale_minor: int
+    platform_fee_minor: int
+    outbound_shipping_minor: int
+    refund_minor: int
+    other_costs_minor: int
+    currency: str
+    sold_at: AwareDatetime | None
+    settled_at: AwareDatetime | None
+    status: str
+    marketplace: str | None
+    sale_reference: str | None
+    realized_profit_minor: int | None = Field(
+        default=None, description="Solo si la venta está completada y liquidada"
+    )
+
+
+class CurrencySummaryOut(Out):
+    currency: str
+    units_in_stock: int
+    stock_cost_minor: int
+    realized_revenue_minor: int
+    realized_profit_minor: int
+    unsettled_sales: int
+    refunded_net_minor: int
+
+
+class InventorySummaryOut(BaseModel):
+    simulation_mode: bool
+    totals: list[CurrencySummaryOut]
+
+
+class ConnectorRunOut(Out):
+    key: str
+    status: str
+    message: str

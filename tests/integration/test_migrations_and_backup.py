@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect, select
+from sqlalchemy import inspect, select, text
 
 from app.infrastructure.database.backup import (
     BackupError,
@@ -68,3 +68,31 @@ def test_restore_never_overwrites_by_default(tmp_path: Path) -> None:
 def test_backup_rejects_non_file_databases() -> None:
     with pytest.raises(BackupError):
         sqlite_path_from_url("sqlite:///:memory:")
+
+
+def test_upgrade_and_downgrade_keep_existing_purchases(tmp_path: Path) -> None:
+    db_url = f"sqlite:///{tmp_path / 'live.db'}"
+    config = _alembic_config(db_url)
+    command.upgrade(config, "0001")
+    engine = create_db_engine(db_url)
+    with engine.begin() as connection:
+        for statement in (
+            "INSERT INTO products (id, brand, name, created_at, updated_at) "
+            "VALUES (1, 'Marca', 'Modelo', '2026-01-01', '2026-01-01')",
+            "INSERT INTO variants (id, product_id, size) VALUES (1, 1, 'EU 42')",
+            "INSERT INTO purchases (id, variant_id, quantity, unit_purchase_price_minor, "
+            "currency, inbound_shipping_minor, taxes_minor, other_costs_minor, status) "
+            "VALUES (1, 1, 1, 100, 'EUR', 0, 0, 0, 'received')",
+            "INSERT INTO inventory_lots (id, purchase_id, variant_id, quantity_acquired, "
+            "quantity_available, unit_cost_basis_minor, currency, condition, created_at) "
+            "VALUES (1, 1, 1, 1, 1, 100, 'EUR', 'new', '2026-01-01')",
+        ):
+            connection.execute(text(statement))
+    command.upgrade(config, "head")
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT is_simulated FROM purchases")) == 0
+    command.downgrade(config, "0001")
+    with engine.connect() as connection:
+        assert connection.scalar(text("SELECT count(*) FROM purchases")) == 1
+        assert connection.scalar(text("SELECT count(*) FROM inventory_lots")) == 1
+    engine.dispose()

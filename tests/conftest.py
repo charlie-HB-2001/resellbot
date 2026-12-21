@@ -13,6 +13,7 @@ CONFIG_VARS = (
     "APP_TIMEZONE",
     "LOG_LEVEL",
     "SIMULATION_MODE",
+    "ALERT_MIN_SCORE",
 )
 
 

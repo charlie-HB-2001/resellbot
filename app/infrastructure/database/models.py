@@ -25,6 +25,7 @@ from sqlalchemy import (
     String,
     Text,
     event,
+    false,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
@@ -245,8 +246,23 @@ class Opportunity(Base):
     status: Mapped[str] = mapped_column(String(20), default=OpportunityStatus.WATCH.value)
     calculation_version: Mapped[str] = mapped_column(String(32))
     explanation: Mapped[str | None] = mapped_column(Text)
+    # JSON con todos los datos de entrada: permite reproducir el cálculo.
+    calculation_inputs: Mapped[str | None] = mapped_column(Text)
+    uses_demo_data: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    alerted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     variant: Mapped[Variant] = relationship(back_populates="opportunities")
+
+    @property
+    def estimated_acquisition_cost_minor(self) -> int:
+        """Coste de adquisición implícito en las cifras guardadas."""
+        return (
+            self.estimated_sale_price_minor
+            - self.estimated_fees_minor
+            - self.estimated_shipping_minor
+            - self.estimated_other_costs_minor
+            - self.estimated_profit_minor
+        )
 
 
 class Purchase(Base):
@@ -279,6 +295,8 @@ class Purchase(Base):
     taxes_minor: Mapped[int] = mapped_column(BigInteger, default=0)
     other_costs_minor: Mapped[int] = mapped_column(BigInteger, default=0)
     status: Mapped[str] = mapped_column(String(20), default=PurchaseStatus.PLANNED.value)
+    # Registrada con SIMULATION_MODE=true: nunca se mezcla con compras reales.
+    is_simulated: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     variant: Mapped[Variant] = relationship(back_populates="purchases")
     lots: Mapped[list[InventoryLot]] = relationship(

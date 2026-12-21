@@ -1,0 +1,89 @@
+"""Conversión entre lo que escribe o lee el usuario y los valores internos.
+
+Aquí no hay fórmulas de negocio: solo formato.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time
+from zoneinfo import ZoneInfo
+
+from app.domain.money import Money, MoneyError, parse_amount
+
+LABELS = {
+    # estados de oportunidad
+    "watch": "En seguimiento",
+    "review": "Para revisar",
+    "dismissed": "Descartada",
+    "purchased": "Comprada",
+    "expired": "Sustituida",
+    # confianza
+    "low": "Baja",
+    "medium": "Media",
+    "high": "Alta",
+    # lanzamientos
+    "rumor": "Rumor",
+    "expected": "Esperado",
+    "confirmed": "Confirmado",
+    "released": "Lanzado",
+    # compras y ventas
+    "planned": "Planeada",
+    "ordered": "Pedida",
+    "shipped": "Enviada",
+    "received": "Recibida",
+    "returned": "Devuelta",
+    "cancelled": "Cancelado",
+    "listed": "Anunciada",
+    "sold_pending": "Vendida, sin completar",
+    "completed": "Completada",
+    "refunded": "Reembolsada",
+    # productos
+    "sneakers": "Zapatillas",
+    "apparel": "Ropa",
+    "collectible": "Coleccionable",
+    "other": "Otra",
+    # condición
+    "new": "Nuevo",
+    "used": "Usado",
+    "unknown": "Desconocida",
+    # fuentes
+    "official": "Oficial",
+    "marketplace": "Marketplace",
+    "manual_import": "Entrada manual",
+}
+
+
+def label(value: str | None) -> str:
+    return "Desconocido" if value is None else LABELS.get(value, value)
+
+
+def money(amount_minor: int | None, currency: str) -> str:
+    return "Desconocido" if amount_minor is None else str(Money(amount_minor, currency))
+
+
+def amount(text: str, name: str, currency: str = "EUR") -> int:
+    """Importe escrito por el usuario (``"12,50"``) en céntimos."""
+    if not text.strip():
+        raise MoneyError(f"{name}: escribe un importe (0 si no hay)")
+    try:
+        value = parse_amount(text, currency)
+    except MoneyError as exc:
+        raise MoneyError(f"{name}: {exc}") from exc
+    if value < 0:
+        raise MoneyError(f"{name}: no puede ser negativo")
+    return value
+
+
+def percent_to_basis_points(text: str, name: str) -> int:
+    """``"8,5"`` → 850. Un porcentaje admite dos decimales, igual que el euro."""
+    return amount(text, name)
+
+
+def local_time(value: datetime | None, timezone: ZoneInfo) -> str:
+    return "Desconocida" if value is None else f"{value.astimezone(timezone):%d/%m/%Y %H:%M}"
+
+
+def local_to_utc(day: date | None, hour: time | None, timezone: ZoneInfo) -> datetime | None:
+    if day is None:
+        return None
+    return datetime.combine(day, hour or time(0), tzinfo=timezone).astimezone(UTC)

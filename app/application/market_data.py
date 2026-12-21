@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.domain.models import ObservationInput, ObservationType, SourceType
-from app.infrastructure.connectors.manual_csv import ParsedCsv, RowError
+from app.infrastructure.connectors.base import FetchResult, RowError
 from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
 
 
@@ -158,7 +158,7 @@ def record_observation(
     return observation
 
 
-def import_observations(session: Session, parsed: ParsedCsv) -> ImportReport:
+def import_observations(session: Session, parsed: FetchResult) -> ImportReport:
     """Guarda las filas válidas e informa de todas las rechazadas.
 
     Una fila rechazada no afecta a las demás: las comprobaciones se hacen antes

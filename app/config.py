@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     app_timezone: str = "Europe/Madrid"
     log_level: LogLevel = "INFO"
     simulation_mode: bool = True
+    alert_min_score: int = Field(default=60, ge=0, le=100)
 
     @field_validator("telegram_bot_token", "telegram_chat_id", mode="before")
     @classmethod
