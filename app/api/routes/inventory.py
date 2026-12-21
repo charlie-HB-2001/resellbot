@@ -17,13 +17,16 @@ from app.api.schemas import (
     PurchaseCreate,
     PurchaseOut,
     PurchaseStatusUpdate,
+    ResultsOut,
     SaleCorrection,
     SaleCreate,
     SaleOut,
+    SaleResultOut,
     SaleUpdate,
 )
 from app.application import inventory
 from app.application.history import list_changes
+from app.application.results import compare_results
 from app.domain.models import RecordType
 from app.infrastructure.database.models import Sale
 
@@ -120,6 +123,29 @@ def inventory_summary(session: SessionDep, simulation: SimulationDep) -> Invento
 @router.get("/sales")
 def list_sales(session: SessionDep, simulation: SimulationDep) -> list[SaleOut]:
     return [_sale_out(sale) for sale in inventory.list_sales(session, simulation=simulation)]
+
+
+@router.get("/sales/results")
+def sale_results(session: SessionDep, simulation: SimulationDep) -> ResultsOut:
+    """Beneficio realizado de las ventas cobradas frente al estimado al comprar."""
+    report = compare_results(session, simulation=simulation)
+    totals = ("currency", "estimated_profit_minor", "realized_profit_minor", "difference_minor")
+    counts = ("below_estimate", "without_estimate", "refunded")
+    return ResultsOut(
+        simulation_mode=simulation,
+        **{name: getattr(report, name) for name in (*totals, *counts)},
+        results=[
+            SaleResultOut(
+                sale_id=result.sale.id,
+                **{
+                    name: getattr(result, name)
+                    for name in SaleResultOut.model_fields
+                    if name != "sale_id"
+                },
+            )
+            for result in report.results
+        ],
+    )
 
 
 @router.post("/sales", status_code=201)

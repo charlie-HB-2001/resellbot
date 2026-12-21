@@ -320,10 +320,25 @@ def _link_opportunity(session: Session, purchase: Purchase, opportunity_id: int)
         raise RuleViolation("La oportunidad es de otra variante")
     if opportunity.status not in OPEN_STATUSES:
         raise ConflictError(f"La oportunidad ya está cerrada ({opportunity.status})")
-    # Una compra simulada no cierra la oportunidad: en la realidad sigue disponible.
-    if not purchase.is_simulated:
+    # Se conserva para comparar después lo estimado con lo realizado.
+    purchase.opportunity = opportunity
+    _close_opportunity(purchase)
+    session.flush()
+
+
+def _close_opportunity(purchase: Purchase) -> None:
+    """Cierra la oportunidad al pedir la compra.
+
+    Planearla no la cierra, y una compra simulada tampoco: en la realidad sigue disponible.
+    """
+    opportunity = purchase.opportunity
+    if (
+        opportunity is not None
+        and not purchase.is_simulated
+        and purchase.status in COMMITTING_STATUSES
+        and opportunity.status in OPEN_STATUSES
+    ):
         opportunity.status = OpportunityStatus.PURCHASED.value
-        session.flush()
 
 
 def _create_lots(session: Session, purchase: Purchase, condition: Condition) -> None:
@@ -394,6 +409,7 @@ def change_purchase_status(
         after={"status": status.value},
     )
     session.refresh(purchase)
+    _close_opportunity(purchase)
     _note_override(session, purchase, warnings, committing=committing)
     return purchase
 
@@ -466,11 +482,10 @@ def _reallocate_costs(session: Session, purchase: Purchase) -> None:
         lot.unit_cost_basis_minor = base
         if extra == 0:
             continue
-        listed = sum(s.quantity for s in lot.sales if s.status == S.LISTED.value)
         if lot.quantity_acquired <= extra:
             lot.unit_cost_basis_minor = base + 1
             extra -= lot.quantity_acquired
-        elif lot.quantity_available - listed >= extra:
+        elif lot.quantity_available - listed_units(lot) >= extra:
             lot.quantity_acquired -= extra
             lot.quantity_available -= extra
             session.add(
@@ -490,6 +505,11 @@ def _reallocate_costs(session: Session, purchase: Purchase) -> None:
             "El coste no se puede repartir en céntimos exactos entre unidades ya vendidas: "
             f"ajusta «otros costes» para que el total sea múltiplo de {purchase.quantity} céntimos"
         )
+
+
+def purchase_goods_cost(purchase: Purchase) -> int:
+    """Precio de las unidades, sin envío, impuestos ni otros costes."""
+    return purchase.unit_purchase_price_minor * purchase.quantity
 
 
 def list_purchases(session: Session, *, simulation: bool) -> list[Purchase]:
@@ -518,6 +538,10 @@ def list_lots(
     if only_available:
         query = query.where(InventoryLot.quantity_available > 0)
     return list(session.scalars(query.order_by(InventoryLot.id)))
+
+
+def listed_units(lot: InventoryLot) -> int:
+    return sum(sale.quantity for sale in lot.sales if sale.status == S.LISTED.value)
 
 
 def _take_stock(session: Session, lot: InventoryLot, quantity: int) -> None:

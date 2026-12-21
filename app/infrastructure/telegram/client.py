@@ -14,6 +14,7 @@ import httpx
 
 from app.application.notifications import LinkButton, NotificationError
 from app.config import Settings
+from app.domain.errors import ErrorKind
 
 API_URL = "https://api.telegram.org"
 ALLOWED_METHODS = frozenset({"sendMessage", "getUpdates"})
@@ -23,6 +24,21 @@ POLL_SECONDS = 20
 # httpx registra la URL completa (con el token) en nivel INFO.
 for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
+
+
+# 401 y 404: token no válido; 403: el chat bloqueó al bot o lo expulsó.
+_KIND_BY_STATUS = {
+    401: ErrorKind.PERMISSION,
+    403: ErrorKind.PERMISSION,
+    404: ErrorKind.PERMISSION,
+    429: ErrorKind.RATE_LIMIT,
+}
+
+
+def _rejected(what: str, status: int) -> NotificationError:
+    return NotificationError(
+        f"Telegram rechazó {what} (HTTP {status})", kind=_KIND_BY_STATUS.get(status)
+    )
 
 
 class TelegramClient:
@@ -40,7 +56,9 @@ class TelegramClient:
                 return client.post(f"{self._base}/{method}", json=payload)
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             # "from None": la excepción original puede incluir la URL con el token.
-            raise NotificationError(f"Telegram no responde ({type(exc).__name__})") from None
+            raise NotificationError(
+                f"Telegram no responde ({type(exc).__name__})", kind=ErrorKind.CONNECTION
+            ) from None
 
     def send_message(self, chat_id: str, text: str, buttons: Sequence[LinkButton] = ()) -> None:
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
@@ -53,7 +71,7 @@ class TelegramClient:
             payload.pop("reply_markup")
             response = self._call("sendMessage", payload)
         if response.status_code != httpx.codes.OK:
-            raise NotificationError(f"Telegram rechazó el mensaje (HTTP {response.status_code})")
+            raise _rejected("el mensaje", response.status_code)
 
     def get_updates(self, offset: int | None, wait_seconds: int = POLL_SECONDS) -> list[dict]:
         """Mensajes nuevos; espera hasta ``wait_seconds`` a que llegue alguno."""
@@ -62,7 +80,7 @@ class TelegramClient:
             payload["offset"] = offset
         response = self._call("getUpdates", payload, timeout=wait_seconds + TIMEOUT_SECONDS)
         if response.status_code != httpx.codes.OK:
-            raise NotificationError(f"Telegram rechazó la consulta (HTTP {response.status_code})")
+            raise _rejected("la consulta", response.status_code)
         try:
             updates = response.json()["result"]
         except (ValueError, KeyError, TypeError):

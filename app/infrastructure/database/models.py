@@ -28,6 +28,7 @@ from sqlalchemy import (
     Text,
     event,
     false,
+    text,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
@@ -134,6 +135,11 @@ class Source(Base):
     last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_error_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_error_message: Mapped[str | None] = mapped_column(Text)
+    last_error_kind: Mapped[str | None] = mapped_column(String(20))
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    # Suspendida por errores. Sin ``suspended_until`` hay que reactivarla a mano.
+    suspended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    suspended_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # Última consulta, con o sin éxito: es la que cuenta para el límite de frecuencia.
     last_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
@@ -350,10 +356,14 @@ class Purchase(Base):
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Identifica la acción que la creó: repetirla no crea otra compra.
     idempotency_key: Mapped[str | None] = mapped_column(String(64))
+    # Oportunidad con la que se decidió: permite comparar lo estimado con lo realizado.
+    # Sin ON DELETE: SQLite ya impide borrarla, y así se añade sin recrear la tabla.
+    opportunity_id: Mapped[int | None] = mapped_column(ForeignKey("opportunities.id"))
     # No se guarda: avisos de límites de la última operación, para mostrarlos.
     limit_warnings: ClassVar[tuple[str, ...]] = ()
 
     variant: Mapped[Variant] = relationship(back_populates="purchases")
+    opportunity: Mapped[Opportunity | None] = relationship()
     lots: Mapped[list[InventoryLot]] = relationship(
         back_populates="purchase", passive_deletes="all"
     )
@@ -502,6 +512,7 @@ class TaskRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     status: Mapped[str] = mapped_column(String(10))
     message: Mapped[str | None] = mapped_column(Text)
+    error_kind: Mapped[str | None] = mapped_column(String(20))
 
 
 class Notification(Base):

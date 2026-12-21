@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import streamlit as st
 
 from app.application import drops, flags, task_runner
-from app.application.connectors import effective_interval, next_allowed_run
+from app.application.connectors import (
+    effective_interval,
+    next_allowed_run,
+    resume_source,
+    suspension_reason,
+)
 from app.application.tasks import build_tasks
 from app.dashboard.common import Page, submit
 from app.dashboard.formatting import label, local_time, money
+from app.domain.capital import PROJECT_BUDGET
+from app.domain.errors import error_label
 from app.domain.models import TaskStatus
 from app.domain.money import BASE_CURRENCY
+from app.infrastructure.database.models import Source
 
 TASK_STATUS_LABELS = {
     TaskStatus.RUNNING: "En marcha",
@@ -48,10 +56,28 @@ def render(page: Page) -> None:
             "Las tareas no se ejecutan solas mientras el programador está detenido. Arráncalo en "
             "tu equipo con: python scripts/run_worker.py. Aquí puedes ejecutarlas a mano."
         )
+    _telegram_block(page)
     _tasks(page, paused)
     _sources(page)
     _errors(page)
     _limits(page)
+
+
+def _telegram_block(page: Page) -> None:
+    reason = flags.telegram_block(page.session)
+    if reason is None:
+        return
+    st.error(
+        f"{reason}. No se enviarán avisos ni se leerán comandos. Revisa el token, el chat y que "
+        "no hayas bloqueado al bot."
+    )
+    if st.button("Volver a usar Telegram", key="resume_telegram"):
+
+        def resume() -> str:
+            flags.unblock_telegram(page.session)
+            return "Telegram reactivado: se probará en el próximo envío."
+
+        submit(page.session, resume)
 
 
 def _tasks(page: Page, paused: bool) -> None:
@@ -125,7 +151,7 @@ def _sources(page: Page) -> None:
     timezone = page.settings.timezone
     connectors = {c.info.source_name.lower(): c.info for c in page.services().connectors.values()}
     minutes = page.settings.connector_intervals_minutes
-    rows = []
+    rows, now = [], datetime.now(UTC)
     for source in drops.list_sources(page.session):
         info = connectors.pop(source.name.lower(), None)
         interval = following = None
@@ -138,12 +164,15 @@ def _sources(page: Page) -> None:
         failing = source.last_error_at is not None and (
             source.last_success_at is None or source.last_error_at > source.last_success_at
         )
+        suspended = suspension_reason(source, now)
         rows.append(
             {
                 "Fuente": source.name,
                 "Tipo": label(source.source_type),
                 "Estado": "Desactivada"
                 if not source.enabled
+                else "Suspendida"
+                if suspended
                 else "Con errores"
                 if failing
                 else "Correcta"
@@ -155,12 +184,17 @@ def _sources(page: Page) -> None:
                 "Frecuencia mínima": _interval_text(interval) if interval else "—",
                 "Se puede consultar desde": local_time(following, timezone) if following else "—",
                 "Último error": source.last_error_message or "Ninguno",
+                "Tipo de error": error_label(source.last_error_kind)
+                if source.last_error_message
+                else "—",
                 "Fecha del error": local_time(source.last_error_at, timezone)
                 if source.last_error_at
                 else "—",
             }
         )
-        if failing:
+        if suspended:
+            _suspended(page, source, suspended)
+        elif failing:
             st.error(f"{source.name}: {source.last_error_message}")
     rows += [
         {
@@ -171,12 +205,24 @@ def _sources(page: Page) -> None:
             "Frecuencia mínima": _interval_text(info.min_interval),
             "Se puede consultar desde": "Ahora",
             "Último error": "Ninguno",
+            "Tipo de error": "—",
             "Fecha del error": "—",
         }
         for info in connectors.values()
     ]
     st.dataframe(rows, hide_index=True)
     st.caption("Los datos de demostración solo se cargan a mano, en «Producto».")
+
+
+def _suspended(page: Page, source: Source, reason: str) -> None:
+    st.error(f"{source.name}. {reason}")
+    if st.button(f"Reactivar {source.name}", key=f"resume_source_{source.id}"):
+
+        def resume() -> str:
+            resume_source(page.session, source.id)
+            return f"{source.name}: reactivada."
+
+        submit(page.session, resume)
 
 
 def _errors(page: Page) -> None:
@@ -191,6 +237,7 @@ def _errors(page: Page) -> None:
                 "Fecha": local_time(run.started_at, page.settings.timezone),
                 "Tarea": run.task_key,
                 "Resultado": _status_label(run.status),
+                "Tipo": error_label(run.error_kind),
                 "Error": run.message,
             }
             for run in errors
@@ -221,4 +268,12 @@ def _limits(page: Page) -> None:
         else "Sin límite",
     }
     st.dataframe([{"Límite": k, "Valor": v} for k, v in rows.items()], hide_index=True)
+    if (limits.total_budget_minor, limits.reserve_minor) == (
+        PROJECT_BUDGET.total_budget_minor,
+        PROJECT_BUDGET.reserve_minor,
+    ):
+        st.caption(
+            "Reparto del plan del proyecto. La reserva reúne 80 € de desarrollo, 70 € de reserva "
+            "y 50 € sin comprometer: quedan 300 € para compras."
+        )
     st.caption("Se cambian en el archivo .env con las variables CAPITAL__*.")

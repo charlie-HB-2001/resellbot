@@ -26,11 +26,26 @@ def sqlite_path_from_url(database_url: str) -> Path:
 
 
 def _check_integrity(path: Path) -> None:
-    with sqlite3.connect(path) as conn:
+    conn = sqlite3.connect(path)
+    try:
         result = conn.execute("PRAGMA integrity_check").fetchone()
-    conn.close()
+    except sqlite3.DatabaseError as exc:
+        raise BackupError(f"La copia {path} está dañada o no es una base SQLite") from exc
+    finally:
+        conn.close()
     if result is None or result[0] != "ok":
         raise BackupError(f"La copia {path} no supera la comprobación de integridad: {result}")
+
+
+def _check_is_resellbot(path: Path) -> None:
+    """Una base vacía o de otro programa supera la comprobación de integridad."""
+    conn = sqlite3.connect(path)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+    finally:
+        conn.close()
+    if not {"products", "purchases", "sales"} <= tables:
+        raise BackupError(f"{path} no es una copia de ResellBot")
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -60,16 +75,44 @@ def backup_database(db_path: Path, backup_dir: Path, now: datetime | None = None
 def restore_database(backup_path: Path, target_path: Path, *, overwrite: bool = False) -> Path:
     """Restaura una copia en ``target_path``.
 
-    Por seguridad no sobrescribe una base existente salvo con ``overwrite=True``.
+    Por seguridad no sobrescribe una base existente salvo con ``overwrite=True``. Aun así no la
+    borra: la aparta en ``backups/``, junto a ella, y solo cuando la copia nueva ya está lista.
     """
     if not backup_path.is_file():
         raise BackupError(f"No existe la copia {backup_path}")
     _check_integrity(backup_path)
+    _check_is_resellbot(backup_path)
     if target_path.exists() and not overwrite:
         raise BackupError(f"{target_path} ya existe; usa overwrite para reemplazarla")
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    if target_path.exists():
-        target_path.unlink()
-    _copy(backup_path, target_path)
-    _check_integrity(target_path)
+    ready = target_path.with_name(f"{target_path.name}.restaurando")
+    try:
+        ready.unlink(missing_ok=True)
+        _copy(backup_path, ready)
+        _check_integrity(ready)
+        if target_path.exists():
+            _set_aside(target_path)
+        ready.replace(target_path)
+    except OSError as exc:
+        raise BackupError(
+            f"No se pudo reemplazar {target_path} ({type(exc).__name__}). Cierra el panel, la API "
+            "y el programador, y vuelve a intentarlo"
+        ) from exc
+    finally:
+        ready.unlink(missing_ok=True)
     return target_path
+
+
+def _set_aside(path: Path) -> Path:
+    """Aparta la base actual con sus archivos auxiliares, aunque esté dañada."""
+    folder = path.parent / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    target = folder / f"{path.stem}-antes-de-restaurar-{stamp}.db"
+    path.rename(target)
+    # Un diario de la base antigua corrompería la restaurada.
+    for suffix in ("-journal", "-wal", "-shm"):
+        extra = path.with_name(path.name + suffix)
+        if extra.exists():
+            extra.rename(target.with_name(target.name + suffix))
+    return target

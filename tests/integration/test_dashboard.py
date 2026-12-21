@@ -8,7 +8,9 @@ from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
-from app.application import inventory
+from app.application import flags, inventory
+from app.config import get_settings
+from app.dashboard import access
 from app.infrastructure.database.models import (
     MarketObservation,
     Opportunity,
@@ -297,3 +299,105 @@ def test_previous_version_can_be_upgraded_from_the_panel(tmp_path: Path, monkeyp
     assert "init_db.py" in panel.error[0].value
     _click(panel, "Copiar y actualizar la base de datos")
     assert len(list((tmp_path / "backups").glob("*.db"))) == 1
+
+
+def test_password_protects_every_page(panel: AppTest, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "una-clave-larga")
+    monkeypatch.setattr(access, "FAILURE_DELAY_SECONDS", 0)
+    panel.run()
+    assert not panel.exception and not panel.sidebar.radio and not panel.metric
+    panel.text_input(key="password").input("otra")
+    next(b for b in panel.button if b.label == "Entrar").click().run()
+    assert "incorrecta" in panel.error[0].value and not panel.sidebar.radio
+    panel.text_input(key="password").input("una-clave-larga")
+    _click(panel, "Entrar")
+    assert panel.sidebar.radio(key="page").value == "Resumen"
+
+
+def test_exposed_panel_warns_and_hides_real_data(
+    panel: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(access, "is_local_host", lambda _host: False)
+    panel.run()
+    assert "DASHBOARD_PASSWORD" in panel.main.warning[0].value and panel.metric
+    monkeypatch.setenv("SIMULATION_MODE", "false")
+    get_settings.cache_clear()
+    panel.run()
+    assert "DASHBOARD_PASSWORD" in panel.error[0].value
+    assert not panel.metric and not panel.sidebar.radio
+
+
+@pytest.mark.parametrize(
+    ("host", "local"),
+    [
+        ("localhost:8501", True),
+        ("127.0.0.1:8501", True),
+        ("[::1]:8501", True),
+        ("[::1]", True),
+        ("resellbot.streamlit.app", False),
+        ("localhost.example.com", False),
+        ("192.168.1.20:8501", False),
+    ],
+)
+def test_local_hosts(host: str, local: bool) -> None:
+    assert access.is_local_host(host) is local
+
+
+def test_invalid_settings_are_explained_without_secrets(
+    panel: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:token-secreto")
+    panel.run()
+    shown = " ".join(e.value for e in (*panel.error, *panel.markdown))
+    assert not panel.exception
+    assert "TELEGRAM_CHAT_ID" in shown and "token-secreto" not in shown
+
+
+def test_suspended_source_and_blocked_telegram_can_be_resumed(
+    panel: AppTest, session: Session
+) -> None:
+    now = datetime.now(UTC)
+    source = Source(
+        name="Fuente rota",
+        source_type="marketplace",
+        last_error_at=now,
+        last_error_message="HTTP 403",
+        last_error_kind="permission",
+        suspended_at=now,
+    )
+    session.add(source)
+    flags.block_telegram(session, "Telegram rechazó el mensaje (HTTP 401)")
+    session.commit()
+    panel.run()
+    _go(panel, "Fuentes y sistema")
+    errors = " ".join(e.value for e in panel.error)
+    assert "HTTP 401" in errors and "Permiso o autorización: HTTP 403" in errors
+    next(b for b in panel.button if b.label == "Volver a usar Telegram").click().run()
+    next(b for b in panel.button if b.label == "Reactivar Fuente rota").click().run()
+    session.expire_all()
+    assert source.suspended_at is None and flags.telegram_block(session) is None
+
+
+def test_estimated_and_realized_profit_side_by_side(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Producto")
+    _click(panel, "Cargar datos de esta fuente")
+    _go(panel, "Oportunidades")
+    box = panel.selectbox(key="calc_variant")
+    demo = next(o for o in box.options if "DEMO-001" in o)
+    box.select(demo)
+    for key, value in (("price", "120"), ("inbound", "0"), ("fee", "10"), ("outbound", "7")):
+        panel.text_input(key=f"calc_{key}").input(value)
+    _click(panel, "Calcular")
+    _go(panel, "Operaciones")
+    panel.selectbox(key="purchase_variant").select(demo)
+    panel.text_input(key="purchase_price").input("120")
+    panel.selectbox(key="purchase_status").select("Recibida")
+    _click(panel, "Guardar compra")
+    panel.text_input(key="sale_gross").input("130")
+    panel.selectbox(key="sale_status").select("Completada")
+    _click(panel, "Guardar venta")
+    _click(panel, "Guardar cambio")  # marcarla como cobrada
+    metrics = {m.label: m.value for m in panel.metric}
+    assert metrics["Beneficio realizado"] == "10.00 EUR"
+    assert metrics["Ventas por debajo de lo estimado"] == "1 de 1"

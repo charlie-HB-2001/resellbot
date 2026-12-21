@@ -11,8 +11,8 @@ from sqlalchemy import Engine, Inspector, inspect
 from app.infrastructure.database.backup import backup_database, sqlite_path_from_url
 
 ROOT = Path(__file__).resolve().parents[3]
-# Tabla añadida en la última migración que crea tablas.
-NEWEST_TABLE = "task_states"
+# Columna añadida en la última migración: si existe, el esquema está al día.
+NEWEST_COLUMN = ("sources", "suspended_until")
 
 
 def upgrade_schema(database_url: str) -> None:
@@ -31,7 +31,10 @@ def create_schema_if_empty(engine: Engine, database_url: str) -> bool:
 
 
 def is_up_to_date(inspector: Inspector) -> bool:
-    return inspector.has_table(NEWEST_TABLE)
+    table, column = NEWEST_COLUMN
+    return inspector.has_table(table) and column in {
+        c["name"] for c in inspector.get_columns(table)
+    }
 
 
 def can_upgrade(inspector: Inspector) -> bool:

@@ -41,6 +41,7 @@ class AlertOutcome(StrEnum):
     UNCHANGED = "unchanged"  # ya se avisó de lo mismo
     RATE_LIMITED = "rate_limited"
     FAILED = "failed"
+    BLOCKED = "blocked"
 
 
 @dataclass(frozen=True, slots=True)

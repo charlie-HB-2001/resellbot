@@ -26,6 +26,20 @@ conectada**.
    ejecuta y la aplicación propone la entrada manual o el CSV.
 4. Implementa `MarketConnector` con pruebas y añádelo a `registry.py`.
 
+## Cuando una fuente falla
+
+El conector lanza un `ConnectorError` con su categoría (`app/domain/errors.py`):
+
+| Error                               | Qué hace la aplicación                                          |
+|-------------------------------------|-----------------------------------------------------------------|
+| `PermissionDeniedError`             | Suspende la fuente hasta que la reactives. No reintenta.        |
+| `RateLimitError` con `retry_after`  | Espera lo que pide la fuente                                    |
+| Cualquier otro, 3 veces seguidas    | La suspende 24 horas; después prueba una vez                    |
+| Fallo de nuestra base de datos      | Lo anota, pero no culpa a la fuente                             |
+
+El motivo y el botón «Reactivar» están en «Fuentes y sistema» (en la API,
+`POST /sources/{id}/resume`).
+
 ## Observación normalizada
 
 Todo conector devuelve `ObservationInput`: variante (id interno, o marca, nombre, SKU y

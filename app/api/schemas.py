@@ -94,6 +94,12 @@ class SourceOut(Out):
     last_success_at: AwareDatetime | None
     last_error_at: AwareDatetime | None
     last_error_message: str | None
+    last_error_kind: str | None
+    consecutive_failures: int
+    suspended_at: AwareDatetime | None
+    suspended_until: AwareDatetime | None = Field(
+        description="null con suspended_at: suspendida hasta reactivarla"
+    )
 
 
 class DropCreate(In):
@@ -334,6 +340,7 @@ class PurchaseOut(Out):
     other_costs_minor: int
     status: str
     is_simulated: bool
+    opportunity_id: int | None
     limit_warnings: list[str] = Field(
         default=[], description="Avisos de límites de la operación recién hecha"
     )
@@ -416,6 +423,32 @@ class SaleOut(Out):
     )
 
 
+class SaleResultOut(Out):
+    """Totales de la venta: lo estimado al comprar y lo que pasó."""
+
+    sale_id: int
+    estimated_sale_minor: int
+    actual_sale_minor: int
+    estimated_cost_minor: int
+    actual_cost_minor: int
+    estimated_profit_minor: int
+    realized_profit_minor: int
+    difference_minor: int = Field(description="Negativo si se ganó menos de lo estimado")
+    uses_demo_data: bool
+
+
+class ResultsOut(BaseModel):
+    simulation_mode: bool
+    currency: str | None
+    estimated_profit_minor: int
+    realized_profit_minor: int
+    difference_minor: int
+    below_estimate: int
+    without_estimate: int = Field(description="Ventas cobradas sin estimación comparable")
+    refunded: int
+    results: list[SaleResultOut]
+
+
 class CurrencySummaryOut(Out):
     currency: str
     units_in_stock: int
@@ -435,6 +468,7 @@ class ConnectorRunOut(Out):
     key: str
     status: str
     message: str
+    error_kind: str | None
 
 
 class OperationChangeOut(BaseModel):
@@ -471,12 +505,16 @@ class SystemOut(BaseModel):
     simulation_mode: bool
     scheduler_running: bool
     paused: bool
+    telegram_blocked: str | None = Field(
+        description="Motivo por el que Telegram rechaza la credencial"
+    )
     tasks: list[TaskOut]
 
 
 class TaskOutcomeOut(Out):
     status: str
     message: str
+    error_kind: str | None
 
 
 class PausedIn(In):

@@ -26,6 +26,7 @@ from app.application.products import variant_label
 from app.application.summary import estimated_stock_profit, upcoming_drops
 from app.application.task_runner import TaskContext, TaskDefinition, TaskFailed
 from app.config import Settings
+from app.domain.errors import ErrorKind
 from app.domain.models import PurchaseStatus, RecordType, ReleaseStatus, SourceType
 from app.domain.money import BASE_CURRENCY, Money
 from app.infrastructure.connectors.base import MarketConnector
@@ -84,17 +85,29 @@ def _notify(
     )
 
 
+def _telegram_blocked() -> TaskFailed:
+    return TaskFailed(
+        "Telegram rechaza el token o el chat y no se le vuelve a llamar. Corrige la "
+        "configuración y reactívalo en «Fuentes y sistema»",
+        kind=ErrorKind.PERMISSION,
+    )
+
+
 def _delivery_report(outcomes: list[DeliveryOutcome], subject: str) -> str:
     """Resumen de los envíos; lanza ``TaskFailed`` si hay que reintentar alguno."""
     if not outcomes:
         return f"{subject}: nada que avisar"
     if DeliveryOutcome.DISABLED in outcomes:
         return f"{subject}: {len(outcomes)}; Telegram desactivado, no se envían avisos"
+    if DeliveryOutcome.BLOCKED in outcomes:
+        raise _telegram_blocked()
     sent = outcomes.count(DeliveryOutcome.SENT)
     failed = outcomes.count(DeliveryOutcome.FAILED)
     limited = outcomes.count(DeliveryOutcome.RATE_LIMITED)
     if failed:
-        raise TaskFailed(f"{subject}: {sent} avisos enviados y {failed} fallidos")
+        raise TaskFailed(
+            f"{subject}: {sent} avisos enviados y {failed} fallidos", kind=ErrorKind.NOTIFICATION
+        )
     text = f"{subject}: {len(outcomes)}, {sent} avisos nuevos"
     return text + (f"; {limited} en espera por el límite por hora" if limited else "")
 
@@ -148,7 +161,8 @@ def refresh_observations(ctx: TaskContext, services: TaskServices) -> str:
         return "No hay conectores automáticos"
     report = "; ".join(f"{run.key}: {run.message}" for run in runs)
     if any(run.status is RunStatus.FAILED for run in runs):
-        raise TaskFailed(report)
+        kinds = {run.error_kind for run in runs if run.status is RunStatus.FAILED}
+        raise TaskFailed(report, kind=kinds.pop() if len(kinds) == 1 else None)
     return report
 
 
@@ -174,8 +188,13 @@ def send_alerts(ctx: TaskContext, services: TaskServices) -> str:
         ctx.session, services.notifier, services.alert_policy, services.clock()
     )
     outcomes = {outcome.value: count for outcome, count in counts.items()}
+    if outcomes["blocked"]:
+        raise _telegram_blocked()
     if outcomes["failed"]:
-        raise TaskFailed(f"{outcomes['sent']} alertas enviadas y {outcomes['failed']} fallidas")
+        raise TaskFailed(
+            f"{outcomes['sent']} alertas enviadas y {outcomes['failed']} fallidas",
+            kind=ErrorKind.NOTIFICATION,
+        )
     text = f"{outcomes['sent']} alertas enviadas"
     if outcomes["rate_limited"]:
         text += f"; {outcomes['rate_limited']} en espera por el límite por hora"
@@ -272,8 +291,10 @@ def send_daily_summary(ctx: TaskContext, services: TaskServices) -> str:
         f"daily:{now.astimezone(settings.timezone):%Y-%m-%d}",
         daily_summary_text(ctx.session, settings, now),
     )
+    if outcome is DeliveryOutcome.BLOCKED:
+        raise _telegram_blocked()
     if outcome in (DeliveryOutcome.FAILED, DeliveryOutcome.RATE_LIMITED):
-        raise TaskFailed("El resumen diario no se pudo enviar todavía")
+        raise TaskFailed("El resumen diario no se pudo enviar todavía", kind=ErrorKind.NOTIFICATION)
     return (
         "Resumen enviado" if outcome is DeliveryOutcome.SENT else "El resumen ya se había enviado"
     )
