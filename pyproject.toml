@@ -1,6 +1,6 @@
 [project]
 name = "resellbot"
-version = "0.1.0"
+version = "0.2.0"
 description = "Herramienta personal para investigar oportunidades de reventa (zapatillas, streetwear, coleccionables)."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
@@ -29,6 +29,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.infrastructure.connectors" = ["*.json"]
 
 [tool.ruff]
 line-length = 100

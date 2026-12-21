@@ -1,0 +1,6 @@
+# El panel solo es accesible desde este equipo.
+[server]
+address = "127.0.0.1"
+
+[browser]
+gatherUsageStats = false

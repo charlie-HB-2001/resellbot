@@ -4,9 +4,9 @@ Herramienta personal para investigar oportunidades de reventa de zapatillas,
 streetwear y coleccionables. Recopila datos de fuentes **autorizadas**, estima
 márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 
-> Estado: **modelo de datos** (fase 03). Hay esquema de base de datos,
-> migraciones, importación CSV y copias de seguridad; todavía no hay cálculo de
-> oportunidades, conectores reales, dashboard ni alertas.
+> Estado: funciones de la versión 1.0 implementadas. Todavía no hay conectores
+> a fuentes reales (los datos entran por CSV o de demostración) ni tareas
+> programadas.
 
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
 límites, y Telegram solo envía información. Ver
@@ -21,7 +21,7 @@ límites, y Telegram solo envía información. Ver
 ## Instalación
 
 ```bash
-git clone https://github.com/mono10Carmona/resellbot.git
+git clone https://github.com/charlie-HB-2001/resellbot.git
 cd resellbot
 python3.12 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
@@ -49,15 +49,95 @@ inválido detiene la aplicación con un mensaje claro.
 | `TELEGRAM_CHAT_ID`   | vacío                         | Chat al que se envían las alertas.                       |
 | `APP_TIMEZONE`       | `Europe/Madrid`               | Zona horaria para mostrar fechas (se guardan en UTC).    |
 | `LOG_LEVEL`          | `INFO`                        | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`.        |
-| `SIMULATION_MODE`    | `true`                        | Modo simulación, sin compras reales.                     |
+| `ALERT_MIN_SCORE`    | `60`                          | Puntuación mínima (0-100) para enviar una alerta.        |
+| `SIMULATION_MODE`    | `true`                        | Ver [Modo simulación](#modo-simulación).                 |
 
 ## Ejecutar
+
+Ejecuta los comandos desde la raíz del proyecto, tras `python scripts/init_db.py`.
+
+**Panel** (<http://127.0.0.1:8501>, solo accesible desde este equipo):
+
+```bash
+streamlit run app/dashboard/streamlit_app.py
+```
+
+Para probarlo sin datos propios, abre «Productos» y pulsa «Cargar datos de esta
+fuente»: añade productos **ficticios** marcados como DEMO.
+
+**API** (documentación interactiva en <http://127.0.0.1:8000/docs>):
 
 ```bash
 uvicorn app.main:app --reload
 ```
 
-Comprueba que responde en <http://127.0.0.1:8000/health>.
+No tiene autenticación: no la expongas fuera de tu equipo (`--host 0.0.0.0`).
+El panel no necesita que la API esté en marcha.
+
+| Ruta                                       | Uso                                             |
+|--------------------------------------------|-------------------------------------------------|
+| `/products`, `/products/{id}/variants`     | Productos y variantes                           |
+| `/sources`, `/drops`                       | Fuentes y lanzamientos                          |
+| `/opportunities/calculate`                 | Calcular y guardar una oportunidad              |
+| `/opportunities`, `/opportunities/{id}`    | Consultar y cambiar de estado                   |
+| `/opportunities/alerts`                    | Reintentar alertas pendientes                   |
+| `/purchases`, `/sales`                     | Registrar compras y ventas y cambiar su estado  |
+| `/inventory`, `/inventory/summary`         | Existencias y resultado realizado               |
+| `/connectors`, `/connectors/{key}/run`     | Ver y consultar conectores                      |
+
+Los importes van en céntimos enteros y las fechas deben llevar zona horaria.
+
+## Modo simulación
+
+ResellBot **nunca compra ni vende**: solo anotas operaciones que haces tú. El
+modo decide cómo se guardan:
+
+- `SIMULATION_MODE=true` (por defecto): las compras se marcan como simuladas,
+  igual que sus lotes y ventas. Sirve para practicar.
+- `SIMULATION_MODE=false`: registras operaciones reales.
+
+Cada modo solo muestra, modifica y suma sus propios registros. Una compra
+simulada no se convierte en real y no cierra su oportunidad. Las alertas enviadas
+en simulación empiezan por `[SIMULACIÓN]`.
+
+## Oportunidades
+
+Beneficio, ROI y puntuación explicable de 0 a 100, con la versión de la fórmula y
+todos los datos de entrada guardados. Fórmulas, pesos y umbrales en
+[docs/OPORTUNIDADES.md](docs/OPORTUNIDADES.md).
+
+## Alertas de Telegram
+
+1. Crea un bot con [@BotFather](https://t.me/BotFather) y escribe a tu bot.
+2. Pon `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `.env` y reinicia.
+
+Al calcular una oportunidad se envía una alerta si alcanza `ALERT_MIN_SCORE`,
+tiene beneficio estimado y su confianza es media o alta. No se repite la misma
+variante en 24 horas y los datos de demostración nunca generan alertas. Si el
+envío falla, queda pendiente y puede reintentarse con `POST /opportunities/alerts`.
+El mensaje es solo informativo y avisa de que las estimaciones pueden variar.
+
+## Compras, existencias y ventas
+
+- Al marcar una compra como recibida se crean sus lotes. El coste total (precio,
+  envío, impuestos y otros) se reparte por unidad sin perder céntimos; si no es
+  exacto, se crean dos lotes que difieren en un céntimo.
+- Un anuncio no descuenta existencias; una venta sí. Cancelar una venta pendiente
+  las devuelve.
+- El beneficio realizado solo cuenta ventas **completadas y liquidadas**. Las
+  reembolsadas se muestran aparte.
+- Cada moneda se resume por separado.
+
+## Conectores
+
+Toda fuente implementa `MarketConnector` (`app/infrastructure/connectors/base.py`):
+identidad, permiso y método de acceso, disponibilidad, frecuencia mínima y
+obtención de observaciones normalizadas dentro de un alcance. Un fallo se guarda
+en la fuente y no afecta al resto. Para añadir una fuente real:
+
+1. Revisa sus condiciones de uso y documenta el permiso en `ConnectorInfo`. Con
+   `permission_verified=False` no se ejecuta.
+2. Implementa la interfaz con pruebas y añádela a `registry.py`.
 
 ## Modelo de datos
 
@@ -71,8 +151,8 @@ implementado en `app/infrastructure/database/models.py`:
 | `sources`             | Fuentes de datos, tipo, método de acceso y último éxito/error.       |
 | `drops`               | Lanzamientos: `rumor`, `expected`, `confirmed`, `released`, `cancelled`. |
 | `market_observations` | Precios observados. Solo se añaden: el historial nunca se pisa.      |
-| `opportunities`       | Cálculos de rentabilidad con la versión de fórmula usada.            |
-| `purchases`           | Compras registradas a mano (sin datos de pago).                      |
+| `opportunities`       | Cálculos con su versión de fórmula y sus datos de entrada.           |
+| `purchases`           | Compras registradas a mano, reales o simuladas (sin datos de pago).  |
 | `inventory_lots`      | Unidades en stock y su coste.                                        |
 | `sales`               | Ventas; solo `completed` + liquidada cuenta como ingreso realizado.  |
 
@@ -141,13 +221,15 @@ ruff format --check .
 ```text
 app/
 ├── config.py          # configuración validada
-├── main.py            # API FastAPI (de momento solo /health)
-├── domain/            # reglas puras: dinero (money.py), estados y tallas (models.py)
-├── application/       # casos de uso: importar y consultar observaciones (market_data.py)
+├── main.py            # API FastAPI
+├── domain/            # reglas puras: dinero, estados, rentabilidad y puntuación
+├── application/       # casos de uso: productos, lanzamientos, datos de mercado,
+│                      # oportunidades, alertas e inventario
 ├── infrastructure/
 │   ├── database/      # tablas, sesión y copias de seguridad
-│   └── connectors/    # lectura de la plantilla CSV (manual_csv.py)
-├── api/               # rutas de la API
+│   ├── connectors/    # interfaz común, CSV manual y demostración
+│   └── telegram/      # envío de mensajes
+├── api/               # contratos y rutas de la API
 └── dashboard/         # panel Streamlit
 migrations/            # migraciones Alembic
 scripts/               # init_db, import_csv, backup_db
@@ -158,6 +240,3 @@ tests/
 data/                  # base de datos local (no se versiona)
 docs/                  # visión, reglas, arquitectura, modelo de datos y plantilla CSV
 ```
-
-Las carpetas se irán llenando fase a fase; no se crean archivos vacíos sin
-propósito.

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import csv
 import io
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from app.domain.models import (
@@ -17,9 +16,19 @@ from app.domain.models import (
     ObservationInput,
     ObservationType,
     SizeError,
+    SourceType,
     normalize_size,
 )
 from app.domain.money import MoneyError, parse_amount, validate_currency
+from app.infrastructure.connectors.base import (
+    Availability,
+    ConnectorError,
+    ConnectorInfo,
+    FetchResult,
+    FetchScope,
+    MarketConnector,
+    RowError,
+)
 
 EXPECTED_COLUMNS: tuple[str, ...] = (
     "brand",
@@ -50,20 +59,8 @@ REQUIRED_COLUMNS = frozenset(
 MAX_CLOCK_SKEW = timedelta(minutes=5)
 
 
-class CsvHeaderError(ValueError):
+class CsvHeaderError(ConnectorError, ValueError):
     """El archivo no tiene las columnas esperadas; no se importa nada."""
-
-
-@dataclass(frozen=True, slots=True)
-class RowError:
-    row_number: int  # número de línea en el archivo (la cabecera es la 1)
-    reasons: tuple[str, ...]
-
-
-@dataclass(slots=True)
-class ParsedCsv:
-    rows: list[tuple[int, ObservationInput]] = field(default_factory=list)
-    errors: list[RowError] = field(default_factory=list)
 
 
 def _check_header(header: list[str] | None) -> None:
@@ -167,7 +164,7 @@ def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[st
     )
 
 
-def parse_observations_csv(text: str, now: datetime | None = None) -> ParsedCsv:
+def parse_observations_csv(text: str, now: datetime | None = None) -> FetchResult:
     """Valida el contenido de un CSV de observaciones.
 
     Lanza ``CsvHeaderError`` si la cabecera no es la esperada. Las filas
@@ -177,7 +174,7 @@ def parse_observations_csv(text: str, now: datetime | None = None) -> ParsedCsv:
     now = now or datetime.now(UTC)
     reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
     _check_header(reader.fieldnames)
-    result = ParsedCsv()
+    result = FetchResult()
     for raw in reader:
         row_number = reader.line_num
         if None in raw:
@@ -193,3 +190,37 @@ def parse_observations_csv(text: str, now: datetime | None = None) -> ParsedCsv:
         else:
             result.errors.append(RowError(row_number, tuple(parsed)))
     return result
+
+
+class ManualCsvConnector(MarketConnector):
+    """Exportación propia del usuario; cada fila declara su fuente de origen."""
+
+    def __init__(self, text: str, now: datetime | None = None) -> None:
+        self._text = text
+        self._now = now
+
+    @property
+    def info(self) -> ConnectorInfo:
+        return ConnectorInfo(
+            key="manual_csv",
+            source_name="CSV manual",
+            source_type=SourceType.MANUAL_IMPORT,
+            access_method="Archivo CSV aportado por el usuario; sin red",
+            permission_verified=True,
+            permission_note="Datos introducidos por el propio usuario",
+            min_interval=timedelta(0),
+        )
+
+    def availability(self) -> Availability:
+        if self._text.strip():
+            return Availability(True)
+        return Availability(False, "El archivo está vacío")
+
+    def fetch(self, scope: FetchScope) -> FetchResult:
+        parsed = parse_observations_csv(self._text, self._now)
+        rows = [row for row in parsed.rows if scope.includes(row[1])]
+        excess = [
+            RowError(number, (f"supera el límite de {scope.limit} filas por importación",))
+            for number, _ in rows[scope.limit :]
+        ]
+        return FetchResult(rows=rows[: scope.limit], errors=parsed.errors + excess)
