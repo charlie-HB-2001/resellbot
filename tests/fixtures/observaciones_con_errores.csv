@@ -1,0 +1,8 @@
+brand,product_name,sku,size,source,observed_at,price,currency,observation_type,condition,source_reference
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01T10:00:00Z,150.00,EUR,active_listing,new,ref-1
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01T10:00:00Z,-5.00,EUR,active_listing,new,ref-3
+Marca Prueba,Modelo Prueba,TST-001,42,Fuente Prueba,2026-11-01T10:00:00Z,150.00,EUR,active_listing,new,ref-4
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01 10:00,150.00,EUR,active_listing,new,ref-5
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01T10:00:00Z,150.00,XXX,active_listing,new,ref-6
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01T10:00:00Z,150.00,EUR,listing,new,ref-7
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01T10:00:00Z,150.00,EUR,active_listing,new,ref-1

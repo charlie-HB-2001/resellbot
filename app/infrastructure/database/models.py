@@ -1,0 +1,375 @@
+"""Modelos de persistencia (tablas) de ResellBot.
+
+Principios aplicados (ver docs/03_DATOS_Y_MODELOS.md):
+
+- Dinero en unidades menores enteras (``*_minor``) junto a su moneda ISO 4217.
+- Fechas en UTC (``UTCDateTime`` rechaza fechas sin zona horaria).
+- Los valores de enumeración se validan con restricciones CHECK.
+- Las claves foráneas usan ``RESTRICT``: no hay borrados en cascada que
+  destruyan historial. Compras, lotes y ventas no se borran nunca desde el
+  ORM; se cancelan cambiando su estado.
+- Lo desconocido se guarda como ``NULL``; nunca se inventa.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    event,
+)
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
+
+from app.domain.models import (
+    Category,
+    Condition,
+    Confidence,
+    ObservationType,
+    OpportunityStatus,
+    PurchaseStatus,
+    ReleaseStatus,
+    SaleStatus,
+    SourceType,
+)
+from app.infrastructure.database.base import Base, UTCDateTime, enum_values, utc_now
+
+_CURRENCY_CHECK = "length({col}) = 3 AND {col} = upper({col})"
+
+
+def _currency_check(column: str, name: str) -> CheckConstraint:
+    return CheckConstraint(_CURRENCY_CHECK.format(col=column), name=name)
+
+
+def _fk(target: str) -> ForeignKey:
+    return ForeignKey(target, ondelete="RESTRICT")
+
+
+class Product(Base):
+    __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint(
+            f"category IS NULL OR category IN ({enum_values(Category)})", name="category_valid"
+        ),
+        CheckConstraint("length(trim(brand)) > 0", name="brand_not_empty"),
+        CheckConstraint("length(trim(name)) > 0", name="name_not_empty"),
+        Index("ix_products_brand_name", "brand", "name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    brand: Mapped[str] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(200))
+    # NULL = categoría desconocida (no se inventa).
+    category: Mapped[str | None] = mapped_column(String(20))
+    description: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, onupdate=utc_now)
+
+    variants: Mapped[list[Variant]] = relationship(back_populates="product", passive_deletes="all")
+    drops: Mapped[list[Drop]] = relationship(back_populates="product", passive_deletes="all")
+
+
+class Variant(Base):
+    """Talla/color concretos de un producto.
+
+    ``size`` conserva el sistema de tallaje (``"EU 42"``); no se asume
+    equivalencia entre EU, US y UK.
+    """
+
+    __tablename__ = "variants"
+    __table_args__ = (
+        CheckConstraint("length(trim(size)) > 0", name="size_not_empty"),
+        Index("ix_variants_sku", "sku"),
+        Index("ix_variants_product_size", "product_id", "size"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(_fk("products.id"))
+    sku: Mapped[str | None] = mapped_column(String(64))
+    size: Mapped[str] = mapped_column(String(32))
+    colorway: Mapped[str | None] = mapped_column(String(100))
+    region: Mapped[str | None] = mapped_column(String(32))
+    external_id: Mapped[str | None] = mapped_column(String(128))
+
+    product: Mapped[Product] = relationship(back_populates="variants")
+    observations: Mapped[list[MarketObservation]] = relationship(
+        back_populates="variant", passive_deletes="all"
+    )
+    opportunities: Mapped[list[Opportunity]] = relationship(
+        back_populates="variant", passive_deletes="all"
+    )
+    purchases: Mapped[list[Purchase]] = relationship(
+        back_populates="variant", passive_deletes="all"
+    )
+
+
+class Source(Base):
+    __tablename__ = "sources"
+    __table_args__ = (
+        CheckConstraint(f"source_type IN ({enum_values(SourceType)})", name="source_type_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    source_type: Mapped[str] = mapped_column(String(20))
+    access_method: Mapped[str | None] = mapped_column(String(200))
+    terms_url: Mapped[str | None] = mapped_column(String(500))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_error_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_error_message: Mapped[str | None] = mapped_column(Text)
+
+
+class Drop(Base):
+    """Lanzamiento de un producto. Un rumor nunca es un lanzamiento confirmado."""
+
+    __tablename__ = "drops"
+    __table_args__ = (
+        CheckConstraint(
+            f"release_status IN ({enum_values(ReleaseStatus)})", name="release_status_valid"
+        ),
+        CheckConstraint(
+            "retail_price_minor IS NULL OR retail_price_minor >= 0",
+            name="retail_price_non_negative",
+        ),
+        _currency_check("currency", "currency_iso"),
+        Index("ix_drops_release_at", "release_at"),
+        Index("ix_drops_release_status", "release_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    product_id: Mapped[int] = mapped_column(_fk("products.id"), index=True)
+    source_id: Mapped[int] = mapped_column(_fk("sources.id"), index=True)
+    release_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    release_status: Mapped[str] = mapped_column(String(20), default=ReleaseStatus.RUMOR.value)
+    retail_price_minor: Mapped[int | None] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    official_url: Mapped[str | None] = mapped_column(String(500))
+    last_verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    product: Mapped[Product] = relationship(back_populates="drops")
+    source: Mapped[Source] = relationship()
+
+
+class MarketObservation(Base):
+    """Un precio observado en una fuente en un momento dado.
+
+    Las observaciones solo se añaden: un precio nuevo es una fila nueva, de modo
+    que el historial se conserva. ``observation_type`` distingue anuncios
+    activos de ventas completadas.
+    """
+
+    __tablename__ = "market_observations"
+    __table_args__ = (
+        CheckConstraint("price_minor > 0", name="price_positive"),
+        _currency_check("currency", "currency_iso"),
+        CheckConstraint(
+            f"observation_type IN ({enum_values(ObservationType)})",
+            name="observation_type_valid",
+        ),
+        CheckConstraint(f"condition IN ({enum_values(Condition)})", name="condition_valid"),
+        CheckConstraint(
+            "quantity_or_sample_size IS NULL OR quantity_or_sample_size > 0",
+            name="quantity_positive",
+        ),
+        Index("ix_market_observations_variant_observed", "variant_id", "observed_at"),
+        Index("ix_market_observations_source_id", "source_id"),
+        Index("ix_market_observations_observed_at", "observed_at"),
+        Index("ix_market_observations_observation_type", "observation_type"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    variant_id: Mapped[int] = mapped_column(_fk("variants.id"))
+    source_id: Mapped[int] = mapped_column(_fk("sources.id"))
+    observed_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    price_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    observation_type: Mapped[str] = mapped_column(String(20))
+    condition: Mapped[str] = mapped_column(String(10), default=Condition.UNKNOWN.value)
+    region: Mapped[str | None] = mapped_column(String(32))
+    quantity_or_sample_size: Mapped[int | None] = mapped_column(Integer)
+    source_reference: Mapped[str | None] = mapped_column(String(500))
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    raw_payload_hash: Mapped[str | None] = mapped_column(String(64))
+
+    variant: Mapped[Variant] = relationship(back_populates="observations")
+    source: Mapped[Source] = relationship()
+
+
+class Opportunity(Base):
+    """Resultado de un cálculo de rentabilidad para una variante.
+
+    ``calculation_version`` identifica la fórmula usada para poder reproducir
+    resultados antiguos. Beneficio y ROI pueden ser negativos.
+    """
+
+    __tablename__ = "opportunities"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({enum_values(OpportunityStatus)})", name="status_valid"),
+        CheckConstraint(
+            f"confidence IS NULL OR confidence IN ({enum_values(Confidence)})",
+            name="confidence_valid",
+        ),
+        CheckConstraint("score IS NULL OR (score >= 0 AND score <= 100)", name="score_range"),
+        CheckConstraint(
+            "estimated_sale_price_minor >= 0 AND estimated_fees_minor >= 0 "
+            "AND estimated_shipping_minor >= 0 AND estimated_other_costs_minor >= 0",
+            name="estimates_non_negative",
+        ),
+        CheckConstraint("length(trim(calculation_version)) > 0", name="version_not_empty"),
+        _currency_check("currency", "currency_iso"),
+        Index("ix_opportunities_variant_calculated", "variant_id", "calculated_at"),
+        Index("ix_opportunities_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    variant_id: Mapped[int] = mapped_column(_fk("variants.id"))
+    calculated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    estimated_sale_price_minor: Mapped[int] = mapped_column(BigInteger)
+    estimated_fees_minor: Mapped[int] = mapped_column(BigInteger)
+    estimated_shipping_minor: Mapped[int] = mapped_column(BigInteger)
+    estimated_other_costs_minor: Mapped[int] = mapped_column(BigInteger)
+    estimated_profit_minor: Mapped[int] = mapped_column(BigInteger)
+    estimated_roi_basis_points: Mapped[int] = mapped_column(Integer)
+    score: Mapped[int | None] = mapped_column(Integer)
+    confidence: Mapped[str | None] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(20), default=OpportunityStatus.WATCH.value)
+    calculation_version: Mapped[str] = mapped_column(String(32))
+    explanation: Mapped[str | None] = mapped_column(Text)
+
+    variant: Mapped[Variant] = relationship(back_populates="opportunities")
+
+
+class Purchase(Base):
+    """Compra registrada a mano. No se guardan datos de pago ni credenciales."""
+
+    __tablename__ = "purchases"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({enum_values(PurchaseStatus)})", name="status_valid"),
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint(
+            "unit_purchase_price_minor >= 0 AND inbound_shipping_minor >= 0 "
+            "AND taxes_minor >= 0 AND other_costs_minor >= 0",
+            name="amounts_non_negative",
+        ),
+        _currency_check("currency", "currency_iso"),
+        Index("ix_purchases_variant_id", "variant_id"),
+        Index("ix_purchases_purchase_at", "purchase_at"),
+        Index("ix_purchases_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    variant_id: Mapped[int] = mapped_column(_fk("variants.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_purchase_price_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    purchase_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    retailer: Mapped[str | None] = mapped_column(String(100))
+    order_reference: Mapped[str | None] = mapped_column(String(100))
+    inbound_shipping_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    taxes_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    other_costs_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    status: Mapped[str] = mapped_column(String(20), default=PurchaseStatus.PLANNED.value)
+
+    variant: Mapped[Variant] = relationship(back_populates="purchases")
+    lots: Mapped[list[InventoryLot]] = relationship(
+        back_populates="purchase", passive_deletes="all"
+    )
+
+
+class InventoryLot(Base):
+    __tablename__ = "inventory_lots"
+    __table_args__ = (
+        CheckConstraint("quantity_acquired > 0", name="quantity_acquired_positive"),
+        CheckConstraint(
+            "quantity_available >= 0 AND quantity_available <= quantity_acquired",
+            name="quantity_available_range",
+        ),
+        CheckConstraint("unit_cost_basis_minor >= 0", name="cost_non_negative"),
+        CheckConstraint(f"condition IN ({enum_values(Condition)})", name="condition_valid"),
+        _currency_check("currency", "currency_iso"),
+        Index("ix_inventory_lots_purchase_id", "purchase_id"),
+        Index("ix_inventory_lots_variant_id", "variant_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    purchase_id: Mapped[int] = mapped_column(_fk("purchases.id"))
+    variant_id: Mapped[int] = mapped_column(_fk("variants.id"))
+    quantity_acquired: Mapped[int] = mapped_column(Integer)
+    quantity_available: Mapped[int] = mapped_column(Integer)
+    unit_cost_basis_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    condition: Mapped[str] = mapped_column(String(10), default=Condition.NEW.value)
+    location_note: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+
+    purchase: Mapped[Purchase] = relationship(back_populates="lots")
+    variant: Mapped[Variant] = relationship()
+    sales: Mapped[list[Sale]] = relationship(back_populates="inventory_lot", passive_deletes="all")
+
+
+class Sale(Base):
+    """Venta de unidades de un lote.
+
+    Solo una venta ``completed`` y liquidada (``settled_at``) cuenta como
+    ingreso realizado (ver ``app.domain.models.is_realized_sale``).
+    """
+
+    __tablename__ = "sales"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({enum_values(SaleStatus)})", name="status_valid"),
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint(
+            "gross_sale_minor >= 0 AND platform_fee_minor >= 0 AND outbound_shipping_minor >= 0 "
+            "AND refund_minor >= 0 AND other_costs_minor >= 0",
+            name="amounts_non_negative",
+        ),
+        _currency_check("currency", "currency_iso"),
+        Index("ix_sales_inventory_lot_id", "inventory_lot_id"),
+        Index("ix_sales_sold_at", "sold_at"),
+        Index("ix_sales_status", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    inventory_lot_id: Mapped[int] = mapped_column(_fk("inventory_lots.id"))
+    quantity: Mapped[int] = mapped_column(Integer)
+    gross_sale_minor: Mapped[int] = mapped_column(BigInteger)
+    platform_fee_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    outbound_shipping_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    refund_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    other_costs_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    sold_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    settled_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    status: Mapped[str] = mapped_column(String(20), default=SaleStatus.LISTED.value)
+    marketplace: Mapped[str | None] = mapped_column(String(100))
+    sale_reference: Mapped[str | None] = mapped_column(String(100))
+
+    inventory_lot: Mapped[InventoryLot] = relationship(back_populates="sales")
+
+
+# Registros que forman el historial financiero: nunca se borran desde el ORM.
+PROTECTED_FINANCIAL_MODELS: tuple[type[Base], ...] = (Purchase, InventoryLot, Sale)
+
+
+class FinancialRecordDeletionError(RuntimeError):
+    """Se intentó borrar una compra, un lote o una venta."""
+
+
+@event.listens_for(Session, "before_flush")
+def _forbid_financial_deletes(session: Session, _flush_context, _instances) -> None:
+    for obj in session.deleted:
+        if isinstance(obj, PROTECTED_FINANCIAL_MODELS):
+            raise FinancialRecordDeletionError(
+                f"No se borran registros de {type(obj).__tablename__}: "
+                "cambia su estado a 'cancelled' o 'returned' para conservar el historial"
+            )
