@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import asdict
+
 from fastapi import APIRouter
 
 from app.api.deps import SessionDep
@@ -25,6 +27,7 @@ def list_connectors() -> list[dict[str, object]]:
                 "permission_verified": info.permission_verified,
                 "permission_note": info.permission_note,
                 "min_interval_seconds": int(info.min_interval.total_seconds()),
+                "policy": asdict(info.policy),
                 "available": availability.available,
                 "reason": availability.reason,
             }

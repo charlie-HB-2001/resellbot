@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
@@ -13,6 +12,7 @@ from app.application.errors import (
     ConflictError,
     RuleViolation,
     check_changes,
+    check_url,
     get_or_fail,
     require_amounts,
     require_not_future,
@@ -35,13 +35,6 @@ DROP_FIELDS = (
 )
 
 
-def _check_url(url: str | None) -> None:
-    if url is not None and (
-        urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc
-    ):
-        raise RuleViolation("La URL debe empezar por http:// o https://")
-
-
 def create_source(
     session: Session,
     *,
@@ -53,7 +46,7 @@ def create_source(
     name = require_text(name, "El nombre de la fuente")
     if SourceType(source_type) is SourceType.DEMO:
         raise RuleViolation("Las fuentes de demostración solo las crea su conector")
-    _check_url(terms_url)
+    check_url(terms_url)
     if session.scalar(select(Source).where(func.lower(Source.name) == name.lower())):
         raise ConflictError(f"Ya existe la fuente {name}")
     source = Source(
@@ -77,7 +70,7 @@ def _validate(session: Session, values: dict[str, Any]) -> dict[str, Any]:
         get_or_fail(session, Source, values["source_id"], "una fuente")
     if values.get("retail_price_minor") is not None:
         require_amounts(retail_price_minor=values["retail_price_minor"])
-    _check_url(values.get("official_url"))
+    check_url(values.get("official_url"))
     require_not_future("La fecha de verificación", values.get("last_verified_at"))
     if "currency" in values:
         try:

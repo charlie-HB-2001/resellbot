@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
@@ -59,6 +60,13 @@ def require_not_future(label: str, value: datetime | None, now: datetime | None 
         raise RuleViolation(f"{label} debe incluir zona horaria")
     if value > (now or datetime.now(UTC)) + CLOCK_SKEW:
         raise RuleViolation(f"{label} no puede estar en el futuro")
+
+
+def check_url(url: str | None) -> None:
+    if url is not None and (
+        urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc
+    ):
+        raise RuleViolation("La URL debe empezar por http:// o https://")
 
 
 def check_changes(

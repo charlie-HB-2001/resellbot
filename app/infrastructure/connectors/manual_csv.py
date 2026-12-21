@@ -28,6 +28,7 @@ from app.infrastructure.connectors.base import (
     FetchScope,
     MarketConnector,
     RowError,
+    SourcePolicy,
 )
 
 EXPECTED_COLUMNS: tuple[str, ...] = (
@@ -43,6 +44,8 @@ EXPECTED_COLUMNS: tuple[str, ...] = (
     "condition",
     "source_reference",
 )
+# Pueden faltar en la cabecera; vacías significan "desconocido".
+OPTIONAL_COLUMNS: tuple[str, ...] = ("region", "sample_size")
 REQUIRED_COLUMNS = frozenset(
     {
         "brand",
@@ -68,7 +71,7 @@ def _check_header(header: list[str] | None) -> None:
         raise CsvHeaderError("El archivo está vacío o no tiene cabecera")
     columns = [name.strip().lower() for name in header]
     missing = [c for c in EXPECTED_COLUMNS if c not in columns]
-    unexpected = [c for c in columns if c not in EXPECTED_COLUMNS]
+    unexpected = [c for c in columns if c not in EXPECTED_COLUMNS + OPTIONAL_COLUMNS]
     duplicated = sorted({c for c in columns if columns.count(c) > 1})
     problems = []
     if missing:
@@ -147,6 +150,13 @@ def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[st
                 f"condition no permitida: {values['condition']!r} (usa new, used o unknown)"
             )
 
+    sample_size: int | None = None
+    if text := values.get("sample_size"):
+        if text.isascii() and text.isdigit() and int(text) > 0:
+            sample_size = int(text)
+        else:
+            reasons.append(f"sample_size debe ser un entero positivo: {text!r}")
+
     if reasons:
         return reasons
     return ObservationInput(
@@ -161,6 +171,8 @@ def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[st
         observation_type=observation_type,
         condition=condition,
         source_reference=values.get("source_reference") or None,
+        region=values.get("region") or None,
+        sample_size=sample_size,
     )
 
 
@@ -209,6 +221,16 @@ class ManualCsvConnector(MarketConnector):
             permission_verified=True,
             permission_note="Datos introducidos por el propio usuario",
             min_interval=timedelta(0),
+            policy=SourcePolicy(
+                documentation="docs/IMPORTACION_CSV.md",
+                authentication="Ninguna",
+                allowed_data="Precios que el usuario puede usar según las condiciones de su origen",
+                rate_limits="Sin consultas externas",
+                cost="Gratis",
+                attribution="Cada fila conserva el nombre de su fuente",
+                retention="La que permita el origen de los datos; la decide el usuario",
+                on_error="Informe con cada fila rechazada y su motivo",
+            ),
         )
 
     def availability(self) -> Availability:

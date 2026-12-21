@@ -1,32 +1,20 @@
-from datetime import UTC, datetime, timedelta
-
 import pytest
 
-from app.domain.models import ObservationType
+from app.domain.analysis_config import AnalysisConfig
+from app.domain.pricing import PriceBasis, SalePriceEstimate
 from app.domain.profitability import (
     AcquisitionCosts,
-    PriceBasis,
-    PricePoint,
     ProfitabilityError,
+    Scenario,
     SellingCosts,
     allocate_unit_costs,
     estimate_profit,
-    estimate_sale_price,
+    estimate_scenarios,
+    missing_costs,
     net_sale_revenue,
     realized_profit,
+    with_higher_costs,
 )
-
-NOW = datetime(2026, 12, 1, tzinfo=UTC)
-SALE, ASK, LISTING, BID = (
-    ObservationType.COMPLETED_SALE,
-    ObservationType.ASK,
-    ObservationType.ACTIVE_LISTING,
-    ObservationType.BID,
-)
-
-
-def _point(price: int, days: int, kind: ObservationType = SALE) -> PricePoint:
-    return PricePoint(price, NOW - timedelta(days=days), kind)
 
 
 def test_profit_breakdown_and_roi() -> None:
@@ -58,7 +46,6 @@ def test_percentage_fee_rounds_half_up() -> None:
         lambda: AcquisitionCosts(100.5),
         lambda: SellingCosts(10001, 0),
         lambda: SellingCosts(100, -1),
-        lambda: estimate_profit(1000, AcquisitionCosts(0), SellingCosts(0, 0)),
         lambda: estimate_profit(0, AcquisitionCosts(100), SellingCosts(0, 0)),
     ],
 )
@@ -67,26 +54,50 @@ def test_invalid_inputs(build) -> None:
         build()
 
 
-def test_completed_sales_win_over_asking_prices() -> None:
-    points = [_point(100, 1), _point(300, 2), _point(200, 5), _point(50, 0, LISTING)]
-    price = estimate_sale_price(points, NOW)
-    assert (price.price_minor, price.basis, price.sample_size) == (
-        200,
-        PriceBasis.COMPLETED_SALES,
-        3,
+def test_return_reserve_reduces_net_revenue() -> None:
+    result = estimate_profit(20000, AcquisitionCosts(10000), SellingCosts(1000, 500), 300)
+    assert result.return_reserve_minor == 600
+    assert result.profit_minor == 20000 - 2000 - 500 - 600 - 10000 == 6900
+    assert result.margin_basis_points == 3450
+
+
+def test_zero_cost_has_profit_but_no_roi() -> None:
+    result = estimate_profit(1000, AcquisitionCosts(0), SellingCosts(0, 0))
+    assert (result.profit_minor, result.roi_basis_points) == (1000, None)
+
+
+@pytest.mark.parametrize(
+    ("acquisition", "selling", "missing"),
+    [
+        (AcquisitionCosts(None), SellingCosts(1000, 500), "precio de compra"),
+        (AcquisitionCosts(100, None), SellingCosts(1000, 500), "envío de entrada"),
+        (AcquisitionCosts(100), SellingCosts(None, 500), "comisión de venta"),
+        (AcquisitionCosts(100), SellingCosts(1000, None), "envío de salida"),
+    ],
+)
+def test_unknown_cost_is_never_zero(acquisition, selling, missing) -> None:
+    result = estimate_profit(20000, acquisition, selling)
+    assert result.profit_minor is None and result.roi_basis_points is None
+    assert missing_costs(acquisition, selling) == (missing,)
+
+
+def test_scenarios_use_low_median_and_high_prices() -> None:
+    price = SalePriceEstimate(
+        PriceBasis.COMPLETED_SALES, 18000, 20000, 22000, 5, 30, 1, 5, 5, 18000, 22000, False, 0
     )
-    assert price.latest_age_days == 1 and price.dispersion_basis_points == 10000
+    scenarios = estimate_scenarios(
+        price, AcquisitionCosts(10000), SellingCosts(1000, 505, 100), AnalysisConfig()
+    )
+    low, base, high = (scenarios[s] for s in Scenario)
+    # Conservador: comisión del 11 %, fijo de 1,10 y envío de 5,56 (redondeo al alza).
+    assert (low.fees_minor, low.shipping_minor) == (1980 + 110, 556)
+    assert (base.fees_minor, base.shipping_minor) == (2100, 505)
+    assert low.profit_minor < base.profit_minor < high.profit_minor
+    assert low.acquisition_cost_minor == base.acquisition_cost_minor == 10000
 
 
-def test_asking_price_fallback_uses_cheapest_and_says_so() -> None:
-    price = estimate_sale_price([_point(300, 1, ASK), _point(250, 2, LISTING)], NOW)
-    assert (price.price_minor, price.basis) == (250, PriceBasis.ASKING_PRICES)
-
-
-def test_old_future_and_bid_prices_are_not_used() -> None:
-    assert estimate_sale_price([], NOW) is None
-    points = [_point(100, 91), _point(100, -1), _point(100, 31, ASK), _point(100, 1, BID)]
-    assert estimate_sale_price(points, NOW) is None
+def test_raised_fee_never_exceeds_the_price() -> None:
+    assert with_higher_costs(SellingCosts(9500, 0), 1000).fee_basis_points == 10000
 
 
 @pytest.mark.parametrize(

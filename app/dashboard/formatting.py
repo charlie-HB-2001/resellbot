@@ -42,6 +42,12 @@ LABELS = {
     "apparel": "Ropa",
     "collectible": "Coleccionable",
     "other": "Otra",
+    # tipo de precio
+    "active_listing": "Anuncio activo",
+    "completed_sale": "Venta completada",
+    "bid": "Puja",
+    "ask": "Precio pedido",
+    "official_retail": "Precio oficial",
     # condición
     "new": "Nuevo",
     "used": "Usado",
@@ -72,6 +78,11 @@ def amount(text: str, name: str, currency: str = "EUR") -> int:
     if value < 0:
         raise MoneyError(f"{name}: no puede ser negativo")
     return value
+
+
+def optional_amount(text: str, name: str) -> int | None:
+    """Vacío significa desconocido, que no es lo mismo que 0."""
+    return amount(text, name) if text.strip() else None
 
 
 def percent_to_basis_points(text: str, name: str) -> int:

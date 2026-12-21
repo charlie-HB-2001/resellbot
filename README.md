@@ -5,7 +5,7 @@ streetwear y coleccionables. Recopila datos de fuentes **autorizadas**, estima
 márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 
 > Estado: funciones de la versión 1.0 implementadas. Todavía no hay conectores
-> a fuentes reales (los datos entran por CSV o de demostración) ni tareas
+> a fuentes reales (los datos se escriben a mano, entran por CSV o son de demostración) ni tareas
 > programadas.
 
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
@@ -50,6 +50,7 @@ inválido detiene la aplicación con un mensaje claro.
 | `APP_TIMEZONE`       | `Europe/Madrid`               | Zona horaria para mostrar fechas (se guardan en UTC).    |
 | `LOG_LEVEL`          | `INFO`                        | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`.        |
 | `ALERT_MIN_SCORE`    | `60`                          | Puntuación mínima (0-100) para enviar una alerta.        |
+| `ANALYSIS__*`        | ver enlace                    | [Parámetros del motor de análisis](docs/OPORTUNIDADES.md#8-configuración). |
 | `SIMULATION_MODE`    | `true`                        | Ver [Modo simulación](#modo-simulación).                 |
 
 ## Ejecutar
@@ -80,6 +81,9 @@ El panel no necesita que la API esté en marcha.
 | `/sources`, `/drops`                       | Fuentes y lanzamientos                          |
 | `/opportunities/calculate`                 | Calcular y guardar una oportunidad              |
 | `/opportunities`, `/opportunities/{id}`    | Consultar y cambiar de estado                   |
+| `/opportunities/backtest`                  | Simular decisiones pasadas (no guarda nada)     |
+| `/observations`                            | Añadir un precio a mano                         |
+| `/fees`                                    | Tarifas por marketplace y región                |
 | `/opportunities/alerts`                    | Reintentar alertas pendientes                   |
 | `/purchases`, `/sales`                     | Registrar compras y ventas y cambiar su estado  |
 | `/inventory`, `/inventory/summary`         | Existencias y resultado realizado               |
@@ -102,9 +106,15 @@ en simulación empiezan por `[SIMULACIÓN]`.
 
 ## Oportunidades
 
-Beneficio, ROI y puntuación explicable de 0 a 100, con la versión de la fórmula y
-todos los datos de entrada guardados. Fórmulas, pesos y umbrales en
-[docs/OPORTUNIDADES.md](docs/OPORTUNIDADES.md).
+1. Añade precios en «Productos» (a mano o con un CSV). Hacen falta al menos 3 ventas
+   completadas recientes: los anuncios solo sirven de referencia.
+2. Guarda en «Tarifas» la comisión de cada marketplace y región, con la fecha en que la
+   comprobaste. ResellBot no incluye ninguna.
+3. Calcula en «Oportunidades». Verás los escenarios conservador y base, la puntuación con
+   sus motivos y los riesgos. «Datos insuficientes» es un resultado válido.
+4. Antes de usar dinero, comprueba en «Backtesting» cuánto se habría equivocado el motor.
+
+Fórmulas, umbrales, configuración y límites en [docs/OPORTUNIDADES.md](docs/OPORTUNIDADES.md).
 
 ## Alertas de Telegram
 
@@ -112,7 +122,8 @@ todos los datos de entrada guardados. Fórmulas, pesos y umbrales en
 2. Pon `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `.env` y reinicia.
 
 Al calcular una oportunidad se envía una alerta si alcanza `ALERT_MIN_SCORE`,
-tiene beneficio estimado y su confianza es media o alta. No se repite la misma
+tiene beneficio estimado, su confianza es media o alta y el resultado es «Revisar» o
+«Vigilar» (nunca con datos insuficientes). No se repite la misma
 variante en 24 horas y los datos de demostración nunca generan alertas. Si el
 envío falla, queda pendiente y puede reintentarse con `POST /opportunities/alerts`.
 El mensaje es solo informativo y avisa de que las estimaciones pueden variar.
@@ -135,8 +146,8 @@ identidad, permiso y método de acceso, disponibilidad, frecuencia mínima y
 obtención de observaciones normalizadas dentro de un alcance. Un fallo se guarda
 en la fuente y no afecta al resto. Para añadir una fuente real:
 
-1. Revisa sus condiciones de uso y documenta el permiso en `ConnectorInfo`. Con
-   `permission_verified=False` no se ejecuta.
+1. Revisa sus condiciones de uso y rellena su ficha, como explica
+   [docs/FUENTES.md](docs/FUENTES.md). Con `permission_verified=False` no se ejecuta.
 2. Implementa la interfaz con pruebas y añádela a `registry.py`.
 
 ## Modelo de datos
@@ -151,7 +162,8 @@ implementado en `app/infrastructure/database/models.py`:
 | `sources`             | Fuentes de datos, tipo, método de acceso y último éxito/error.       |
 | `drops`               | Lanzamientos: `rumor`, `expected`, `confirmed`, `released`, `cancelled`. |
 | `market_observations` | Precios observados. Solo se añaden: el historial nunca se pisa.      |
-| `opportunities`       | Cálculos con su versión de fórmula y sus datos de entrada.           |
+| `fee_schedules`       | Tarifas por marketplace y región, con su fecha de verificación.      |
+| `opportunities`       | Cálculos con su versión de fórmula, sus datos de entrada y su detalle. |
 | `purchases`           | Compras registradas a mano, reales o simuladas (sin datos de pago).  |
 | `inventory_lots`      | Unidades en stock y su coste.                                        |
 | `sales`               | Ventas; solo `completed` + liquidada cuenta como ingreso realizado.  |

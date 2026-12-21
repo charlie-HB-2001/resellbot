@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from app.config import get_settings
@@ -19,7 +21,7 @@ CONFIG_VARS = (
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    for name in CONFIG_VARS:
+    for name in (*CONFIG_VARS, *(n for n in os.environ if n.upper().startswith("ANALYSIS__"))):
         monkeypatch.delenv(name, raising=False)
     # Directorio sin .env para que no se lean secretos locales.
     monkeypatch.chdir(tmp_path)

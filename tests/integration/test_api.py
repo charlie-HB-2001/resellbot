@@ -34,13 +34,14 @@ def test_full_flow(client: TestClient) -> None:
         {
             "variant_id": variant_id,
             "purchase_price_minor": 12000,
+            "inbound_shipping_minor": 0,
             "fee_basis_points": 1000,
             "outbound_shipping_minor": 700,
         },
     )
     assert result["alert"] == "disabled"
     opportunity = result["opportunity"]
-    assert opportunity["uses_demo_data"] and opportunity["calculation_version"] == "v1"
+    assert opportunity["uses_demo_data"] and opportunity["calculation_version"] == "v2"
     listed = client.get("/opportunities", params={"min_score": 1}).json()
     assert [o["id"] for o in listed] == [opportunity["id"]]
     assert client.get("/opportunities", params={"min_score": 101}).status_code == 422
@@ -101,9 +102,55 @@ def test_errors(client: TestClient) -> None:
     assert client.post("/products", json={**body, "nombre": "x"}).status_code == 422
     bad = {"variant_id": 1, "quantity": 1, "unit_purchase_price_minor": 10.5}
     assert client.post("/purchases", json=bad).status_code == 422
-    # Sin comisión ni envío no se calcula: no se inventan.
-    partial = {"variant_id": 1, "purchase_price_minor": 100}
-    assert client.post("/opportunities/calculate", json=partial).status_code == 422
+
+
+def test_unknown_costs_are_reported_not_assumed(client: TestClient) -> None:
+    _post(client, "/connectors/demo/run", status=200)
+    (product,) = client.get("/products", params={"search": "DEMO-001"}).json()
+    body = {"variant_id": product["variants"][0]["id"], "purchase_price_minor": 12000}
+    result = _post(client, "/opportunities/calculate", body)["opportunity"]
+    assert result["recommendation"] == "insufficient_data"
+    assert result["estimated_profit_minor"] is None and result["score"] is None
+    assert "envío de entrada, comisión de venta, envío" in result["analysis"]["reasons"][0]
+
+
+def test_fees_observations_and_backtest(client: TestClient) -> None:
+    fee = _post(
+        client, "/fees", {"marketplace": "Mercado", "region": "es", "fee_basis_points": 900}
+    )
+    assert fee["region"] == "ES" and fee["verified_at"] is None
+    assert client.get("/fees").json() == [fee]
+    product = _post(client, "/products", {"brand": "Marca", "name": "Modelo"})
+    variant = _post(client, f"/products/{product['id']}/variants", {"size": "EU 42"})
+    observation = {
+        "variant_id": variant["id"],
+        "source": "Anotado por mí",
+        "price_minor": 18000,
+        "observation_type": "completed_sale",
+        "condition": "new",
+        "region": "es",
+    }
+    for day in range(1, 6):
+        observed_at = f"2026-10-0{day}T10:00:00Z"
+        saved = _post(client, "/observations", observation | {"observed_at": observed_at})
+    assert saved["region"] == "ES" and saved["recorded_at"] and not saved["is_verified"]
+    future = observation | {"observed_at": "2099-01-01T10:00:00Z"}
+    assert client.post("/observations", json=future).status_code == 422
+    _post(client, "/observations", observation | {"observed_at": "2026-10-20T10:00:00Z"})
+
+    body = {
+        "variant_id": variant["id"],
+        "purchase_price_minor": 10000,
+        "inbound_shipping_minor": 0,
+        "outbound_shipping_minor": 500,
+        "fee_schedule_id": fee["id"],
+        "start": "2026-10-10T00:00:00Z",
+        "end": "2026-10-10T00:00:00Z",
+    }
+    result = _post(client, "/opportunities/backtest", body, status=200)
+    assert "no demuestra" in result["warning"] and result["metrics"]["small_sample"]
+    assert result["decisions"][0]["actual_price_minor"] == 18000
+    assert client.get("/opportunities", params={"include_closed": True}).json() == []
 
 
 def test_there_is_no_way_to_buy_automatically(client: TestClient) -> None:

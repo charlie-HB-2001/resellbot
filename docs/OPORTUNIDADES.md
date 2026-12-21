@@ -1,61 +1,129 @@
-# Cálculo de oportunidades (fórmula `v1`)
+# Motor de análisis (fórmula `v2`)
 
-Implementado en `app/domain/profitability.py` y `app/domain/scoring.py`. Todo se
-calcula en céntimos enteros. El resultado es una **estimación por unidad**, nunca
-un beneficio realizado.
+Implementa [04_FUENTES_Y_MOTOR_DE_ANALISIS.md](04_FUENTES_Y_MOTOR_DE_ANALISIS.md) en
+`app/domain/` (`pricing`, `profitability`, `scoring`, `analysis` y `backtesting`). Todo
+se calcula en céntimos enteros. El resultado es una **estimación por unidad**, nunca un
+beneficio realizado ni garantizado.
 
-Los documentos del proyecto no fijan pesos ni umbrales: los de esta página son
-una propuesta inicial. Si cambias alguno, cambia también `CALCULATION_VERSION`.
+El documento 04 fija los máximos de cada subpuntuación. Los umbrales de esta página son
+una propuesta inicial y se pueden cambiar (ver [Configuración](#8-configuración)).
 
-## 1. Precio de venta estimado
+## 1. Qué datos son comparables
 
-Solo se usan observaciones en EUR y de la misma condición (nuevo o usado) que la
-oportunidad. Las de otra moneda o condición desconocida se excluyen y se cuentan
-en la explicación.
+Solo cuentan precios de la misma variante, en EUR y de la misma condición (nuevo o usado).
+Si indicas una región, se descartan los datos de otra región conocida. Los datos con región
+desconocida se usan, pero restan calidad y generan un aviso. Pujas y precios oficiales no
+intervienen. Los datos de demostración nunca se mezclan con los reales.
 
-1. **Mediana de las ventas completadas** de los últimos 90 días.
-2. Si no hay ninguna, el **anuncio más barato** de los últimos 30 días. Es un
-   precio pedido, no una venta: la confianza es baja y la puntuación se limita a 40.
-3. Si tampoco hay, no se calcula nada.
+Cada observación cuenta como **un** comparable aunque declare un tamaño de muestra.
 
-Los datos ficticios de demostración nunca se mezclan con datos reales.
+## 2. Precio de venta estimado
 
-## 2. Beneficio y ROI
+1. **Mediana de las ventas completadas de los últimos 30 días**, si hay al menos 3.
+2. Si no, **mediana de todas las ventas de los últimos 60 días**.
+3. Sin ventas, el **anuncio más barato** de los últimos 30 días, solo como referencia: el
+   resultado es siempre `insufficient_data`.
+4. Sin nada, no hay precio.
+
+Se muestran el número de comparables, la antigüedad del último y, con 4 ventas o más, el
+rango intercuartílico.
+
+## 3. Costes, beneficio y ROI
 
 ```text
-coste       = precio de compra + envío de entrada + impuestos + otros
-comisiones  = venta × comisión % (redondeo al céntimo) + comisión fija
-beneficio   = venta − comisiones − envío de salida − otros − coste
-ROI         = beneficio / coste
+coste    = precio de compra + envío de entrada + impuestos + otros
+ingreso  = venta − comisión − envío de salida − otros − reserva por devoluciones
+beneficio = ingreso − coste
+ROI      = beneficio / coste
 ```
 
-La comisión y el envío de salida son obligatorios: la aplicación no los supone.
+- Un coste desconocido **no se supone 0**: el resultado es `insufficient_data`.
+- Con coste 0 no se calcula el ROI.
+- La comisión sale de una tarifa guardada (marketplace y región) o se escribe a mano.
+  ResellBot no incluye ninguna. Se muestra la fecha de verificación de la tarifa; sin fecha,
+  o con más de 180 días, cuenta como no verificada.
+- La reserva por devoluciones es el 3 % del precio de venta.
 
-## 3. Puntuación (0-100)
+## 4. Escenarios
 
-| Componente   | Máximo | Se alcanza con                                          |
-|--------------|-------:|---------------------------------------------------------|
-| Rentabilidad |     40 | ROI del 50 % o más (proporcional por debajo)            |
-| Beneficio    |     25 | 50 EUR o más por unidad (proporcional por debajo)       |
-| Liquidez     |     20 | 10 ventas completadas o más en 90 días                  |
-| Actualidad   |     15 | Último dato de hace 7 días o menos; llega a 0 a los 90  |
+| Escenario   | Precio de venta                        | Costes de venta            |
+|-------------|----------------------------------------|----------------------------|
+| Conservador | Primer cuartil (mínimo si hay menos de 4 ventas) | Un 10 % más altos |
+| Base        | Mediana                                | Los indicados              |
+| Optimista   | Tercer cuartil (máximo si hay menos de 4) | Los indicados           |
 
-Sin beneficio estimado, la puntuación es 0.
+Las cifras principales son las del escenario base. El optimista solo aparece como nota.
 
-## 4. Confianza y estado
+## 5. Puntuación (0-100)
 
-| Confianza | Condiciones                                                                    |
-|-----------|--------------------------------------------------------------------------------|
-| Alta      | ≥ 10 ventas, la última de ≤ 14 días y (máximo − mínimo) ≤ 30 % de la mediana   |
-| Media     | ≥ 3 ventas y la última de ≤ 30 días                                            |
-| Baja      | El resto                                                                       |
+| Subpuntuación      | Máximo | Cómo se obtiene                                                       |
+|--------------------|-------:|-----------------------------------------------------------------------|
+| Margen neto        |     30 | Proporcional; máximo con un beneficio del 25 % del precio de venta    |
+| Demanda            |     25 | Proporcional; máximo con 10 ventas en 60 días                         |
+| Liquidez           |     20 | Proporcional; máximo con 8 ventas en 30 días                          |
+| Calidad y frescura |     15 | 10 por frescura (máximo hasta 7 días, 0 a los 60) y 5 por región conocida, que se pierden si las fuentes se contradicen |
+| Riesgo             |     10 | 6 por precios estables (rango intercuartílico del 10 % al 40 % de la mediana) y 4 por comisión verificada |
 
-Una oportunidad nace como `review` con 60 puntos o más y confianza media o alta;
-si no, como `watch`. Al recalcular una variante, su oportunidad abierta anterior
-pasa a `expired` y se conserva.
+La falta de datos da 0 puntos, nunca una puntuación intermedia. Sin beneficio estimado, la
+puntuación total es 0. Si no se puede calcular el beneficio, no hay puntuación.
 
-## 5. Reproducibilidad
+## 6. Confianza y resultado
 
-Cada oportunidad guarda la versión de la fórmula y, en `calculation_inputs`, todos
-los datos de entrada, incluidas las observaciones usadas. `evaluate_inputs`
-repite el cálculo solo con esos datos.
+| Confianza | Condiciones                                                                  |
+|-----------|------------------------------------------------------------------------------|
+| Alta      | ≥ 10 ventas, la última de ≤ 14 días y rango intercuartílico ≤ 20 %           |
+| Media     | ≥ 3 ventas y la última de ≤ 30 días                                          |
+| Baja      | El resto, y siempre que dos fuentes difieran más de un 25 %                  |
+
+| Resultado (`recommendation`) | Cuándo                                                   | Estado inicial |
+|------------------------------|----------------------------------------------------------|----------------|
+| `insufficient_data`          | Menos de 3 ventas, solo anuncios o algún coste desconocido | `watch`      |
+| `discard`                    | El escenario base no deja beneficio, o menos de 35 puntos | `dismissed`   |
+| `watch`                      | El conservador no deja beneficio, confianza baja o menos de 60 puntos | `watch` |
+| `review`                     | Todo lo demás                                            | `review`       |
+
+Son filtros para ordenar el trabajo, no probabilidades de éxito. Cada resultado guarda los
+motivos por los que no se recomienda y la lista de riesgos.
+
+## 7. Reproducibilidad
+
+Cada oportunidad guarda la versión de la fórmula, la configuración y todas las
+observaciones del último año (`calculation_inputs`). `evaluate_inputs` repite el cálculo
+solo con eso. Los cálculos `v1` se conservan tal como se guardaron, pero no se recalculan.
+
+Si cambias una regla del código, cambia también `CALCULATION_VERSION`.
+
+## 8. Configuración
+
+Todos los parámetros están en `app/domain/analysis_config.py` y se cambian en `.env` con el
+prefijo `ANALYSIS__`. Un nombre desconocido o un valor incoherente detiene el arranque.
+
+```bash
+ANALYSIS__SALES_WINDOW_DAYS=30
+ANALYSIS__RECENT_WINDOW_DAYS=15
+ANALYSIS__RETURN_RESERVE_BASIS_POINTS=500   # 5 %
+```
+
+Las cinco subpuntuaciones (`*_POINTS`) deben sumar 100.
+
+## 9. Backtesting
+
+En la pestaña «Backtesting» o con `POST /opportunities/backtest`. Para cada fecha elegida:
+
+1. Se repite el análisis solo con observaciones anteriores a esa fecha.
+2. Se compara la estimación con la mediana de las ventas de los días siguientes (30 por
+   defecto). Si ese plazo aún no ha terminado, queda pendiente y no se mide.
+
+Se obtiene el error absoluto medio, el porcentaje de estimaciones optimistas (por encima del
+precio posterior) y el beneficio estimado frente al que habría dejado el precio posterior.
+Las decisiones con datos insuficientes se cuentan aparte.
+
+Las observaciones solo se añaden y guardan dos fechas: `observed_at` (cuándo existía el
+precio) y `recorded_at` (cuándo entró en tu base). Juntas hacen de snapshot de cada día. Por
+defecto se usa la primera, para poder probar con un histórico importado. La opción «solo
+datos que ya estaban guardados» usa también la segunda y es la prueba más estricta; las
+filas anteriores a este campo no la tienen y quedan fuera.
+
+**Límites:** las fechas cercanas comparten datos, los costes y tarifas actuales se aplican a
+todas las fechas y con menos de 30 decisiones comparadas se avisa de que la muestra es
+insuficiente. Un buen resultado no demuestra que el sistema sea rentable.

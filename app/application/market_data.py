@@ -8,11 +8,16 @@ historial.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.domain.models import ObservationInput, ObservationType, SourceType
+from app.application.errors import RuleViolation, clean_text, require_not_future, require_text
+from app.application.products import get_variant
+from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
+from app.domain.money import MoneyError, validate_currency
+from app.domain.pricing import normalize_region
 from app.infrastructure.connectors.base import FetchResult, RowError
 from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
 
@@ -61,6 +66,8 @@ def _get_or_create_source(session: Session, name: str, report: ImportReport) -> 
 def _get_or_create_variant(
     session: Session, obs: ObservationInput, report: ImportReport
 ) -> Variant:
+    if obs.variant_id is not None:
+        return get_variant(session, obs.variant_id)
     if obs.sku:
         owners = session.scalars(select(Variant).join(Product).where(Variant.sku == obs.sku)).all()
         foreign = [
@@ -107,7 +114,7 @@ def find_duplicate(
     """Busca una observación equivalente ya guardada.
 
     Se considera duplicada si coinciden variante, fuente, momento, tipo,
-    condición, precio, moneda y referencia de la fuente.
+    condición, precio, moneda, región y referencia de la fuente.
     """
     reference = (
         MarketObservation.source_reference == obs.source_reference
@@ -123,6 +130,7 @@ def find_duplicate(
             MarketObservation.condition == obs.condition.value,
             MarketObservation.price_minor == obs.price_minor,
             MarketObservation.currency == obs.currency,
+            MarketObservation.region.is_not_distinct_from(normalize_region(obs.region)),
             reference,
         )
     )
@@ -138,6 +146,8 @@ def record_observation(
     report = report if report is not None else ImportReport()
     if obs.price_minor <= 0:
         raise ImportRowRejected("el precio debe ser positivo")
+    if obs.sample_size is not None and obs.sample_size < 1:
+        raise ImportRowRejected("el tamaño de muestra debe ser al menos 1")
     variant = _get_or_create_variant(session, obs, report)
     source = _get_or_create_source(session, obs.source, report)
     if find_duplicate(session, variant.id, source.id, obs) is not None:
@@ -150,12 +160,57 @@ def record_observation(
         currency=obs.currency,
         observation_type=obs.observation_type.value,
         condition=obs.condition.value,
+        region=normalize_region(obs.region),
+        quantity_or_sample_size=obs.sample_size,
         source_reference=obs.source_reference,
         is_verified=False,
     )
     session.add(observation)
     session.flush()
     return observation
+
+
+def add_manual_observation(
+    session: Session,
+    *,
+    variant_id: int,
+    source: str,
+    observed_at: datetime,
+    price_minor: int,
+    observation_type: ObservationType,
+    condition: Condition,
+    currency: str = "EUR",
+    region: str | None = None,
+    sample_size: int | None = None,
+    source_reference: str | None = None,
+) -> MarketObservation:
+    """Guarda un precio escrito a mano para una variante ya registrada."""
+    variant = get_variant(session, variant_id)
+    require_not_future("La fecha de la observación", observed_at)
+    name = require_text(source, "La fuente")
+    existing = session.scalar(select(Source).where(func.lower(Source.name) == name.lower()))
+    if existing is not None and existing.source_type == SourceType.DEMO.value:
+        raise RuleViolation("No se pueden añadir datos a mano a una fuente de demostración")
+    try:
+        observation = ObservationInput(
+            brand=variant.product.brand,
+            product_name=variant.product.name,
+            sku=variant.sku,
+            size=variant.size,
+            source=name,
+            observed_at=observed_at,
+            price_minor=price_minor,
+            currency=validate_currency(currency),
+            observation_type=ObservationType(observation_type),
+            condition=Condition(condition),
+            source_reference=clean_text(source_reference),
+            region=region,
+            sample_size=sample_size,
+            variant_id=variant.id,
+        )
+        return record_observation(session, observation)
+    except (ImportRowRejected, MoneyError) as exc:
+        raise RuleViolation(f"Observación no guardada: {exc}") from exc
 
 
 def import_observations(session: Session, parsed: FetchResult) -> ImportReport:

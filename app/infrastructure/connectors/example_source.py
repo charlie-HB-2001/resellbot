@@ -29,6 +29,7 @@ from app.infrastructure.connectors.base import (
     FetchScope,
     MarketConnector,
     RowError,
+    SourcePolicy,
 )
 
 DEFAULT_FIXTURE = Path(__file__).with_name("demo_observations.json")
@@ -55,6 +56,16 @@ class DemoConnector(MarketConnector):
             permission_verified=True,
             permission_note="Datos ficticios propios; no proceden de ninguna plataforma",
             min_interval=timedelta(days=30),
+            policy=SourcePolicy(
+                documentation="docs/FUENTES.md",
+                authentication="Ninguna",
+                allowed_data="Precios inventados para probar la aplicación",
+                rate_limits="Una carga cada 30 días para no duplicar datos",
+                cost="Gratis",
+                attribution="Se muestra siempre como DEMO y datos ficticios",
+                retention="Sin límite: no hay datos de terceros",
+                on_error="Se anota en la fuente y no se guarda nada de esa carga",
+            ),
         )
 
     def availability(self) -> Availability:
@@ -93,4 +104,6 @@ class DemoConnector(MarketConnector):
             observation_type=ObservationType(item["observation_type"]),
             condition=Condition(item["condition"]),
             source_reference=item["reference"],
+            region=item.get("region"),
+            sample_size=item.get("sample_size"),
         )

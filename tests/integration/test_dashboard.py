@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -6,7 +7,7 @@ from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
 from app.application import inventory
-from app.infrastructure.database.models import Opportunity
+from app.infrastructure.database.models import MarketObservation, Opportunity, Product, Variant
 
 SCRIPT = Path(__file__).resolve().parents[2] / "app" / "dashboard" / "streamlit_app.py"
 
@@ -47,12 +48,17 @@ def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> Non
     assert "Precio de compra" in panel.error[0].value
 
     panel.text_input(key="calc_price").input("120,00")
+    panel.text_input(key="calc_inbound").input("0")
     panel.text_input(key="calc_fee").input("8,5")
     panel.text_input(key="calc_outbound").input("7")
     _click(panel, "Calcular")
     opportunity = session.scalar(select(Opportunity))
     assert opportunity.estimated_acquisition_cost_minor == 12000
     assert any("DATOS FICTICIOS" in t.value for t in panel.text)
+    metrics = [m.label for m in panel.metric]
+    assert "Beneficio estimado, conservador" in metrics and "Beneficio estimado, base" in metrics
+    assert not any("ptimista" in label for label in metrics if label.startswith("Beneficio"))
+    assert any("Escenario optimista, no usar" in c.value for c in panel.caption)
 
     panel.selectbox(key="purchase_variant").select(demo)
     panel.text_input(key="purchase_price").input("120")
@@ -78,7 +84,8 @@ def test_real_purchase_closes_the_opportunity(
     _click(panel, "Cargar datos de esta fuente")
     demo = next(o for o in panel.selectbox(key="calc_variant").options if "DEMO-001" in o)
     panel.selectbox(key="calc_variant").select(demo)
-    for key, value in (("calc_price", "120"), ("calc_fee", "10"), ("calc_outbound", "7")):
+    costs = {"calc_price": "120", "calc_inbound": "0", "calc_fee": "10", "calc_outbound": "7"}
+    for key, value in costs.items():
         panel.text_input(key=key).input(value)
     _click(panel, "Calcular")
     panel.selectbox(key="purchase_variant").select(demo)
@@ -87,3 +94,45 @@ def test_real_purchase_closes_the_opportunity(
     _click(panel, "Guardar compra")
     assert session.scalar(select(Opportunity)).status == "purchased"
     assert len(inventory.list_purchases(session, simulation=False)) == 1
+
+
+def test_manual_price_fee_and_insufficient_data(panel: AppTest, session: Session) -> None:
+    variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+    session.add(variant)
+    session.commit()
+    panel.run()
+    panel.text_input(key="obs_source").input("Anotado por mí")
+    panel.selectbox(key="obs_type").select("Venta completada")
+    panel.text_input(key="obs_price").input("180")
+    _click(panel, "Guardar precio")
+    observation = session.scalar(select(MarketObservation))
+    assert (observation.price_minor, observation.region) == (18000, None)
+
+    panel.text_input(key="fee_marketplace").input("Mercado")
+    panel.text_input(key="fee_region").input("ES")
+    panel.text_input(key="fee_rate").input("9")
+    panel.date_input(key="fee_verified").set_value(date.today())
+    _click(panel, "Guardar tarifa")
+    schedule = panel.selectbox(key="calc_schedule")
+    schedule.select(next(o for o in schedule.options if "Mercado" in o))
+    panel.text_input(key="calc_price").input("100")
+    panel.text_input(key="calc_outbound").input("5")
+    _click(panel, "Calcular")
+    opportunity = session.scalar(select(Opportunity))
+    assert opportunity.recommendation == "insufficient_data"
+    text = " ".join(m.value for m in panel.markdown)
+    assert "Datos insuficientes" in text and "Solo hay 1 de las 3" in text
+    assert "envío de entrada" in text
+
+
+def test_backtest_shows_the_small_sample_warning(panel: AppTest) -> None:
+    panel.run()
+    _click(panel, "Cargar datos de esta fuente")
+    box = panel.selectbox(key="bt_variant")
+    box.select(next(o for o in box.options if "DEMO-001" in o))
+    for key, value in (("price", "120"), ("inbound", "0"), ("fee", "10"), ("outbound", "7")):
+        panel.text_input(key=f"bt_{key}").input(value)
+    _click(panel, "Simular")
+    warnings = " ".join(w.value for w in panel.warning)
+    assert "FICTICIOS" in warnings and "Muestra insuficiente" in warnings
+    assert "Error medio de precio" in {m.label for m in panel.metric}

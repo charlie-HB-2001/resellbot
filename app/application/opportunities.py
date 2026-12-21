@@ -1,42 +1,41 @@
-"""Casos de uso de oportunidades: reunir datos, calcular y guardar.
+"""Casos de uso de oportunidades: reunir datos, analizar y guardar.
 
-Las fórmulas viven en el dominio (``profitability`` y ``scoring``). Aquí se
+Las fórmulas viven en el dominio (``analysis`` y los módulos que usa). Aquí se
 eligen las observaciones y se guarda todo lo necesario para repetir el cálculo.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.application.errors import ConflictError, RuleViolation, get_or_fail
+from app.application.fees import get_current_fee
 from app.application.products import get_variant
-from app.domain.models import Condition, ObservationType, OpportunityStatus, SourceType
+from app.domain.analysis import Analysis, AnalysisRequest, analyze
+from app.domain.analysis_config import AnalysisConfig
+from app.domain.models import (
+    Condition,
+    ObservationType,
+    OpportunityStatus,
+    Recommendation,
+    SourceType,
+)
 from app.domain.money import BASE_CURRENCY, Money
+from app.domain.pricing import PRICE_TYPES, PriceBasis, PricePoint, normalize_region
 from app.domain.profitability import (
-    SALES_WINDOW,
     AcquisitionCosts,
-    PriceBasis,
-    PricePoint,
-    ProfitabilityError,
     ProfitEstimate,
-    SalePriceEstimate,
+    Scenario,
     SellingCosts,
-    estimate_profit,
-    estimate_sale_price,
 )
-from app.domain.scoring import (
-    CALCULATION_VERSION,
-    ScoreResult,
-    initial_status,
-    percent,
-    score_opportunity,
-)
+from app.domain.scoring import CALCULATION_VERSION, percent, summarize_shortfalls
 from app.infrastructure.database.models import (
     MarketObservation,
     Opportunity,
@@ -46,104 +45,283 @@ from app.infrastructure.database.models import (
 
 OPEN_STATUSES = (OpportunityStatus.WATCH.value, OpportunityStatus.REVIEW.value)
 ESTIMATE_WARNING = "Estimación, no beneficio realizado: precios y costes pueden variar."
+# Las ventas anteriores a la ventana no se usan, pero se avisa de que existen.
+LOOKBACK_DAYS = 365
+STATUS_BY_RECOMMENDATION = {
+    Recommendation.REVIEW: OpportunityStatus.REVIEW,
+    Recommendation.WATCH: OpportunityStatus.WATCH,
+    Recommendation.INSUFFICIENT_DATA: OpportunityStatus.WATCH,
+    Recommendation.DISCARD: OpportunityStatus.DISMISSED,
+}
+RECOMMENDATION_LABELS = {
+    Recommendation.REVIEW: "Revisar",
+    Recommendation.WATCH: "Vigilar",
+    Recommendation.DISCARD: "Descartar",
+    Recommendation.INSUFFICIENT_DATA: "Datos insuficientes",
+}
+SCENARIO_LABELS = {
+    Scenario.CONSERVATIVE: "Conservador",
+    Scenario.BASE: "Base",
+    Scenario.OPTIMISTIC: "Optimista (no usar para decidir)",
+}
 
 
 @dataclass(frozen=True, slots=True)
-class Evaluation:
-    price: SalePriceEstimate
-    profit: ProfitEstimate
-    score: ScoreResult
+class FeeOrigin:
+    """De dónde sale la comisión aplicada."""
+
+    marketplace: str | None = None
+    region: str | None = None
+    verified_at: datetime | None = None
 
 
-def evaluate_inputs(inputs: dict[str, Any]) -> Evaluation:
+def _optional_date(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+def evaluate_inputs(inputs: dict[str, Any]) -> Analysis:
     """Calcula solo a partir de las entradas guardadas; mismo dato, mismo resultado."""
     if inputs["version"] != CALCULATION_VERSION:
         raise RuleViolation(f"Cálculo hecho con otra versión de fórmula: {inputs['version']}")
     points = [
         PricePoint(
-            o["price_minor"],
-            datetime.fromisoformat(o["observed_at"]),
-            ObservationType(o["type"]),
+            price_minor=o["price_minor"],
+            observed_at=datetime.fromisoformat(o["observed_at"]),
+            observation_type=ObservationType(o["type"]),
+            currency=o["currency"],
+            condition=Condition(o["condition"]),
+            region=o["region"],
+            source=o["source"],
         )
         for o in inputs["observations"]
     ]
-    try:
-        price = estimate_sale_price(points, datetime.fromisoformat(inputs["as_of"]))
-        if price is None:
-            raise RuleViolation("No hay precios de mercado recientes para estimar la venta")
-        profit = estimate_profit(
-            price.price_minor,
-            AcquisitionCosts(**inputs["acquisition"]),
-            SellingCosts(**inputs["selling"]),
-        )
-    except ProfitabilityError as exc:
-        raise RuleViolation(str(exc)) from exc
-    return Evaluation(price, profit, score_opportunity(profit, price))
+    request = AnalysisRequest(
+        acquisition=AcquisitionCosts(**inputs["acquisition"]),
+        selling=SellingCosts(**inputs["selling"]),
+        condition=Condition(inputs["condition"]),
+        region=inputs["region"],
+        fee_verified_at=_optional_date(inputs["fee"]["verified_at"]),
+        config=AnalysisConfig(**inputs["config"]),
+    )
+    return analyze(points, request, datetime.fromisoformat(inputs["as_of"]))
 
 
-def _explain(evaluation: Evaluation, inputs: dict[str, Any], is_demo: bool) -> str:
-    price, profit, score = evaluation.price, evaluation.profit, evaluation.score
+def _result(analysis: Analysis) -> dict[str, Any]:
+    price = analysis.price
+    return {
+        "scenarios": {name.value: asdict(s) for name, s in analysis.scenarios.items()},
+        "price": None
+        if price is None
+        else asdict(price) | {"spread_basis_points": price.spread_basis_points},
+        "components": [asdict(c) for c in analysis.components],
+        "summary": summarize_shortfalls(analysis.components),
+        "reasons": list(analysis.reasons),
+        "risks": [asdict(r) for r in analysis.risks],
+        "excluded": {
+            "other_currency": analysis.comparables.other_currency,
+            "other_condition": analysis.comparables.other_condition,
+            "other_region": analysis.comparables.other_region,
+        },
+    }
 
-    def eur(minor: int) -> str:
-        return str(Money(minor, BASE_CURRENCY))
 
-    if price.basis is PriceBasis.COMPLETED_SALES:
-        basis = f"mediana de {price.sample_size} ventas completadas (90 días)"
-    else:
-        basis = f"anuncio más barato de {price.sample_size} (30 días); no hay ventas completadas"
-    fee = percent(inputs["selling"]["fee_basis_points"])
-    lines = ["DATOS FICTICIOS de demostración."] if is_demo else []
-    lines += [
-        ESTIMATE_WARNING,
-        f"Venta estimada: {eur(price.price_minor)} — {basis}.",
-        f"Coste de adquisición: {eur(profit.acquisition_cost_minor)}.",
-        f"Comisiones: {eur(profit.fees_minor)} ({fee} más fijo); "
-        f"envío: {eur(profit.shipping_minor)}; otros: {eur(profit.other_costs_minor)}.",
-        f"Beneficio estimado: {eur(profit.profit_minor)}; "
-        f"ROI estimado: {percent(profit.roi_basis_points)}.",
-        f"Puntuación {score.score}/100 (fórmula {inputs['version']}):",
+def _money(minor: int | None) -> str:
+    return "desconocido" if minor is None else str(Money(minor, BASE_CURRENCY))
+
+
+def _explain_price(analysis: Analysis) -> list[str]:
+    price = analysis.price
+    if price is None:
+        return ["Venta estimada: desconocida."]
+    if price.basis is PriceBasis.ASKING_PRICES:
+        return [
+            f"Precio de referencia: {_money(price.base_minor)}, el anuncio más barato de "
+            f"{price.sample_size} en {price.window_days} días. No es una venta."
+        ]
+    lines = [
+        f"Venta estimada: {_money(price.base_minor)} — mediana de {price.sample_size} ventas "
+        f"completadas en {price.window_days} días; la última, de hace {price.latest_age_days} días."
     ]
-    lines += [f"- {c.name}: {c.points}/{c.max_points} ({c.reason})" for c in score.components]
-    lines += [f"- {note}" for note in score.notes]
-    if inputs["excluded_observations"]:
+    if price.q1_minor is not None:
         lines.append(
-            f"Se excluyen {inputs['excluded_observations']} observaciones de otra moneda, "
-            "otra condición o condición desconocida."
+            f"Rango intercuartílico: de {_money(price.q1_minor)} a {_money(price.q3_minor)}."
         )
+    else:
+        lines.append("Rango intercuartílico: datos insuficientes.")
+    return lines
+
+
+def _explain_fee(inputs: dict[str, Any], base: ProfitEstimate | None) -> str:
+    origin, basis_points = inputs["fee"], inputs["selling"]["fee_basis_points"]
+    if basis_points is None:
+        return "Comisión: desconocida."
+    where = "introducida a mano"
+    if origin["marketplace"]:
+        where = f"tarifa de {origin['marketplace']} ({origin['region']})"
+    verified = _optional_date(origin["verified_at"])
+    checked = f"verificada el {verified:%d/%m/%Y}" if verified else "sin verificar"
+    amount = f"{_money(base.fees_minor)}, " if base else ""
+    return f"Comisión: {amount}{percent(basis_points)} más fijo; {where}, {checked}."
+
+
+def _explain(analysis: Analysis, inputs: dict[str, Any], is_demo: bool) -> str:
+    base = analysis.scenarios.get(Scenario.BASE)
+    lines = ["DATOS FICTICIOS de demostración."] if is_demo else []
+    lines.append(ESTIMATE_WARNING)
+    lines.append(f"Resultado: {RECOMMENDATION_LABELS[analysis.recommendation]}.")
+    lines += [f"- {reason}" for reason in analysis.reasons]
+    lines += _explain_price(analysis)
+    cost = AcquisitionCosts(**inputs["acquisition"]).total_minor
+    lines.append(f"Coste de adquisición: {_money(cost)}.")
+    lines.append(_explain_fee(inputs, base))
+    if base:
+        lines.append(
+            f"Envío: {_money(base.shipping_minor)}; otros: {_money(base.other_costs_minor)}; "
+            f"reserva por devoluciones: {_money(base.return_reserve_minor)}."
+        )
+    for name, scenario in analysis.scenarios.items():
+        roi = scenario.roi_basis_points
+        lines.append(
+            f"{SCENARIO_LABELS[name]}: venta {_money(scenario.sale_price_minor)}, beneficio "
+            f"estimado {_money(scenario.profit_minor)}, "
+            f"ROI {'no calculable' if roi is None else percent(roi)}."
+        )
+    if analysis.score is None:
+        lines.append(f"Sin puntuación: faltan datos (fórmula {inputs['version']}).")
+    else:
+        lines.append(f"Puntuación {analysis.score}/100 (fórmula {inputs['version']}):")
+        lines += [
+            f"- {c.name}: {c.points}/{c.max_points} ({c.reason})" for c in analysis.components
+        ]
+        if base.profit_minor <= 0:
+            lines.append("- Se queda en 0 porque no hay beneficio estimado.")
+        if summary := summarize_shortfalls(analysis.components):
+            lines.append(summary)
+    if excluded := analysis.comparables.excluded:
+        lines.append(
+            f"Se excluyen {excluded} observaciones de otra moneda, condición o región, o de "
+            "condición desconocida."
+        )
+    lines.append("Riesgos:")
+    lines += [f"- {risk.message}" for risk in analysis.risks]
     return "\n".join(lines)
 
 
-def _market_inputs(
-    session: Session, variant: Variant, condition: Condition, as_of: datetime
-) -> tuple[list[MarketObservation], int, bool]:
-    """Observaciones utilizables, cuántas se excluyen y si son de demostración."""
+def _market_observations(
+    session: Session, variant_id: int, since: datetime, until: datetime
+) -> tuple[list[tuple[MarketObservation, str]], bool]:
+    """Observaciones con el nombre de su fuente, y si son de demostración."""
     rows = session.execute(
-        select(MarketObservation, Source.source_type)
+        select(MarketObservation, Source.name, Source.source_type)
         .join(Source)
         .where(
-            MarketObservation.variant_id == variant.id,
-            MarketObservation.observed_at >= as_of - SALES_WINDOW,
-            MarketObservation.observed_at <= as_of,
-            MarketObservation.observation_type.in_(
-                [
-                    ObservationType.COMPLETED_SALE.value,
-                    ObservationType.ACTIVE_LISTING.value,
-                    ObservationType.ASK.value,
-                ]
-            ),
+            MarketObservation.variant_id == variant_id,
+            MarketObservation.observed_at >= since,
+            MarketObservation.observed_at <= until,
+            MarketObservation.observation_type.in_([t.value for t in PRICE_TYPES]),
         )
         .order_by(MarketObservation.observed_at, MarketObservation.id)
     ).all()
     # Los datos ficticios nunca se mezclan con los reales.
-    real = [obs for obs, kind in rows if kind != SourceType.DEMO.value]
+    real = [(obs, name) for obs, name, kind in rows if kind != SourceType.DEMO.value]
     is_demo = bool(rows) and not real
-    candidates = real or [obs for obs, _ in rows]
-    usable = [
-        obs
-        for obs in candidates
-        if obs.currency == BASE_CURRENCY and obs.condition == condition.value
+    return real or [(obs, name) for obs, name, _ in rows], is_demo
+
+
+def load_price_points(
+    session: Session, variant_id: int, since: datetime, until: datetime
+) -> tuple[list[PricePoint], bool]:
+    rows, is_demo = _market_observations(session, variant_id, since, until)
+    points = [
+        PricePoint(
+            price_minor=obs.price_minor,
+            observed_at=obs.observed_at,
+            observation_type=ObservationType(obs.observation_type),
+            currency=obs.currency,
+            condition=Condition(obs.condition),
+            region=obs.region,
+            source=name,
+            recorded_at=obs.recorded_at,
+        )
+        for obs, name in rows
     ]
-    return usable, len(candidates) - len(usable), is_demo
+    return points, is_demo
+
+
+def lookback(config: AnalysisConfig) -> timedelta:
+    return timedelta(days=max(LOOKBACK_DAYS, config.sales_window_days, config.listings_window_days))
+
+
+def prepare_request(
+    session: Session,
+    variant: Variant,
+    acquisition: AcquisitionCosts,
+    selling: SellingCosts,
+    *,
+    condition: Condition,
+    region: str | None,
+    fee_schedule_id: int | None,
+    config: AnalysisConfig,
+) -> tuple[AnalysisRequest, FeeOrigin]:
+    """Completa la petición con la tarifa elegida y la región de la variante."""
+    if acquisition.quantity != 1:
+        raise RuleViolation("Las oportunidades se calculan por unidad")
+    origin = FeeOrigin()
+    if fee_schedule_id is not None:
+        if selling.fee_basis_points is not None or selling.fixed_fee_minor:
+            raise RuleViolation("Elige una tarifa guardada o escribe la comisión, no ambas")
+        fee = get_current_fee(session, fee_schedule_id)
+        if fee.currency != BASE_CURRENCY:
+            raise RuleViolation(f"La tarifa está en {fee.currency}, no en {BASE_CURRENCY}")
+        selling = replace(
+            selling, fee_basis_points=fee.fee_basis_points, fixed_fee_minor=fee.fixed_fee_minor
+        )
+        origin = FeeOrigin(fee.marketplace, fee.region, fee.verified_at)
+    request = AnalysisRequest(
+        acquisition=acquisition,
+        selling=selling,
+        condition=Condition(condition),
+        region=normalize_region(region) or normalize_region(variant.region),
+        fee_verified_at=origin.verified_at,
+        config=config,
+    )
+    return request, origin
+
+
+def _build_inputs(
+    request: AnalysisRequest,
+    origin: FeeOrigin,
+    observations: Sequence[tuple[MarketObservation, str]],
+    now: datetime,
+) -> dict[str, Any]:
+    return {
+        "version": CALCULATION_VERSION,
+        "as_of": now.isoformat(),
+        "currency": BASE_CURRENCY,
+        "condition": request.condition.value,
+        "region": request.region,
+        "acquisition": asdict(request.acquisition),
+        "selling": asdict(request.selling),
+        "fee": {
+            "marketplace": origin.marketplace,
+            "region": origin.region,
+            "verified_at": origin.verified_at.isoformat() if origin.verified_at else None,
+        },
+        "config": asdict(request.config),
+        "observations": [
+            {
+                "id": obs.id,
+                "type": obs.observation_type,
+                "price_minor": obs.price_minor,
+                "currency": obs.currency,
+                "condition": obs.condition,
+                "region": obs.region,
+                "source": source,
+                "observed_at": obs.observed_at.isoformat(),
+            }
+            for obs, source in observations
+        ],
+    }
 
 
 def calculate_opportunity(
@@ -153,39 +331,34 @@ def calculate_opportunity(
     selling: SellingCosts,
     condition: Condition = Condition.NEW,
     now: datetime | None = None,
+    *,
+    region: str | None = None,
+    fee_schedule_id: int | None = None,
+    config: AnalysisConfig | None = None,
 ) -> Opportunity:
-    """Calcula y guarda una oportunidad en EUR. El llamador hace ``commit``.
+    """Analiza una compra en EUR y guarda el resultado. El llamador hace ``commit``.
 
-    Las oportunidades abiertas anteriores de la misma variante pasan a
-    ``expired``: se conservan como historial.
+    "Datos insuficientes" es un resultado válido y también se guarda. Las
+    oportunidades abiertas anteriores de la misma variante pasan a ``expired``.
     """
     now = now or datetime.now(UTC)
-    if acquisition.quantity != 1:
-        raise RuleViolation("Las oportunidades se calculan por unidad")
     variant = get_variant(session, variant_id)
-    observations, excluded, is_demo = _market_inputs(session, variant, Condition(condition), now)
-    if not observations:
-        detail = f" ({excluded} excluidas por moneda o condición)" if excluded else ""
-        raise RuleViolation(f"No hay precios de mercado utilizables para esta variante{detail}")
-    inputs: dict[str, Any] = {
-        "version": CALCULATION_VERSION,
-        "as_of": now.isoformat(),
-        "currency": BASE_CURRENCY,
-        "condition": Condition(condition).value,
-        "acquisition": asdict(acquisition),
-        "selling": asdict(selling),
-        "excluded_observations": excluded,
-        "observations": [
-            {
-                "id": obs.id,
-                "type": obs.observation_type,
-                "price_minor": obs.price_minor,
-                "observed_at": obs.observed_at.isoformat(),
-            }
-            for obs in observations
-        ],
-    }
-    evaluation = evaluate_inputs(inputs)
+    request, origin = prepare_request(
+        session,
+        variant,
+        acquisition,
+        selling,
+        condition=condition,
+        region=region,
+        fee_schedule_id=fee_schedule_id,
+        config=config or AnalysisConfig(),
+    )
+    observations, is_demo = _market_observations(
+        session, variant.id, now - lookback(request.config), now
+    )
+    inputs = _build_inputs(request, origin, observations, now)
+    analysis = evaluate_inputs(inputs)
+    base = analysis.scenarios.get(Scenario.BASE)
     session.execute(
         update(Opportunity)
         .where(Opportunity.variant_id == variant.id, Opportunity.status.in_(OPEN_STATUSES))
@@ -195,18 +368,22 @@ def calculate_opportunity(
         variant=variant,
         calculated_at=now,
         currency=BASE_CURRENCY,
-        estimated_sale_price_minor=evaluation.profit.sale_price_minor,
-        estimated_fees_minor=evaluation.profit.fees_minor,
-        estimated_shipping_minor=evaluation.profit.shipping_minor,
-        estimated_other_costs_minor=evaluation.profit.other_costs_minor,
-        estimated_profit_minor=evaluation.profit.profit_minor,
-        estimated_roi_basis_points=evaluation.profit.roi_basis_points,
-        score=evaluation.score.score,
-        confidence=evaluation.score.confidence.value,
-        status=initial_status(evaluation.score).value,
+        estimated_sale_price_minor=base.sale_price_minor if base else None,
+        estimated_fees_minor=base.fees_minor if base else None,
+        estimated_shipping_minor=request.selling.outbound_shipping_minor,
+        estimated_other_costs_minor=request.selling.other_costs_minor,
+        estimated_return_reserve_minor=base.return_reserve_minor if base else None,
+        estimated_acquisition_cost_minor=request.acquisition.total_minor,
+        estimated_profit_minor=base.profit_minor if base else None,
+        estimated_roi_basis_points=base.roi_basis_points if base else None,
+        score=analysis.score,
+        confidence=analysis.confidence.value,
+        status=STATUS_BY_RECOMMENDATION[analysis.recommendation].value,
+        recommendation=analysis.recommendation.value,
         calculation_version=CALCULATION_VERSION,
-        explanation=_explain(evaluation, inputs, is_demo),
+        explanation=_explain(analysis, inputs, is_demo),
         calculation_inputs=json.dumps(inputs),
+        calculation_result=json.dumps(_result(analysis)),
         uses_demo_data=is_demo,
     )
     session.add(opportunity)
@@ -221,14 +398,16 @@ def get_opportunity(session: Session, opportunity_id: int) -> Opportunity:
 def list_opportunities(
     session: Session, *, include_closed: bool = False, min_score: int = 0
 ) -> list[Opportunity]:
-    """De mayor a menor puntuación; por defecto, solo las abiertas."""
+    """De mayor a menor puntuación (sin puntuar, al final); por defecto, solo las abiertas."""
     query = select(Opportunity).options(joinedload(Opportunity.variant).joinedload(Variant.product))
     if not include_closed:
         query = query.where(Opportunity.status.in_(OPEN_STATUSES))
     if min_score:
         query = query.where(Opportunity.score >= min_score)
     return list(
-        session.scalars(query.order_by(Opportunity.score.desc(), Opportunity.calculated_at.desc()))
+        session.scalars(
+            query.order_by(Opportunity.score.desc().nulls_last(), Opportunity.calculated_at.desc())
+        )
     )
 
 

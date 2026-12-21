@@ -13,7 +13,9 @@ Principios aplicados (ver docs/03_DATOS_Y_MODELOS.md):
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -36,6 +38,7 @@ from app.domain.models import (
     ObservationType,
     OpportunityStatus,
     PurchaseStatus,
+    Recommendation,
     ReleaseStatus,
     SaleStatus,
     SourceType,
@@ -200,6 +203,9 @@ class MarketObservation(Base):
     source_reference: Mapped[str | None] = mapped_column(String(500))
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     raw_payload_hash: Mapped[str | None] = mapped_column(String(64))
+    # Cuándo se guardó aquí (NULL en filas anteriores a este campo): permite saber
+    # qué datos se conocían en una fecha pasada.
+    recorded_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utc_now)
 
     variant: Mapped[Variant] = relationship(back_populates="observations")
     source: Mapped[Source] = relationship()
@@ -209,7 +215,9 @@ class Opportunity(Base):
     """Resultado de un cálculo de rentabilidad para una variante.
 
     ``calculation_version`` identifica la fórmula usada para poder reproducir
-    resultados antiguos. Beneficio y ROI pueden ser negativos.
+    resultados antiguos. Beneficio y ROI pueden ser negativos, y son ``NULL``
+    cuando faltan datos para calcularlos. Las cifras son las del escenario base;
+    el resto del análisis está en ``calculation_result``.
     """
 
     __tablename__ = "opportunities"
@@ -219,10 +227,15 @@ class Opportunity(Base):
             f"confidence IS NULL OR confidence IN ({enum_values(Confidence)})",
             name="confidence_valid",
         ),
+        CheckConstraint(
+            f"recommendation IS NULL OR recommendation IN ({enum_values(Recommendation)})",
+            name="recommendation_valid",
+        ),
         CheckConstraint("score IS NULL OR (score >= 0 AND score <= 100)", name="score_range"),
         CheckConstraint(
             "estimated_sale_price_minor >= 0 AND estimated_fees_minor >= 0 "
-            "AND estimated_shipping_minor >= 0 AND estimated_other_costs_minor >= 0",
+            "AND estimated_shipping_minor >= 0 AND estimated_other_costs_minor >= 0 "
+            "AND estimated_return_reserve_minor >= 0 AND estimated_acquisition_cost_minor >= 0",
             name="estimates_non_negative",
         ),
         CheckConstraint("length(trim(calculation_version)) > 0", name="version_not_empty"),
@@ -235,34 +248,61 @@ class Opportunity(Base):
     variant_id: Mapped[int] = mapped_column(_fk("variants.id"))
     calculated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
     currency: Mapped[str] = mapped_column(String(3), default="EUR")
-    estimated_sale_price_minor: Mapped[int] = mapped_column(BigInteger)
-    estimated_fees_minor: Mapped[int] = mapped_column(BigInteger)
-    estimated_shipping_minor: Mapped[int] = mapped_column(BigInteger)
-    estimated_other_costs_minor: Mapped[int] = mapped_column(BigInteger)
-    estimated_profit_minor: Mapped[int] = mapped_column(BigInteger)
-    estimated_roi_basis_points: Mapped[int] = mapped_column(Integer)
+    estimated_sale_price_minor: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_fees_minor: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_shipping_minor: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_other_costs_minor: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_return_reserve_minor: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_acquisition_cost_minor: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_profit_minor: Mapped[int | None] = mapped_column(BigInteger)
+    estimated_roi_basis_points: Mapped[int | None] = mapped_column(Integer)
     score: Mapped[int | None] = mapped_column(Integer)
     confidence: Mapped[str | None] = mapped_column(String(10))
     status: Mapped[str] = mapped_column(String(20), default=OpportunityStatus.WATCH.value)
+    # NULL en los cálculos anteriores a la fórmula v2.
+    recommendation: Mapped[str | None] = mapped_column(String(20))
     calculation_version: Mapped[str] = mapped_column(String(32))
     explanation: Mapped[str | None] = mapped_column(Text)
     # JSON con todos los datos de entrada: permite reproducir el cálculo.
     calculation_inputs: Mapped[str | None] = mapped_column(Text)
+    # JSON con escenarios, subpuntuaciones, motivos y riesgos.
+    calculation_result: Mapped[str | None] = mapped_column(Text)
     uses_demo_data: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     alerted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     variant: Mapped[Variant] = relationship(back_populates="opportunities")
 
     @property
-    def estimated_acquisition_cost_minor(self) -> int:
-        """Coste de adquisición implícito en las cifras guardadas."""
-        return (
-            self.estimated_sale_price_minor
-            - self.estimated_fees_minor
-            - self.estimated_shipping_minor
-            - self.estimated_other_costs_minor
-            - self.estimated_profit_minor
-        )
+    def analysis(self) -> dict[str, Any] | None:
+        """Detalle del análisis; ``None`` en cálculos antiguos."""
+        return json.loads(self.calculation_result) if self.calculation_result else None
+
+
+class FeeSchedule(Base):
+    """Tarifa de un marketplace en una región. Una tarifa nueva es una fila nueva."""
+
+    __tablename__ = "fee_schedules"
+    __table_args__ = (
+        CheckConstraint("length(trim(marketplace)) > 0", name="marketplace_not_empty"),
+        CheckConstraint("length(trim(region)) > 0", name="region_not_empty"),
+        CheckConstraint(
+            "fee_basis_points >= 0 AND fee_basis_points <= 10000 AND fixed_fee_minor >= 0",
+            name="fees_range",
+        ),
+        _currency_check("currency", "currency_iso"),
+        Index("ix_fee_schedules_marketplace_region", "marketplace", "region"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    marketplace: Mapped[str] = mapped_column(String(100))
+    region: Mapped[str] = mapped_column(String(32))
+    fee_basis_points: Mapped[int] = mapped_column(Integer)
+    fixed_fee_minor: Mapped[int] = mapped_column(BigInteger, default=0)
+    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    # NULL = nadie ha comprobado la tarifa en su fuente.
+    verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    source_url: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
 
 
 class Purchase(Base):

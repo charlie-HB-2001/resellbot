@@ -54,6 +54,15 @@ class Confidence(StrEnum):
     HIGH = "high"
 
 
+class Recommendation(StrEnum):
+    """Resultado del análisis: un filtro operativo, no una probabilidad de éxito."""
+
+    REVIEW = "review"
+    WATCH = "watch"
+    DISCARD = "discard"
+    INSUFFICIENT_DATA = "insufficient_data"
+
+
 class OpportunityStatus(StrEnum):
     WATCH = "watch"
     REVIEW = "review"
@@ -136,6 +145,7 @@ class ObservationInput:
 
     Es lo que entrega cualquier conector (CSV, demo o real) a la capa de
     aplicación. Los campos opcionales a ``None`` significan "desconocido".
+    ``variant_id`` empareja directamente con una variante ya registrada.
     """
 
     brand: str
@@ -149,3 +159,6 @@ class ObservationInput:
     observation_type: ObservationType
     condition: Condition
     source_reference: str | None
+    region: str | None = None
+    sample_size: int | None = None
+    variant_id: int | None = None

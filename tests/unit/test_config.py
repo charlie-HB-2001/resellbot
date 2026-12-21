@@ -53,3 +53,19 @@ def test_telegram_token_requires_chat_id(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token-ficticio")
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_analysis_parameters_come_from_one_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().analysis.sales_window_days == 60
+    monkeypatch.setenv("ANALYSIS__SALES_WINDOW_DAYS", "45")
+    assert Settings().analysis.sales_window_days == 45
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("SALES_WINDOW_DAYS", "muchos"), ("MARGIN_POINTS", "50"), ("VENTANA", "30")],
+)
+def test_invalid_analysis_parameters(monkeypatch, name: str, value: str) -> None:
+    monkeypatch.setenv(f"ANALYSIS__{name}", value)
+    with pytest.raises(ValidationError):
+        Settings()
