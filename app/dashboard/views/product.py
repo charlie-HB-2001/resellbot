@@ -194,7 +194,7 @@ def _price_chart(page: Page, observations: list[MarketObservation], currency: st
 
 
 def _data_entry(session: Session, settings: Settings, catalog: list[Product]) -> None:
-    with st.expander("Añadir un producto"), st.form("product"):
+    with st.expander("Añadir un producto"), st.form("product_form"):
         brand = st.text_input("Marca", key="product_brand")
         name = st.text_input("Nombre", key="product_name")
         category = st.selectbox(
