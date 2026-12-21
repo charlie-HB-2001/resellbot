@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from sqlalchemy import (
     BigInteger,
@@ -33,15 +33,20 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
 from app.domain.models import (
     Category,
+    ChangeKind,
     Condition,
     Confidence,
+    HypotheticalDecision,
+    NotificationStatus,
     ObservationType,
     OpportunityStatus,
     PurchaseStatus,
     Recommendation,
+    RecordType,
     ReleaseStatus,
     SaleStatus,
     SourceType,
+    TaskStatus,
 )
 from app.infrastructure.database.base import Base, UTCDateTime, enum_values, utc_now
 
@@ -129,6 +134,8 @@ class Source(Base):
     last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_error_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_error_message: Mapped[str | None] = mapped_column(Text)
+    # Última consulta, con o sin éxito: es la que cuenta para el límite de frecuencia.
+    last_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Drop(Base):
@@ -188,6 +195,7 @@ class MarketObservation(Base):
         Index("ix_market_observations_source_id", "source_id"),
         Index("ix_market_observations_observed_at", "observed_at"),
         Index("ix_market_observations_observation_type", "observation_type"),
+        Index("uq_market_observations_event_key", "event_key", unique=True),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -206,6 +214,8 @@ class MarketObservation(Base):
     # Cuándo se guardó aquí (NULL en filas anteriores a este campo): permite saber
     # qué datos se conocían en una fecha pasada.
     recorded_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utc_now)
+    # Huella del evento (NULL en filas anteriores a este campo): impide duplicarlo.
+    event_key: Mapped[str | None] = mapped_column(String(64))
 
     variant: Mapped[Variant] = relationship(back_populates="observations")
     source: Mapped[Source] = relationship()
@@ -321,6 +331,7 @@ class Purchase(Base):
         Index("ix_purchases_variant_id", "variant_id"),
         Index("ix_purchases_purchase_at", "purchase_at"),
         Index("ix_purchases_status", "status"),
+        Index("uq_purchases_idempotency_key", "idempotency_key", unique=True),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -337,6 +348,10 @@ class Purchase(Base):
     status: Mapped[str] = mapped_column(String(20), default=PurchaseStatus.PLANNED.value)
     # Registrada con SIMULATION_MODE=true: nunca se mezcla con compras reales.
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Identifica la acción que la creó: repetirla no crea otra compra.
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
+    # No se guarda: avisos de límites de la última operación, para mostrarlos.
+    limit_warnings: ClassVar[tuple[str, ...]] = ()
 
     variant: Mapped[Variant] = relationship(back_populates="purchases")
     lots: Mapped[list[InventoryLot]] = relationship(
@@ -395,6 +410,7 @@ class Sale(Base):
         Index("ix_sales_inventory_lot_id", "inventory_lot_id"),
         Index("ix_sales_sold_at", "sold_at"),
         Index("ix_sales_status", "status"),
+        Index("uq_sales_idempotency_key", "idempotency_key", unique=True),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -411,16 +427,121 @@ class Sale(Base):
     status: Mapped[str] = mapped_column(String(20), default=SaleStatus.LISTED.value)
     marketplace: Mapped[str | None] = mapped_column(String(100))
     sale_reference: Mapped[str | None] = mapped_column(String(100))
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
 
     inventory_lot: Mapped[InventoryLot] = relationship(back_populates="sales")
 
 
+class OperationChange(Base):
+    """Historial de una compra o venta: qué cambió, cuándo y por qué."""
+
+    __tablename__ = "operation_changes"
+    __table_args__ = (
+        CheckConstraint(f"record_type IN ({enum_values(RecordType)})", name="record_type_valid"),
+        CheckConstraint(f"kind IN ({enum_values(ChangeKind)})", name="kind_valid"),
+        Index("ix_operation_changes_record", "record_type", "record_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    record_type: Mapped[str] = mapped_column(String(10))
+    record_id: Mapped[int] = mapped_column(Integer)
+    changed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    kind: Mapped[str] = mapped_column(String(20))
+    changes: Mapped[str] = mapped_column(Text)  # JSON: {campo: [antes, después]}
+    reason: Mapped[str | None] = mapped_column(Text)
+
+
+class SimulatedDecision(Base):
+    """Decisión hipotética sobre una oportunidad, para medir después si acertó."""
+
+    __tablename__ = "simulated_decisions"
+    __table_args__ = (
+        CheckConstraint(
+            f"decision IN ({enum_values(HypotheticalDecision)})", name="decision_valid"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    opportunity_id: Mapped[int] = mapped_column(_fk("opportunities.id"), unique=True)
+    decision: Mapped[str] = mapped_column(String(10))
+    decided_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+
+    opportunity: Mapped[Opportunity] = relationship()
+
+
+class TaskState(Base):
+    """Situación de una tarea programada, compartida por todos los procesos."""
+
+    __tablename__ = "task_states"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    paused: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    last_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_status: Mapped[str | None] = mapped_column(String(10))
+    last_message: Mapped[str | None] = mapped_column(Text)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    next_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Reserva: mientras no venza, ningún otro proceso puede ejecutar la tarea.
+    lease_id: Mapped[str | None] = mapped_column(String(32))
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class TaskRun(Base):
+    """Una ejecución de una tarea."""
+
+    __tablename__ = "task_runs"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({enum_values(TaskStatus)})", name="status_valid"),
+        Index("ix_task_runs_task_started", "task_key", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task_key: Mapped[str] = mapped_column(String(50))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    status: Mapped[str] = mapped_column(String(10))
+    message: Mapped[str | None] = mapped_column(Text)
+
+
+class Notification(Base):
+    """Aviso de Telegram. ``dedupe_key`` impide enviar dos veces el mismo."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        CheckConstraint(f"status IN ({enum_values(NotificationStatus)})", name="status_valid"),
+        Index("ix_notifications_sent_at", "sent_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
+    status: Mapped[str] = mapped_column(String(10))
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    last_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class SystemFlag(Base):
+    """Valores sueltos compartidos entre procesos (pausa general, señal de vida...)."""
+
+    __tablename__ = "system_flags"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, onupdate=utc_now)
+
+
 # Registros que forman el historial financiero: nunca se borran desde el ORM.
-PROTECTED_FINANCIAL_MODELS: tuple[type[Base], ...] = (Purchase, InventoryLot, Sale)
+PROTECTED_FINANCIAL_MODELS: tuple[type[Base], ...] = (
+    Purchase,
+    InventoryLot,
+    Sale,
+    OperationChange,
+)
 
 
 class FinancialRecordDeletionError(RuntimeError):
-    """Se intentó borrar una compra, un lote o una venta."""
+    """Se intentó borrar una compra, un lote, una venta o su historial."""
 
 
 @event.listens_for(Session, "before_flush")

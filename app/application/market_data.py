@@ -7,11 +7,13 @@ historial.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.application.errors import RuleViolation, clean_text, require_not_future, require_text
 from app.application.products import get_variant
@@ -136,6 +138,25 @@ def find_duplicate(
     )
 
 
+def event_key(variant_id: int, source_id: int, obs: ObservationInput) -> str:
+    """Huella de un evento de mercado: fuente, referencia, variante, fecha y contenido.
+
+    El precio forma parte de ella: dos ventas distintas pueden compartir enlace y día.
+    """
+    parts = [
+        source_id,
+        obs.source_reference or None,
+        variant_id,
+        obs.observed_at.astimezone(UTC).isoformat(),
+        obs.observation_type.value,
+        obs.condition.value,
+        obs.price_minor,
+        obs.currency,
+        normalize_region(obs.region),
+    ]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
 def record_observation(
     session: Session, obs: ObservationInput, report: ImportReport | None = None
 ) -> MarketObservation:
@@ -164,6 +185,7 @@ def record_observation(
         quantity_or_sample_size=obs.sample_size,
         source_reference=obs.source_reference,
         is_verified=False,
+        event_key=event_key(variant.id, source.id, obs),
     )
     session.add(observation)
     session.flush()
@@ -261,5 +283,17 @@ def observation_history(
                 MarketObservation.observation_type == observation_type.value,
             )
             .order_by(MarketObservation.observed_at, MarketObservation.id)
+        )
+    )
+
+
+def list_observations(session: Session, variant_id: int) -> list[MarketObservation]:
+    """Todas las observaciones de una variante, de la más reciente a la más antigua."""
+    return list(
+        session.scalars(
+            select(MarketObservation)
+            .options(joinedload(MarketObservation.source))
+            .where(MarketObservation.variant_id == variant_id)
+            .order_by(MarketObservation.observed_at.desc(), MarketObservation.id.desc())
         )
     )

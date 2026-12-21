@@ -294,11 +294,30 @@ class PurchaseCreate(In):
     other_costs_minor: Amount = 0
     condition: Condition = Condition.NEW
     opportunity_id: int | None = None
+    ignore_limits: bool = Field(
+        default=False, description="Registrar aunque supere un límite de capital"
+    )
+    idempotency_key: str | None = Field(
+        default=None, max_length=64, description="Repetir la misma clave no crea otra compra"
+    )
 
 
 class PurchaseStatusUpdate(In):
     status: PurchaseStatus
     condition: Condition = Condition.NEW
+    ignore_limits: bool = False
+
+
+class PurchaseCorrection(In):
+    reason: str = Field(max_length=500)
+    quantity: Quantity | None = None
+    unit_purchase_price_minor: Amount | None = None
+    inbound_shipping_minor: Amount | None = None
+    taxes_minor: Amount | None = None
+    other_costs_minor: Amount | None = None
+    purchase_at: AwareDatetime | None = None
+    retailer: str | None = Field(default=None, max_length=100)
+    order_reference: str | None = Field(default=None, max_length=100)
 
 
 class PurchaseOut(Out):
@@ -315,6 +334,9 @@ class PurchaseOut(Out):
     other_costs_minor: int
     status: str
     is_simulated: bool
+    limit_warnings: list[str] = Field(
+        default=[], description="Avisos de límites de la operación recién hecha"
+    )
 
 
 class LotOut(Out):
@@ -338,6 +360,22 @@ class SaleCreate(In):
     platform_fee_minor: Amount = 0
     outbound_shipping_minor: Amount = 0
     other_costs_minor: Amount = 0
+    sold_at: AwareDatetime | None = None
+    settled_at: AwareDatetime | None = None
+    marketplace: str | None = Field(default=None, max_length=100)
+    sale_reference: str | None = Field(default=None, max_length=100)
+    idempotency_key: str | None = Field(
+        default=None, max_length=64, description="Repetir la misma clave no crea otra venta"
+    )
+
+
+class SaleCorrection(In):
+    reason: str = Field(max_length=500)
+    gross_sale_minor: Amount | None = None
+    platform_fee_minor: Amount | None = None
+    outbound_shipping_minor: Amount | None = None
+    refund_minor: Amount | None = None
+    other_costs_minor: Amount | None = None
     sold_at: AwareDatetime | None = None
     settled_at: AwareDatetime | None = None
     marketplace: str | None = Field(default=None, max_length=100)
@@ -397,3 +435,49 @@ class ConnectorRunOut(Out):
     key: str
     status: str
     message: str
+
+
+class OperationChangeOut(BaseModel):
+    changed_at: AwareDatetime
+    kind: str
+    changes: dict[str, list[Any]] = Field(description="Campo: [valor anterior, valor nuevo]")
+    reason: str | None
+
+
+class CapitalOut(BaseModel):
+    simulation_mode: bool
+    currency: str = BASE_CURRENCY
+    total_budget_minor: int | None
+    reserve_minor: int
+    committed_minor: int
+    available_minor: int | None = Field(description="null si no hay presupuesto configurado")
+    other_currencies: list[str] = Field(description="Monedas comprometidas que no se suman")
+    integrity_error: str | None
+
+
+class TaskOut(BaseModel):
+    key: str
+    title: str
+    critical: bool
+    paused: bool
+    last_started_at: AwareDatetime | None
+    last_finished_at: AwareDatetime | None
+    last_status: str | None
+    last_message: str | None
+    next_run_at: AwareDatetime | None
+
+
+class SystemOut(BaseModel):
+    simulation_mode: bool
+    scheduler_running: bool
+    paused: bool
+    tasks: list[TaskOut]
+
+
+class TaskOutcomeOut(Out):
+    status: str
+    message: str
+
+
+class PausedIn(In):
+    paused: bool

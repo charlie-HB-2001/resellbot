@@ -156,3 +156,46 @@ def test_fees_observations_and_backtest(client: TestClient) -> None:
 def test_there_is_no_way_to_buy_automatically(client: TestClient) -> None:
     paths = client.get("/openapi.json").json()["paths"]
     assert not [p for p in paths if any(w in p for w in ("checkout", "buy", "order"))]
+
+
+def test_capital_limits_corrections_and_history(
+    engine: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("CAPITAL__TOTAL_BUDGET_MINOR", "20000")
+    get_settings.cache_clear()
+    with TestClient(create_app()) as client:
+        product = _post(client, "/products", {"brand": "Marca", "name": "Modelo"})
+        variant = _post(client, f"/products/{product['id']}/variants", {"size": "EU 42"})
+        body = {
+            "variant_id": variant["id"],
+            "quantity": 1,
+            "unit_purchase_price_minor": 20001,
+            "status": "ordered",
+            "idempotency_key": "una-accion",
+        }
+        refused = client.post("/purchases", json=body)
+        assert refused.status_code == 409 and "capital disponible" in refused.json()["detail"]
+        body["ignore_limits"] = True
+        purchase = _post(client, "/purchases", body)
+        assert purchase["limit_warnings"]
+        assert _post(client, "/purchases", body)["id"] == purchase["id"]
+        capital = client.get("/capital").json()
+        assert capital["available_minor"] == -1 and capital["integrity_error"]
+        path = f"/purchases/{purchase['id']}"
+        fix = {"reason": "Precio mal copiado", "unit_purchase_price_minor": 15000}
+        assert _post(client, f"{path}/corrections", fix, status=200)["quantity"] == 1
+        latest = client.get(f"{path}/history").json()[0]
+        assert latest["changes"] == {"unit_purchase_price_minor": [20001, 15000]}
+        assert client.get("/capital").json()["available_minor"] == 5000
+
+
+def test_system_and_tasks(client: TestClient) -> None:
+    system = client.get("/system").json()
+    assert system["scheduler_running"] is False and system["simulation_mode"] is True
+    assert "recalculate" in {t["key"] for t in system["tasks"]}
+    run = _post(client, "/system/tasks/recalculate/run", status=200)
+    assert run["status"] == "ok"
+    assert client.put("/system/paused", json={"paused": True}).json() == {"paused": True}
+    assert _post(client, "/system/tasks/recalculate/run", status=200)["status"] == "skipped"
+    assert client.put("/system/tasks/nada/paused", json={"paused": True}).status_code == 404

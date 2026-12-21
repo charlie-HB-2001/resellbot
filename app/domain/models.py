@@ -162,3 +162,35 @@ class ObservationInput:
     region: str | None = None
     sample_size: int | None = None
     variant_id: int | None = None
+
+
+class TaskStatus(StrEnum):
+    RUNNING = "running"
+    OK = "ok"
+    FAILED = "failed"
+    TIMEOUT = "timeout"
+    SKIPPED = "skipped"
+
+
+class NotificationStatus(StrEnum):
+    SENDING = "sending"
+    SENT = "sent"
+    FAILED = "failed"
+
+
+class RecordType(StrEnum):
+    PURCHASE = "purchase"
+    SALE = "sale"
+
+
+class ChangeKind(StrEnum):
+    STATUS = "status"
+    CORRECTION = "correction"
+    LIMIT_OVERRIDE = "limit_override"
+
+
+class HypotheticalDecision(StrEnum):
+    """Lo que el usuario habría hecho; solo en modo simulación."""
+
+    BUY = "buy"
+    SKIP = "skip"

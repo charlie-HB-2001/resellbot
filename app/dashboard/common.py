@@ -1,0 +1,82 @@
+"""Piezas compartidas por las páginas del panel."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from uuid import uuid4
+
+import streamlit as st
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.application import opportunities, products
+from app.application.errors import ApplicationError
+from app.application.tasks import TaskServices
+from app.config import Settings
+from app.domain.models import Recommendation
+from app.infrastructure.connectors.base import ConnectorError
+from app.infrastructure.connectors.registry import build_connectors
+from app.infrastructure.database.models import Opportunity, Variant
+from app.infrastructure.telegram.client import build_notifier
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    """Lo que necesita cada página para mostrarse."""
+
+    session: Session
+    settings: Settings
+    sessions: sessionmaker[Session]
+
+    def services(self) -> TaskServices:
+        return TaskServices(self.settings, build_notifier(self.settings), build_connectors())
+
+
+def submit(session: Session, action: Callable[[], str], form: str | None = None) -> None:
+    """Ejecuta una acción del usuario: confirma y avisa, o muestra el error.
+
+    ``form`` renueva su clave de idempotencia al terminar bien.
+    """
+    try:
+        message = action()
+        session.commit()
+    except (ApplicationError, ConnectorError, ValueError) as exc:
+        session.rollback()
+        st.error(str(exc))
+        return
+    if form is not None:
+        st.session_state.pop(f"idempotency_{form}", None)
+    st.session_state["flash"] = message
+    st.rerun()
+
+
+def idempotency_key(form: str) -> str:
+    """Clave del formulario abierto: un doble clic no registra dos operaciones."""
+    return st.session_state.setdefault(f"idempotency_{form}", uuid4().hex)
+
+
+def texts[T](options: Iterable[T], to_text: Callable[[T], str]) -> Callable[[T], str]:
+    """Textos de una lista desplegable, calculados mientras la sesión está abierta.
+
+    Streamlit puede volver a pedirlos cuando la sesión de base de datos ya se cerró.
+    """
+    return {option: to_text(option) for option in options}.__getitem__
+
+
+def load_variants(session: Session) -> dict[int, Variant]:
+    return {v.id: v for product in products.list_products(session) for v in product.variants}
+
+
+def variant_select(variants: dict[int, Variant], key: str) -> int | None:
+    return st.selectbox(
+        "Variante",
+        list(variants),
+        format_func=texts(variants, lambda i: products.variant_label(variants[i])),
+        key=key,
+    )
+
+
+def recommendation_text(opportunity: Opportunity) -> str:
+    if opportunity.recommendation is None:
+        return "Sin recomendación"
+    return opportunities.RECOMMENDATION_LABELS[Recommendation(opportunity.recommendation)]

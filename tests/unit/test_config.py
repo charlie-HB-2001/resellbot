@@ -69,3 +69,41 @@ def test_invalid_analysis_parameters(monkeypatch, name: str, value: str) -> None
     monkeypatch.setenv(f"ANALYSIS__{name}", value)
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_missing_token_only_disables_telegram(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    assert Settings().telegram_enabled is False
+
+
+def test_allowed_chats_default_to_the_alert_chat(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings().allowed_chat_ids == frozenset()
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    assert Settings().allowed_chat_ids == {"123"}
+    monkeypatch.setenv("TELEGRAM_ALLOWED_CHAT_IDS", "7, -8")
+    assert Settings().allowed_chat_ids == {"7", "-8"}
+
+
+def test_capital_limits_are_read_and_validated(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CAPITAL__TOTAL_BUDGET_MINOR", "100000")
+    monkeypatch.setenv("CAPITAL__MIN_CONFIDENCE", "medium")
+    monkeypatch.setenv("CAPITAL__MAX_COMMITTED_MINOR", "")
+    limits = Settings().capital
+    assert (limits.total_budget_minor, limits.max_committed_minor) == (100000, None)
+    assert limits.min_confidence == "medium"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("CAPITAL__TOTAL_BUDGET_MINOR", "-1"),
+        ("CAPITAL__PRESUPUESTO", "1"),
+        ("TASK_INTERVALS_MINUTES", '{"send_alerts": 0}'),
+        ("TELEGRAM_ALLOWED_CHAT_IDS", "@usuario"),
+        ("DASHBOARD_URL", "javascript:alert(1)"),
+    ],
+)
+def test_invalid_automation_settings(monkeypatch, name: str, value: str) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        Settings()

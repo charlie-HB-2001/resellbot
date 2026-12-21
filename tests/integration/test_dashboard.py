@@ -1,15 +1,35 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
 from app.application import inventory
-from app.infrastructure.database.models import MarketObservation, Opportunity, Product, Variant
+from app.infrastructure.database.models import (
+    MarketObservation,
+    Opportunity,
+    Product,
+    Source,
+    TaskRun,
+    Variant,
+)
 from app.infrastructure.database.session import create_db_engine
 
+PAGES = (
+    "Resumen",
+    "Oportunidades",
+    "Producto",
+    "Inventario",
+    "Operaciones",
+    "Lanzamientos",
+    "Tarifas",
+    "Backtesting",
+    "Fuentes y sistema",
+)
 SCRIPT = Path(__file__).resolve().parents[2] / "app" / "dashboard" / "streamlit_app.py"
 
 
@@ -25,16 +45,30 @@ def _click(panel: AppTest, text: str) -> None:
     assert not panel.error, panel.error[0].value
 
 
+def _go(panel: AppTest, page: str) -> None:
+    panel.sidebar.radio(key="page").set_value(page).run()
+    assert not panel.exception
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_every_page_opens_without_data(panel: AppTest, page: str) -> None:
+    panel.run()
+    _go(panel, page)
+    assert not panel.error
+    assert "SIMULACIÓN" in panel.sidebar.warning[0].value
+
+
 def test_empty_panel_shows_simulation_mode(panel: AppTest) -> None:
     panel.run()
     assert not panel.exception
-    assert "Modo simulación" in panel.warning[0].value
+    assert "**SIMULACIÓN**" in panel.main.warning[0].value
 
 
 def test_new_database_is_created(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'vacia.db'}")
     panel = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
     assert not panel.exception and not panel.error
+    _go(panel, "Producto")
     _click(panel, "Cargar datos de esta fuente")
 
 
@@ -52,7 +86,9 @@ def test_outdated_database_is_explained_and_untouched(tmp_path: Path, monkeypatc
 
 def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> None:
     panel.run()
+    _go(panel, "Producto")
     _click(panel, "Cargar datos de esta fuente")
+    _go(panel, "Oportunidades")
     variant_box = panel.selectbox(key="calc_variant")
     demo = next(o for o in variant_box.options if "DEMO-001" in o)
     variant_box.select(demo)
@@ -74,6 +110,7 @@ def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> Non
     assert not any("ptimista" in label for label in metrics if label.startswith("Beneficio"))
     assert any("Escenario optimista, no usar" in c.value for c in panel.caption)
 
+    _go(panel, "Operaciones")
     panel.selectbox(key="purchase_variant").select(demo)
     panel.text_input(key="purchase_price").input("120")
     panel.selectbox(key="purchase_status").select("Recibida")
@@ -86,6 +123,7 @@ def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> Non
     _click(panel, "Guardar cambio")  # la primera opción pasa a ser marcarla como cobrada
     (sale,) = inventory.list_sales(session, simulation=True)
     assert inventory.sale_realized_profit(sale) == 5550
+    _go(panel, "Resumen")
     assert "55.50 EUR" in {m.value for m in panel.metric}
 
 
@@ -95,13 +133,16 @@ def test_real_purchase_closes_the_opportunity(
     monkeypatch.setenv("SIMULATION_MODE", "false")
     panel.run()
     assert "Modo real" in panel.info[0].value
+    _go(panel, "Producto")
     _click(panel, "Cargar datos de esta fuente")
+    _go(panel, "Oportunidades")
     demo = next(o for o in panel.selectbox(key="calc_variant").options if "DEMO-001" in o)
     panel.selectbox(key="calc_variant").select(demo)
     costs = {"calc_price": "120", "calc_inbound": "0", "calc_fee": "10", "calc_outbound": "7"}
     for key, value in costs.items():
         panel.text_input(key=key).input(value)
     _click(panel, "Calcular")
+    _go(panel, "Operaciones")
     panel.selectbox(key="purchase_variant").select(demo)
     panel.text_input(key="purchase_price").input("120")
     panel.selectbox(key="purchase_status").select("Pedida")
@@ -115,6 +156,7 @@ def test_manual_price_fee_and_insufficient_data(panel: AppTest, session: Session
     session.add(variant)
     session.commit()
     panel.run()
+    _go(panel, "Producto")
     panel.text_input(key="obs_source").input("Anotado por mí")
     panel.selectbox(key="obs_type").select("Venta completada")
     panel.text_input(key="obs_price").input("180")
@@ -122,11 +164,13 @@ def test_manual_price_fee_and_insufficient_data(panel: AppTest, session: Session
     observation = session.scalar(select(MarketObservation))
     assert (observation.price_minor, observation.region) == (18000, None)
 
+    _go(panel, "Tarifas")
     panel.text_input(key="fee_marketplace").input("Mercado")
     panel.text_input(key="fee_region").input("ES")
     panel.text_input(key="fee_rate").input("9")
     panel.date_input(key="fee_verified").set_value(date.today())
     _click(panel, "Guardar tarifa")
+    _go(panel, "Oportunidades")
     schedule = panel.selectbox(key="calc_schedule")
     schedule.select(next(o for o in schedule.options if "Mercado" in o))
     panel.text_input(key="calc_price").input("100")
@@ -141,7 +185,9 @@ def test_manual_price_fee_and_insufficient_data(panel: AppTest, session: Session
 
 def test_backtest_shows_the_small_sample_warning(panel: AppTest) -> None:
     panel.run()
+    _go(panel, "Producto")
     _click(panel, "Cargar datos de esta fuente")
+    _go(panel, "Backtesting")
     box = panel.selectbox(key="bt_variant")
     box.select(next(o for o in box.options if "DEMO-001" in o))
     for key, value in (("price", "120"), ("inbound", "0"), ("fee", "10"), ("outbound", "7")):
@@ -150,3 +196,104 @@ def test_backtest_shows_the_small_sample_warning(panel: AppTest) -> None:
     warnings = " ".join(w.value for w in panel.warning)
     assert "FICTICIOS" in warnings and "Muestra insuficiente" in warnings
     assert "Error medio de precio" in {m.label for m in panel.metric}
+
+
+def test_source_and_task_errors_are_visible(panel: AppTest, session: Session) -> None:
+    now = datetime.now(UTC)
+    session.add(
+        Source(
+            name="Fuente rota",
+            source_type="marketplace",
+            last_error_at=now,
+            last_error_message="HTTP 503",
+        )
+    )
+    session.add(TaskRun(task_key="recalculate", started_at=now, status="failed", message="Fallo X"))
+    session.commit()
+    panel.run()
+    _go(panel, "Fuentes y sistema")
+    assert "Fuente rota: HTTP 503" in [e.value for e in panel.error]
+    tables = " ".join(frame.value.to_string() for frame in panel.dataframe)
+    assert "Con errores" in tables and "Fallo X" in tables
+
+
+def test_tasks_can_be_run_and_paused(panel: AppTest, session: Session) -> None:
+    panel.run()
+    _go(panel, "Fuentes y sistema")
+    panel.selectbox(key="task").select("Recalcular oportunidades").run()
+    _click(panel, "Ejecutar ahora")
+    assert "0 oportunidades revisadas" in panel.success[0].value
+    _click(panel, "Pausar las tareas no críticas")
+    assert "En pausa" in {m.value for m in panel.metric}
+    _click(panel, "Ejecutar ahora")
+    assert "Tarea pausada" in panel.success[0].value
+
+
+def test_limits_correction_and_history(
+    panel: AppTest, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAPITAL__TOTAL_BUDGET_MINOR", "10000")
+    session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
+    session.commit()
+    panel.run()
+    _go(panel, "Operaciones")
+    panel.text_input(key="purchase_price").input("120")
+    panel.selectbox(key="purchase_status").select("Recibida")
+    next(b for b in panel.button if b.label == "Guardar compra").click().run()
+    assert "capital disponible" in panel.error[0].value
+    panel.checkbox(key="purchase_ignore_limits").check()
+    _click(panel, "Guardar compra")
+    (purchase,) = inventory.list_purchases(session, simulation=True)
+    _go(panel, "Resumen")
+    assert "Error de integridad" in panel.error[0].value
+    _go(panel, "Operaciones")
+    prefix = f"fix_purchase_{purchase.id}"
+    panel.text_input(key=f"{prefix}_unit_purchase_price_minor").input("90")
+    next(b for b in panel.button if b.label == "Guardar corrección").click().run()
+    assert "motivo" in panel.error[0].value
+    panel.text_input(key=f"{prefix}_reason").input("Precio mal copiado")
+    _click(panel, "Guardar corrección")
+    tables = " ".join(frame.value.to_string() for frame in panel.dataframe)
+    assert "120.00 EUR → 90.00 EUR" in tables and "Precio mal copiado" in tables
+    _go(panel, "Resumen")
+    assert not panel.error and "10.00 EUR" in {m.value for m in panel.metric}
+
+
+def test_filters_and_simulated_decision(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Producto")
+    _click(panel, "Cargar datos de esta fuente")
+    _go(panel, "Oportunidades")
+    box = panel.selectbox(key="calc_variant")
+    box.select(next(o for o in box.options if "DEMO-001" in o))
+    for key, value in (("price", "120"), ("inbound", "0"), ("fee", "10"), ("outbound", "7")):
+        panel.text_input(key=f"calc_{key}").input(value)
+    _click(panel, "Calcular")
+    _click(panel, "Compraría")
+    panel.number_input(key="f_roi").set_value(9000).run()
+    assert "Ninguna oportunidad cumple los filtros." in [i.value for i in panel.info]
+    panel.number_input(key="f_roi").set_value(1).run()
+    assert "opportunity" in {s.key for s in panel.selectbox}
+    _go(panel, "Backtesting")
+    assert "Sin comprobar" in {m.value for m in panel.metric}
+
+
+def test_link_opens_the_product_sheet(panel: AppTest, session: Session) -> None:
+    session.add_all([Product(brand="Otra", name="Uno"), Product(brand="Zeta", name="Dos")])
+    session.commit()
+    panel.query_params["producto"] = "2"
+    panel.run()
+    assert "Producto" in [t.value for t in panel.title]
+    assert "Zeta Dos" in [s.value for s in panel.subheader]
+
+
+def test_previous_version_can_be_upgraded_from_the_panel(tmp_path: Path, monkeypatch) -> None:
+    url = f"sqlite:///{tmp_path / 'antigua.db'}"
+    config = Config(str(SCRIPT.parents[2] / "alembic.ini"))
+    config.attributes.update(db_url=url, configure_logger=False)
+    command.upgrade(config, "0003")
+    monkeypatch.setenv("DATABASE_URL", url)
+    panel = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
+    assert "init_db.py" in panel.error[0].value
+    _click(panel, "Copiar y actualizar la base de datos")
+    assert len(list((tmp_path / "backups").glob("*.db"))) == 1

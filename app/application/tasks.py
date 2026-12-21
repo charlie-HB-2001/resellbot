@@ -1,0 +1,330 @@
+"""Tareas programadas. Leen, calculan y avisan; ninguna compra ni vende.
+
+Todas pueden repetirse sin duplicar observaciones, cálculos ni avisos.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload
+
+from app.application.alerts import AlertPolicy, is_web_url, product_url, send_pending_alerts
+from app.application.capital import IN_TRANSIT, capital_status
+from app.application.connectors import RunStatus, run_connector
+from app.application.inventory import inventory_summary
+from app.application.notifications import DeliveryOutcome, LinkButton, Notifier, notify
+from app.application.opportunities import (
+    OPEN_STATUSES,
+    list_opportunities,
+    recalculate_opportunity,
+)
+from app.application.products import variant_label
+from app.application.summary import estimated_stock_profit, upcoming_drops
+from app.application.task_runner import TaskContext, TaskDefinition, TaskFailed
+from app.config import Settings
+from app.domain.models import PurchaseStatus, RecordType, ReleaseStatus, SourceType
+from app.domain.money import BASE_CURRENCY, Money
+from app.infrastructure.connectors.base import MarketConnector
+from app.infrastructure.database.models import OperationChange, Opportunity, Purchase, Variant
+
+RELEASE_LABELS = {
+    ReleaseStatus.RUMOR: "rumor",
+    ReleaseStatus.EXPECTED: "esperado, sin confirmar",
+    ReleaseStatus.CONFIRMED: "confirmado",
+}
+PURCHASE_LABELS = {PurchaseStatus.ORDERED: "pedida", PurchaseStatus.SHIPPED: "enviada"}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class TaskServices:
+    settings: Settings
+    notifier: Notifier | None
+    connectors: Mapping[str, MarketConnector]
+    clock: Callable[[], datetime] = field(default=_utc_now)
+
+    @property
+    def alert_policy(self) -> AlertPolicy:
+        return alert_policy(self.settings)
+
+
+def alert_policy(settings: Settings) -> AlertPolicy:
+    return AlertPolicy(
+        min_score=settings.alert_min_score,
+        simulation=settings.simulation_mode,
+        max_per_hour=settings.alert_max_per_hour,
+        dashboard_url=settings.dashboard_url,
+    )
+
+
+def _notify(
+    services: TaskServices,
+    session: Session,
+    key: str,
+    text: str,
+    buttons: Iterable[tuple[str, str | None]] = (),
+) -> DeliveryOutcome:
+    settings = services.settings
+    return notify(
+        session,
+        services.notifier,
+        key=f"{'sim' if settings.simulation_mode else 'real'}:{key}",
+        text=text,
+        max_per_hour=settings.alert_max_per_hour,
+        simulation=settings.simulation_mode,
+        buttons=[LinkButton(label, url) for label, url in buttons if is_web_url(url)],
+        now=services.clock(),
+    )
+
+
+def _delivery_report(outcomes: list[DeliveryOutcome], subject: str) -> str:
+    """Resumen de los envíos; lanza ``TaskFailed`` si hay que reintentar alguno."""
+    if not outcomes:
+        return f"{subject}: nada que avisar"
+    if DeliveryOutcome.DISABLED in outcomes:
+        return f"{subject}: {len(outcomes)}; Telegram desactivado, no se envían avisos"
+    sent = outcomes.count(DeliveryOutcome.SENT)
+    failed = outcomes.count(DeliveryOutcome.FAILED)
+    limited = outcomes.count(DeliveryOutcome.RATE_LIMITED)
+    if failed:
+        raise TaskFailed(f"{subject}: {sent} avisos enviados y {failed} fallidos")
+    text = f"{subject}: {len(outcomes)}, {sent} avisos nuevos"
+    return text + (f"; {limited} en espera por el límite por hora" if limited else "")
+
+
+def check_drops(ctx: TaskContext, services: TaskServices) -> str:
+    settings, outcomes = services.settings, []
+    found = upcoming_drops(
+        ctx.session, within=settings.drop_notice, now=services.clock(), include_rumors=False
+    )
+    for drop in found:
+        ctx.check()
+        price = (
+            "desconocido"
+            if drop.retail_price_minor is None
+            else str(Money(drop.retail_price_minor, drop.currency))
+        )
+        name = f"{drop.product.brand} {drop.product.name}"
+        text = (
+            f"Lanzamiento próximo: {name}\n"
+            f"Fecha: {drop.release_at.astimezone(settings.timezone):%d/%m/%Y %H:%M}\n"
+            f"Estado: {RELEASE_LABELS[ReleaseStatus(drop.release_status)]}\n"
+            f"Precio oficial: {price}\n"
+            f"Fuente: {drop.source.name}"
+        )
+        outcomes.append(
+            _notify(
+                services,
+                ctx.session,
+                f"drop:{drop.id}:{drop.release_at.isoformat()}",
+                text,
+                (
+                    ("Tienda oficial", drop.official_url),
+                    ("Ver ficha", product_url(settings.dashboard_url, drop.product_id)),
+                ),
+            )
+        )
+    return _delivery_report(outcomes, "Lanzamientos próximos")
+
+
+def refresh_observations(ctx: TaskContext, services: TaskServices) -> str:
+    """Consulta los conectores reales. Los datos ficticios solo se cargan a mano."""
+    minutes = services.settings.connector_intervals_minutes
+    runs = []
+    for key, connector in services.connectors.items():
+        ctx.check()
+        if connector.info.source_type is SourceType.DEMO:
+            continue
+        interval = timedelta(minutes=minutes[key]) if key in minutes else None
+        runs.append(run_connector(ctx.session, connector, now=services.clock(), interval=interval))
+    if not runs:
+        return "No hay conectores automáticos"
+    report = "; ".join(f"{run.key}: {run.message}" for run in runs)
+    if any(run.status is RunStatus.FAILED for run in runs):
+        raise TaskFailed(report)
+    return report
+
+
+def recalculate(ctx: TaskContext, services: TaskServices) -> str:
+    ids = ctx.session.scalars(select(Opportunity.id).where(Opportunity.status.in_(OPEN_STATUSES)))
+    changed = 0
+    pending = ids.all()
+    for opportunity_id in pending:
+        ctx.check()
+        opportunity = ctx.session.get(Opportunity, opportunity_id)
+        renewed = recalculate_opportunity(
+            ctx.session, opportunity, services.settings.analysis, services.clock()
+        )
+        ctx.session.commit()
+        changed += renewed is not None
+    return f"{len(pending)} oportunidades revisadas, {changed} con cambios"
+
+
+def send_alerts(ctx: TaskContext, services: TaskServices) -> str:
+    if services.notifier is None:
+        return "Telegram desactivado, no se envían avisos"
+    counts = send_pending_alerts(
+        ctx.session, services.notifier, services.alert_policy, services.clock()
+    )
+    outcomes = {outcome.value: count for outcome, count in counts.items()}
+    if outcomes["failed"]:
+        raise TaskFailed(f"{outcomes['sent']} alertas enviadas y {outcomes['failed']} fallidas")
+    text = f"{outcomes['sent']} alertas enviadas"
+    if outcomes["rate_limited"]:
+        text += f"; {outcomes['rate_limited']} en espera por el límite por hora"
+    return text
+
+
+def stale_orders(
+    session: Session, *, older_than: timedelta, simulation: bool, now: datetime
+) -> list[tuple[Purchase, datetime]]:
+    """Pedidos sin recibir y sin cambios recientes, con la fecha de su último cambio."""
+    last_change = dict(
+        session.execute(
+            select(OperationChange.record_id, func.max(OperationChange.changed_at))
+            .where(OperationChange.record_type == RecordType.PURCHASE.value)
+            .group_by(OperationChange.record_id)
+        ).all()
+    )
+    purchases = session.scalars(
+        select(Purchase)
+        .options(joinedload(Purchase.variant).joinedload(Variant.product))
+        .where(Purchase.is_simulated == simulation, Purchase.status.in_(IN_TRANSIT))
+        .order_by(Purchase.id)
+    )
+    found = []
+    for purchase in purchases:
+        updated = max(filter(None, (purchase.purchase_at, last_change.get(purchase.id))))
+        if updated <= now - older_than:
+            found.append((purchase, updated))
+    return found
+
+
+def check_stale_orders(ctx: TaskContext, services: TaskServices) -> str:
+    settings, now, outcomes = services.settings, services.clock(), []
+    for purchase, updated in stale_orders(
+        ctx.session,
+        older_than=settings.stale_order,
+        simulation=settings.simulation_mode,
+        now=now,
+    ):
+        ctx.check()
+        text = (
+            f"Pedido sin novedades desde hace {(now - updated).days} días\n"
+            f"{variant_label(purchase.variant)} · {purchase.quantity} uds.\n"
+            f"Tienda: {purchase.retailer or 'desconocida'}\n"
+            f"Estado: {PURCHASE_LABELS[PurchaseStatus(purchase.status)]}\n"
+            "Comprueba el envío y actualiza la compra en el panel."
+        )
+        key = f"stale:{purchase.id}:{updated.isoformat()}"
+        outcomes.append(_notify(services, ctx.session, key, text))
+    return _delivery_report(outcomes, "Pedidos sin actualizar")
+
+
+def daily_summary_text(session: Session, settings: Settings, now: datetime) -> str:
+    simulation = settings.simulation_mode
+
+    def money(minor: int) -> str:
+        return str(Money(minor, BASE_CURRENCY))
+
+    capital = capital_status(session, settings.capital, simulation=simulation)
+    totals = inventory_summary(session, simulation=simulation)
+    realized = ", ".join(str(Money(t.realized_profit_minor, t.currency)) for t in totals)
+    estimated = estimated_stock_profit(session, simulation=simulation)
+    available = capital.available_minor
+    late = stale_orders(session, older_than=settings.stale_order, simulation=simulation, now=now)
+    lines = [
+        f"Resumen del {now.astimezone(settings.timezone):%d/%m/%Y}",
+        f"Oportunidades abiertas: {len(list_opportunities(session))}",
+        "Lanzamientos en 7 días: "
+        f"{len(upcoming_drops(session, within=timedelta(days=7), now=now))}",
+        f"Unidades en stock: {sum(t.units_in_stock for t in totals)}",
+        f"Pedidos sin novedades: {len(late)}",
+        f"Capital comprometido: {money(capital.committed_minor)}",
+        "Capital disponible: "
+        + ("sin presupuesto configurado" if available is None else money(available)),
+        "",
+        f"Beneficio realizado: {realized or money(0)}",
+        "",
+        f"Beneficio estimado del stock, no realizado: {money(estimated.profit_minor)}",
+    ]
+    if estimated.units_without_estimate:
+        lines.append(f"({estimated.units_without_estimate} unidades sin estimación)")
+    if capital.integrity_error:
+        lines += ["", capital.integrity_error]
+    return "\n".join(lines)
+
+
+def send_daily_summary(ctx: TaskContext, services: TaskServices) -> str:
+    now, settings = services.clock(), services.settings
+    if services.notifier is None:
+        return "Telegram desactivado, no se envía el resumen"
+    outcome = _notify(
+        services,
+        ctx.session,
+        f"daily:{now.astimezone(settings.timezone):%Y-%m-%d}",
+        daily_summary_text(ctx.session, settings, now),
+    )
+    if outcome in (DeliveryOutcome.FAILED, DeliveryOutcome.RATE_LIMITED):
+        raise TaskFailed("El resumen diario no se pudo enviar todavía")
+    return (
+        "Resumen enviado" if outcome is DeliveryOutcome.SENT else "El resumen ya se había enviado"
+    )
+
+
+# (clave, título, función, minutos entre ejecuciones, crítica)
+_PERIODIC = (
+    ("check_drops", "Lanzamientos próximos", check_drops, 60, False),
+    ("refresh_observations", "Actualizar observaciones", refresh_observations, 60, False),
+    ("recalculate", "Recalcular oportunidades", recalculate, 360, False),
+    ("send_alerts", "Enviar alertas pendientes", send_alerts, 10, False),
+    # Hay dinero ya pagado en juego: la pausa general no la detiene.
+    ("stale_orders", "Pedidos sin actualizar", check_stale_orders, 720, True),
+)
+
+
+def build_tasks(services: TaskServices) -> dict[str, TaskDefinition]:
+    """Tareas con los intervalos configurados. Falla si se configura una inexistente."""
+    settings = services.settings
+    intervals = settings.task_intervals_minutes
+    unknown = set(intervals) - {key for key, *_ in _PERIODIC}
+    if unknown:
+        raise ValueError(
+            f"TASK_INTERVALS_MINUTES: tareas desconocidas: {', '.join(sorted(unknown))}"
+        )
+    unknown = set(settings.connector_intervals_minutes) - set(services.connectors)
+    if unknown:
+        raise ValueError(
+            f"CONNECTOR_INTERVALS_MINUTES: conectores desconocidos: {', '.join(sorted(unknown))}"
+        )
+
+    def bind(function: Callable[[TaskContext, TaskServices], str]) -> Callable[[TaskContext], str]:
+        return lambda ctx: function(ctx, services)
+
+    tasks = [
+        TaskDefinition(
+            key=key,
+            title=title,
+            run=bind(function),
+            interval=timedelta(minutes=intervals.get(key, minutes)),
+            critical=critical,
+        )
+        for key, title, function, minutes, critical in _PERIODIC
+    ]
+    tasks.append(
+        TaskDefinition(
+            key="daily_summary",
+            title="Resumen diario",
+            run=bind(send_daily_summary),
+            daily_at=settings.daily_summary_time,
+            timezone=settings.timezone,
+        )
+    )
+    return {task.key: task for task in tasks}

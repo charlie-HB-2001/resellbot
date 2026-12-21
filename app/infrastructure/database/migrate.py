@@ -6,9 +6,13 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, inspect
+from sqlalchemy import Engine, Inspector, inspect
+
+from app.infrastructure.database.backup import backup_database, sqlite_path_from_url
 
 ROOT = Path(__file__).resolve().parents[3]
+# Tabla añadida en la última migración que crea tablas.
+NEWEST_TABLE = "task_states"
 
 
 def upgrade_schema(database_url: str) -> None:
@@ -24,3 +28,20 @@ def create_schema_if_empty(engine: Engine, database_url: str) -> bool:
         return False
     upgrade_schema(database_url)
     return True
+
+
+def is_up_to_date(inspector: Inspector) -> bool:
+    return inspector.has_table(NEWEST_TABLE)
+
+
+def can_upgrade(inspector: Inspector) -> bool:
+    """Solo se puede actualizar una base creada con las migraciones de ResellBot."""
+    return inspector.has_table("alembic_version") and not is_up_to_date(inspector)
+
+
+def backup_and_upgrade(database_url: str) -> Path:
+    """Actualiza una base con datos tras copiarla. Devuelve la ruta de la copia."""
+    path = sqlite_path_from_url(database_url)
+    backup = backup_database(path, path.parent / "backups")
+    upgrade_schema(database_url)
+    return backup
