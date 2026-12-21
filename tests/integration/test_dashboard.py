@@ -2,12 +2,13 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
 from app.application import inventory
 from app.infrastructure.database.models import MarketObservation, Opportunity, Product, Variant
+from app.infrastructure.database.session import create_db_engine
 
 SCRIPT = Path(__file__).resolve().parents[2] / "app" / "dashboard" / "streamlit_app.py"
 
@@ -30,10 +31,23 @@ def test_empty_panel_shows_simulation_mode(panel: AppTest) -> None:
     assert "Modo simulación" in panel.warning[0].value
 
 
-def test_outdated_database_is_explained(tmp_path: Path, monkeypatch) -> None:
+def test_new_database_is_created(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'vacia.db'}")
     panel = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
+    assert not panel.exception and not panel.error
+    _click(panel, "Cargar datos de esta fuente")
+
+
+def test_outdated_database_is_explained_and_untouched(tmp_path: Path, monkeypatch) -> None:
+    url = f"sqlite:///{tmp_path / 'antigua.db'}"
+    engine = create_db_engine(url)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE products (id INTEGER)"))
+    monkeypatch.setenv("DATABASE_URL", url)
+    panel = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
     assert not panel.exception and "init_db.py" in panel.error[0].value
+    assert inspect(engine).get_table_names() == ["products"]
+    engine.dispose()
 
 
 def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> None:
