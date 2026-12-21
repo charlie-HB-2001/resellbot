@@ -15,7 +15,7 @@ límites, y Telegram solo envía información. Ver
 
 ## Requisitos
 
-- Python 3.12 (también funciona con 3.13)
+- Python 3.12 (también funciona con 3.13 y 3.14)
 - Git
 
 ## Instalación
@@ -65,6 +65,18 @@ streamlit run app/dashboard/streamlit_app.py
 
 Para probarlo sin datos propios, abre «Productos» y pulsa «Cargar datos de esta
 fuente»: añade productos **ficticios** marcados como DEMO.
+
+### Streamlit Community Cloud
+
+Se puede desplegar con `app/dashboard/streamlit_app.py` como archivo principal, solo
+para probar con datos de demostración:
+
+- **Los datos se pierden** cada vez que la aplicación se reinicia: la base es un archivo
+  local. Las tablas se crean solas al arrancar.
+- **La aplicación es pública** si el repositorio lo es, y el panel no pide contraseña.
+  Restríngela en «App settings > Sharing».
+
+Para llevar tus compras y ventas reales, usa el panel en tu equipo.
 
 **API** (documentación interactiva en <http://127.0.0.1:8000/docs>):
 

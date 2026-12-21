@@ -52,6 +52,7 @@ from app.domain.scoring import percent
 from app.infrastructure.connectors.base import ConnectorError, FetchScope
 from app.infrastructure.connectors.manual_csv import ManualCsvConnector
 from app.infrastructure.connectors.registry import build_connectors
+from app.infrastructure.database.migrate import create_schema_if_empty
 from app.infrastructure.database.models import InventoryLot, Opportunity, Purchase, Sale, Variant
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 from app.infrastructure.telegram.client import build_notifier
@@ -65,7 +66,9 @@ ALERT_MESSAGES = {
 
 @st.cache_resource
 def _session_factory(database_url: str) -> sessionmaker[Session]:
-    return create_session_factory(create_db_engine(database_url))
+    engine = create_db_engine(database_url)
+    create_schema_if_empty(engine, database_url)
+    return create_session_factory(engine)
 
 
 def _submit(session: Session, action: Callable[[], str]) -> None:
