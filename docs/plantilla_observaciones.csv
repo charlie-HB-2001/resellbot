@@ -1,1 +1,1 @@
-brand,product_name,sku,size,source,observed_at,price,currency,observation_type,condition,source_reference
+brand,product_name,sku,size,source,observed_at,price,currency,observation_type,condition,source_reference,region,sample_size

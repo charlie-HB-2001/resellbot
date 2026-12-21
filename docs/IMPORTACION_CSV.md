@@ -8,10 +8,10 @@ python scripts/import_csv.py mis_observaciones.csv
 ```
 
 El archivo debe estar en UTF-8, separado por comas y con esta cabecera exacta
-(el orden de las columnas da igual, pero no puede faltar ni sobrar ninguna):
+(el orden de las columnas da igual; solo pueden faltar `region` y `sample_size`):
 
 ```text
-brand,product_name,sku,size,source,observed_at,price,currency,observation_type,condition,source_reference
+brand,product_name,sku,size,source,observed_at,price,currency,observation_type,condition,source_reference,region,sample_size
 ```
 
 ## Columnas
@@ -29,6 +29,8 @@ brand,product_name,sku,size,source,observed_at,price,currency,observation_type,c
 | `observation_type` | sí          | `active_listing`, `completed_sale`, `bid`, `ask` u `official_retail`.                                 |
 | `condition`        | no          | `new`, `used` o `unknown`. Vacío = `unknown`.                                                         |
 | `source_reference` | no          | Identificador o URL permitida de la observación. No pongas datos personales.                          |
+| `region`           | no          | Región del precio (`ES`, `EU`…). Vacío = desconocida.                                                 |
+| `sample_size`      | no          | Entero positivo si el precio resume varias operaciones. Vacío = desconocido.                          |
 
 **Importante:** un anuncio activo (`active_listing`) es un precio pedido, no
 una venta. Usa `completed_sale` solo para ventas que se han producido de verdad.
@@ -42,7 +44,7 @@ Las observaciones importadas a mano se guardan como **no verificadas**.
   moneda, precio positivo y con decimales válidos, talla con sistema, tipo de
   observación y condición.
 - Una fila es **duplicada** si ya existe una observación con la misma variante,
-  fuente, fecha, tipo, condición, precio, moneda y referencia. Reimportar el
+  fuente, fecha, tipo, condición, precio, moneda, región y referencia. Reimportar el
   mismo archivo no crea duplicados.
 - Al terminar se imprime un informe con las filas importadas y cada fila
   rechazada con su número de línea y motivo. Si hay rechazos, el código de

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api.routes import connectors, drops, inventory, opportunities, products
+from app.api.routes import connectors, drops, inventory, market, opportunities, products
 from app.application.errors import ApplicationError, ConflictError, NotFoundError
 from app.config import get_settings
 from app.infrastructure.database.session import create_db_engine, create_session_factory
@@ -40,11 +40,11 @@ def create_app() -> FastAPI:
         yield
         engine.dispose()
 
-    app = FastAPI(title="ResellBot", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="ResellBot", version="0.3.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.notifier = build_notifier(settings)
     app.add_exception_handler(ApplicationError, _application_error)
-    for module in (products, drops, opportunities, inventory, connectors):
+    for module in (products, market, drops, opportunities, inventory, connectors):
         app.include_router(module.router)
 
     @app.get("/health")

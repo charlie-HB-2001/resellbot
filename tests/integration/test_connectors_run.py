@@ -65,6 +65,7 @@ def test_failure_is_recorded_and_does_not_stop_others(session: Session) -> None:
 def test_unverified_or_disabled_sources_do_not_run(session: Session) -> None:
     run = run_connector(session, Unverified(), now=NOW)
     assert run.status is RunStatus.SKIPPED and _count(session) == 0
+    assert "CSV" in run.message
     assert session.scalar(select(Source)).enabled is False
     run = run_connector(session, DemoConnector(), now=NOW)
     assert (run.status, run.message) == (RunStatus.SKIPPED, "Fuente desactivada")

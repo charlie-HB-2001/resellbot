@@ -10,9 +10,13 @@ from typing import Protocol
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.application.opportunities import ESTIMATE_WARNING, OPEN_STATUSES
+from app.application.opportunities import (
+    ESTIMATE_WARNING,
+    OPEN_STATUSES,
+    RECOMMENDATION_LABELS,
+)
 from app.application.products import variant_label
-from app.domain.models import Confidence
+from app.domain.models import Confidence, Recommendation
 from app.domain.money import Money
 from app.domain.scoring import percent
 from app.infrastructure.database.models import Opportunity
@@ -45,15 +49,22 @@ def format_alert(opportunity: Opportunity, *, simulation: bool) -> str:
     def money(minor: int) -> str:
         return str(Money(minor, opportunity.currency))
 
+    analysis = opportunity.analysis
+    conservative = analysis["scenarios"]["conservative"]["profit_minor"]
+    roi = opportunity.estimated_roi_basis_points
+
     lines = ["[SIMULACIÓN]"] if simulation else []
     lines += [
-        f"Oportunidad para revisar: {variant_label(opportunity.variant)}",
+        f"{RECOMMENDATION_LABELS[Recommendation(opportunity.recommendation)]}: "
+        f"{variant_label(opportunity.variant)}",
         f"Puntuación {opportunity.score}/100 · "
         f"confianza {CONFIDENCE_LABELS[opportunity.confidence]}",
         f"Coste: {money(opportunity.estimated_acquisition_cost_minor)}",
-        f"Venta estimada: {money(opportunity.estimated_sale_price_minor)}",
-        f"Beneficio estimado: {money(opportunity.estimated_profit_minor)} "
-        f"(ROI {percent(opportunity.estimated_roi_basis_points)})",
+        f"Venta estimada: {money(opportunity.estimated_sale_price_minor)} "
+        f"({analysis['price']['sample_size']} ventas comparables)",
+        f"Beneficio estimado, conservador: {money(conservative)}",
+        f"Beneficio estimado, base: {money(opportunity.estimated_profit_minor)} "
+        f"(ROI {'no calculable' if roi is None else percent(roi)})",
         "",
         ESTIMATE_WARNING,
         "Mensaje informativo: ResellBot no compra ni vende.",
@@ -62,12 +73,14 @@ def format_alert(opportunity: Opportunity, *, simulation: bool) -> str:
 
 
 def _is_eligible(opportunity: Opportunity, min_score: int) -> bool:
+    """Nunca con datos insuficientes, descartadas o de una fórmula sin recomendación."""
     return (
         not opportunity.uses_demo_data
         and opportunity.alerted_at is None
         and opportunity.status in OPEN_STATUSES
         and opportunity.confidence in (Confidence.MEDIUM.value, Confidence.HIGH.value)
-        and opportunity.estimated_profit_minor > 0
+        and opportunity.recommendation in (Recommendation.REVIEW.value, Recommendation.WATCH.value)
+        and (opportunity.estimated_profit_minor or 0) > 0
         and (opportunity.score or 0) >= min_score
     )
 

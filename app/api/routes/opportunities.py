@@ -6,12 +6,16 @@ from fastapi import APIRouter, Query
 
 from app.api.deps import NotifierDep, SessionDep, SettingsDep
 from app.api.schemas import (
+    BacktestDecisionOut,
+    BacktestIn,
+    BacktestMetricsOut,
+    BacktestOut,
     OpportunityCalculate,
     OpportunityCalculated,
     OpportunityOut,
     OpportunityStatusUpdate,
 )
-from app.application import alerts, opportunities
+from app.application import alerts, backtesting, opportunities
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 
 router = APIRouter(prefix="/opportunities", tags=["oportunidades"])
@@ -28,14 +32,8 @@ def list_opportunities(
     )
 
 
-@router.post("/calculate", status_code=201)
-def calculate(
-    body: OpportunityCalculate, session: SessionDep, settings: SettingsDep, notifier: NotifierDep
-) -> OpportunityCalculated:
-    """Calcula y guarda una estimación; avisa por Telegram si supera el umbral."""
-    opportunity = opportunities.calculate_opportunity(
-        session,
-        body.variant_id,
+def _costs(body: OpportunityCalculate) -> tuple[AcquisitionCosts, SellingCosts]:
+    return (
         AcquisitionCosts(
             unit_price_minor=body.purchase_price_minor,
             inbound_shipping_minor=body.inbound_shipping_minor,
@@ -48,7 +46,22 @@ def calculate(
             outbound_shipping_minor=body.outbound_shipping_minor,
             other_costs_minor=body.other_selling_costs_minor,
         ),
+    )
+
+
+@router.post("/calculate", status_code=201)
+def calculate(
+    body: OpportunityCalculate, session: SessionDep, settings: SettingsDep, notifier: NotifierDep
+) -> OpportunityCalculated:
+    """Calcula y guarda una estimación; avisa por Telegram si supera el umbral."""
+    opportunity = opportunities.calculate_opportunity(
+        session,
+        body.variant_id,
+        *_costs(body),
         condition=body.condition,
+        region=body.region,
+        fee_schedule_id=body.fee_schedule_id,
+        config=settings.analysis,
     )
     session.commit()
     outcome = alerts.alert_opportunity(
@@ -60,6 +73,31 @@ def calculate(
     )
     return OpportunityCalculated(
         opportunity=OpportunityOut.model_validate(opportunity), alert=outcome.value
+    )
+
+
+@router.post("/backtest")
+def backtest(body: BacktestIn, session: SessionDep, settings: SettingsDep) -> BacktestOut:
+    """Simula decisiones pasadas y las compara con ventas posteriores. No guarda nada."""
+    result = backtesting.backtest_variant(
+        session,
+        body.variant_id,
+        *_costs(body),
+        start=body.start,
+        end=body.end,
+        step_days=body.step_days,
+        horizon_days=body.horizon_days,
+        condition=body.condition,
+        region=body.region,
+        fee_schedule_id=body.fee_schedule_id,
+        only_recorded=body.only_recorded,
+        config=settings.analysis,
+    )
+    return BacktestOut(
+        warning=backtesting.BACKTEST_WARNING,
+        uses_demo_data=result.uses_demo_data,
+        metrics=BacktestMetricsOut.model_validate(result.report.metrics),
+        decisions=[BacktestDecisionOut.model_validate(d) for d in result.report.decisions],
     )
 
 

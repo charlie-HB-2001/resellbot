@@ -6,15 +6,25 @@ Ejecutar desde la raíz del proyecto: ``streamlit run app/dashboard/streamlit_ap
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 
 import streamlit as st
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.application import alerts, connectors, drops, inventory, opportunities, products
+from app.application import (
+    alerts,
+    backtesting,
+    connectors,
+    drops,
+    fees,
+    inventory,
+    opportunities,
+    products,
+)
 from app.application.errors import ApplicationError
-from app.application.market_data import import_observations
+from app.application.market_data import add_manual_observation, import_observations
 from app.config import Settings, get_settings
 from app.dashboard.formatting import (
     amount,
@@ -22,23 +32,27 @@ from app.dashboard.formatting import (
     local_time,
     local_to_utc,
     money,
+    optional_amount,
     percent_to_basis_points,
 )
 from app.domain.models import (
     Category,
     Condition,
+    ObservationType,
     OpportunityStatus,
     PurchaseStatus,
+    Recommendation,
     ReleaseStatus,
     SaleStatus,
     SourceType,
 )
+from app.domain.money import BASE_CURRENCY, CURRENCY_EXPONENTS
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.domain.scoring import percent
 from app.infrastructure.connectors.base import ConnectorError, FetchScope
 from app.infrastructure.connectors.manual_csv import ManualCsvConnector
 from app.infrastructure.connectors.registry import build_connectors
-from app.infrastructure.database.models import InventoryLot, Purchase, Sale, Variant
+from app.infrastructure.database.models import InventoryLot, Opportunity, Purchase, Sale, Variant
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 from app.infrastructure.telegram.client import build_notifier
 
@@ -83,19 +97,152 @@ def _variant_select(variants: dict[int, Variant], key: str) -> int | None:
 # --- Oportunidades ---------------------------------------------------------
 
 
+def _show_analysis(opportunity: Opportunity) -> None:
+    """Destaca los escenarios conservador y base; el optimista queda como nota."""
+    analysis = opportunity.analysis
+    if analysis is None:
+        st.info("Cálculo de una fórmula anterior. Vuelve a calcularlo para ver los escenarios.")
+        return
+    currency = opportunity.currency
+    st.markdown(f"**{_recommendation(opportunity)}**")
+    for reason in analysis["reasons"]:
+        st.markdown(f"- {reason}")
+    scenarios, price = analysis["scenarios"], analysis["price"]
+    if scenarios:
+        columns = st.columns(4)
+        for column, name in zip(columns, ("conservative", "base"), strict=False):
+            scenario = scenarios[name]
+            column.metric(
+                f"Beneficio estimado, {'conservador' if name == 'conservative' else 'base'}",
+                money(scenario["profit_minor"], currency),
+                help=f"Con una venta a {money(scenario['sale_price_minor'], currency)}",
+            )
+        roi = opportunity.estimated_roi_basis_points
+        columns[2].metric("ROI estimado, base", "No calculable" if roi is None else percent(roi))
+        columns[3].metric(
+            "Ventas comparables",
+            price["sample_size"] if price["basis"] == "completed_sales" else 0,
+            help=f"Dato más reciente: hace {price['latest_age_days']} días",
+        )
+        if price["q1_minor"] is not None:
+            st.caption(
+                f"Rango intercuartílico: de {money(price['q1_minor'], currency)} "
+                f"a {money(price['q3_minor'], currency)}."
+            )
+        optimistic = scenarios["optimistic"]["profit_minor"]
+        st.caption(f"Escenario optimista, no usar para decidir: {money(optimistic, currency)}.")
+    if opportunity.score is not None:
+        st.dataframe(
+            [
+                {
+                    "Subpuntuación": c["name"],
+                    "Puntos": f"{c['points']}/{c['max_points']}",
+                    "Motivo": c["reason"],
+                }
+                for c in analysis["components"]
+            ],
+            hide_index=True,
+        )
+        if analysis["summary"]:
+            st.markdown(analysis["summary"])
+    with st.expander("Riesgos"):
+        for risk in analysis["risks"]:
+            st.markdown(f"- {'⚠️ ' if risk['detected'] else ''}{risk['message']}")
+        st.caption("⚠️ indica un riesgo visto en estos datos; el resto afecta a cualquier compra.")
+
+
+def _recommendation(opportunity: Opportunity) -> str:
+    if opportunity.recommendation is None:
+        return "Sin recomendación"
+    return opportunities.RECOMMENDATION_LABELS[Recommendation(opportunity.recommendation)]
+
+
+@dataclass(frozen=True)
+class _CostFields:
+    """Textos del formulario de costes, aún sin convertir."""
+
+    price: str
+    inbound: str
+    taxes: str
+    other_in: str
+    fee_schedule_id: int | None
+    fee: str
+    fixed: str
+    outbound: str
+    other_out: str
+
+    def acquisition(self) -> AcquisitionCosts:
+        return AcquisitionCosts(
+            unit_price_minor=amount(self.price, "Precio de compra"),
+            inbound_shipping_minor=optional_amount(self.inbound, "Envío de entrada"),
+            taxes_minor=amount(self.taxes, "Impuestos"),
+            other_costs_minor=amount(self.other_in, "Otros costes de compra"),
+        )
+
+    def selling(self) -> SellingCosts:
+        manual = self.fee_schedule_id is None
+        return SellingCosts(
+            fee_basis_points=optional_amount(self.fee, "Comisión de venta") if manual else None,
+            fixed_fee_minor=amount(self.fixed, "Comisión fija") if manual else 0,
+            outbound_shipping_minor=optional_amount(self.outbound, "Envío de salida"),
+            other_costs_minor=amount(self.other_out, "Otros costes de venta"),
+        )
+
+
+def _cost_fields(session: Session, settings: Settings, prefix: str) -> _CostFields:
+    schedules = {f.id: f for f in fees.list_fee_schedules(session)}
+
+    def fee_label(fee_id: int | None) -> str:
+        if fee_id is None:
+            return "Escribirla a mano"
+        fee = schedules[fee_id]
+        checked = local_time(fee.verified_at, settings.timezone) if fee.verified_at else "nunca"
+        return (
+            f"{fee.marketplace} ({fee.region}): {percent(fee.fee_basis_points)} + "
+            f"{money(fee.fixed_fee_minor, fee.currency)}, verificada: {checked}"
+        )
+
+    st.caption("Deja vacío un envío o una comisión que no conozcas: no se supondrá que es 0.")
+    left, right = st.columns(2)
+    return _CostFields(
+        price=left.text_input("Precio de compra (EUR)", key=f"{prefix}_price"),
+        inbound=left.text_input("Envío de entrada (EUR)", key=f"{prefix}_inbound"),
+        taxes=left.text_input("Impuestos (EUR)", "0", key=f"{prefix}_taxes"),
+        other_in=left.text_input("Otros costes de compra (EUR)", "0", key=f"{prefix}_other_in"),
+        fee_schedule_id=right.selectbox(
+            "Tarifa de venta", [None, *schedules], format_func=fee_label, key=f"{prefix}_schedule"
+        ),
+        fee=right.text_input("Comisión a mano (%)", key=f"{prefix}_fee"),
+        fixed=right.text_input("Comisión fija a mano (EUR)", "0", key=f"{prefix}_fixed"),
+        outbound=right.text_input("Envío de salida (EUR)", key=f"{prefix}_outbound"),
+        other_out=right.text_input("Otros costes de venta (EUR)", "0", key=f"{prefix}_other_out"),
+    )
+
+
+def _target_fields(variants: dict[int, Variant], prefix: str) -> tuple[int, Condition, str]:
+    variant_id = _variant_select(variants, f"{prefix}_variant")
+    condition = st.selectbox(
+        "Condición", [Condition.NEW, Condition.USED], format_func=label, key=f"{prefix}_condition"
+    )
+    region = st.text_input("Región donde venderías (p. ej. ES)", key=f"{prefix}_region")
+    return variant_id, condition, region
+
+
 def _opportunities_tab(session: Session, settings: Settings) -> None:
     st.caption(opportunities.ESTIMATE_WARNING)
-    found = opportunities.list_opportunities(session)
+    include_closed = st.checkbox("Incluir descartadas y cerradas", key="include_closed")
+    found = opportunities.list_opportunities(session, include_closed=include_closed)
     if found:
         st.dataframe(
             [
                 {
+                    "Resultado": _recommendation(o),
                     "Puntuación": o.score,
                     "Producto": products.variant_label(o.variant),
                     "Coste": money(o.estimated_acquisition_cost_minor, o.currency),
                     "Venta estimada": money(o.estimated_sale_price_minor, o.currency),
-                    "Beneficio estimado": money(o.estimated_profit_minor, o.currency),
-                    "ROI estimado": percent(o.estimated_roi_basis_points),
+                    "Beneficio conservador": money(_conservative_profit(o), o.currency),
+                    "Beneficio base": money(o.estimated_profit_minor, o.currency),
                     "Confianza": label(o.confidence),
                     "Estado": label(o.status),
                     "Datos": "FICTICIOS" if o.uses_demo_data else "Reales",
@@ -109,11 +256,18 @@ def _opportunities_tab(session: Session, settings: Settings) -> None:
         chosen = st.selectbox(
             "Ver el cálculo de",
             list(by_id),
-            format_func=lambda i: products.variant_label(by_id[i].variant),
+            format_func=lambda i: (
+                f"{products.variant_label(by_id[i].variant)} · "
+                f"{local_time(by_id[i].calculated_at, settings.timezone)}"
+            ),
             key="opportunity",
         )
-        st.text(by_id[chosen].explanation or "Sin explicación guardada")
-        if st.button("Descartar esta oportunidad", key="dismiss"):
+        _show_analysis(by_id[chosen])
+        with st.expander("Explicación completa"):
+            st.text(by_id[chosen].explanation or "Sin explicación guardada")
+        if by_id[chosen].status in opportunities.OPEN_STATUSES and st.button(
+            "Descartar esta oportunidad", key="dismiss"
+        ):
 
             def dismiss() -> str:
                 opportunities.set_opportunity_status(session, chosen, OpportunityStatus.DISMISSED)
@@ -129,19 +283,8 @@ def _opportunities_tab(session: Session, settings: Settings) -> None:
         st.info("Primero crea un producto con una variante o importa datos en «Productos».")
         return
     with st.form("calculate"):
-        variant_id = _variant_select(variants, "calc_variant")
-        condition = st.selectbox(
-            "Condición", [Condition.NEW, Condition.USED], format_func=label, key="calc_condition"
-        )
-        left, right = st.columns(2)
-        price = left.text_input("Precio de compra (EUR)", key="calc_price")
-        inbound = left.text_input("Envío de entrada (EUR)", "0", key="calc_inbound")
-        taxes = left.text_input("Impuestos (EUR)", "0", key="calc_taxes")
-        other_in = left.text_input("Otros costes de compra (EUR)", "0", key="calc_other_in")
-        fee = right.text_input("Comisión de venta (%)", key="calc_fee")
-        fixed = right.text_input("Comisión fija (EUR)", "0", key="calc_fixed")
-        outbound = right.text_input("Envío de salida (EUR)", key="calc_outbound")
-        other_out = right.text_input("Otros costes de venta (EUR)", "0", key="calc_other_out")
+        variant_id, condition, region = _target_fields(variants, "calc")
+        costs = _cost_fields(session, settings, "calc")
         submitted = st.form_submit_button("Calcular")
     if submitted:
 
@@ -149,19 +292,12 @@ def _opportunities_tab(session: Session, settings: Settings) -> None:
             opportunity = opportunities.calculate_opportunity(
                 session,
                 variant_id,
-                AcquisitionCosts(
-                    unit_price_minor=amount(price, "Precio de compra"),
-                    inbound_shipping_minor=amount(inbound, "Envío de entrada"),
-                    taxes_minor=amount(taxes, "Impuestos"),
-                    other_costs_minor=amount(other_in, "Otros costes de compra"),
-                ),
-                SellingCosts(
-                    fee_basis_points=percent_to_basis_points(fee, "Comisión de venta"),
-                    fixed_fee_minor=amount(fixed, "Comisión fija"),
-                    outbound_shipping_minor=amount(outbound, "Envío de salida"),
-                    other_costs_minor=amount(other_out, "Otros costes de venta"),
-                ),
+                costs.acquisition(),
+                costs.selling(),
                 condition=condition,
+                region=region,
+                fee_schedule_id=costs.fee_schedule_id,
+                config=settings.analysis,
             )
             session.commit()
             outcome = alerts.alert_opportunity(
@@ -171,10 +307,121 @@ def _opportunities_tab(session: Session, settings: Settings) -> None:
                 min_score=settings.alert_min_score,
                 simulation=settings.simulation_mode,
             )
-            message = f"Oportunidad calculada: {opportunity.score}/100."
+            message = f"Resultado: {_recommendation(opportunity).lower()}."
+            if opportunity.score is not None:
+                message += f" Puntuación {opportunity.score}/100."
+            if opportunity.status == OpportunityStatus.DISMISSED:
+                reasons = " ".join(opportunity.analysis["reasons"])
+                message += f" {reasons} Marca «Incluir descartadas» para ver el detalle."
             return " ".join(filter(None, (message, ALERT_MESSAGES.get(outcome))))
 
         _submit(session, calculate)
+
+
+def _conservative_profit(opportunity: Opportunity) -> int | None:
+    analysis = opportunity.analysis
+    if not analysis or not analysis["scenarios"]:
+        return None
+    return analysis["scenarios"]["conservative"]["profit_minor"]
+
+
+# --- Backtesting -----------------------------------------------------------
+
+
+def _backtest_tab(session: Session, settings: Settings) -> None:
+    st.caption(backtesting.BACKTEST_WARNING)
+    variants = _variants(session)
+    if not variants:
+        st.info("Primero crea un producto con una variante o importa datos en «Productos».")
+        return
+    today = datetime.now(settings.timezone).date()
+    with st.form("backtest"):
+        variant_id, condition, region = _target_fields(variants, "bt")
+        left, right = st.columns(2)
+        first = left.date_input("Desde", today - timedelta(days=90), key="bt_start")
+        last = right.date_input("Hasta", today - timedelta(days=30), key="bt_end")
+        step = left.number_input("Una decisión cada (días)", min_value=1, value=7, key="bt_step")
+        horizon = right.number_input(
+            "Comparar con las ventas de los siguientes (días)", 1, 365, 30, key="bt_horizon"
+        )
+        only_recorded = st.checkbox(
+            "Usar solo datos que ya estaban guardados en cada fecha", key="bt_recorded"
+        )
+        costs = _cost_fields(session, settings, "bt")
+        submitted = st.form_submit_button("Simular")
+    if not submitted:
+        return
+    try:
+        result = backtesting.backtest_variant(
+            session,
+            variant_id,
+            costs.acquisition(),
+            costs.selling(),
+            start=local_to_utc(first, None, settings.timezone),
+            end=local_to_utc(last, None, settings.timezone),
+            step_days=int(step),
+            horizon_days=int(horizon),
+            condition=condition,
+            region=region,
+            fee_schedule_id=costs.fee_schedule_id,
+            only_recorded=only_recorded,
+            config=settings.analysis,
+        )
+    except (ApplicationError, ValueError) as exc:
+        st.error(str(exc))
+        return
+    _show_backtest(result, settings)
+
+
+def _show_backtest(result: backtesting.BacktestResult, settings: Settings) -> None:
+    metrics = result.report.metrics
+    if result.uses_demo_data:
+        st.warning("DATOS FICTICIOS de demostración.")
+    if metrics.small_sample:
+        st.warning(
+            f"Muestra insuficiente: {metrics.measured} decisiones comparadas. "
+            "No saques conclusiones."
+        )
+
+    def rate(value: int | None) -> str:
+        return "Sin datos" if value is None else percent(value)
+
+    def euros(value: int | None) -> str:
+        return "Sin datos" if value is None else money(value, BASE_CURRENCY)
+
+    first, second = st.columns(3), st.columns(3)
+    first[0].metric("Error medio de precio", euros(metrics.mean_absolute_error_minor))
+    first[1].metric("Error medio relativo", rate(metrics.mean_absolute_error_basis_points))
+    first[2].metric("Estimaciones optimistas", rate(metrics.optimistic_basis_points))
+    second[0].metric("Beneficio medio estimado", euros(metrics.mean_estimated_profit_minor))
+    second[1].metric(
+        "Beneficio medio con el precio posterior", euros(metrics.mean_actual_profit_minor)
+    )
+    second[2].metric("Decisiones sin datos suficientes", metrics.insufficient)
+    st.caption(
+        f"De {metrics.reviewed} decisiones con resultado «Revisar» ya comparadas, "
+        f"{metrics.reviewed_with_loss} no habrían dejado beneficio."
+    )
+    st.dataframe(
+        [
+            {
+                "Fecha": local_time(d.as_of, settings.timezone),
+                "Resultado": opportunities.RECOMMENDATION_LABELS[d.recommendation],
+                "Puntuación": d.score,
+                "Precio estimado": money(d.estimated_price_minor, BASE_CURRENCY),
+                "Precio posterior": money(d.actual_price_minor, BASE_CURRENCY)
+                if d.horizon_complete
+                else "Pendiente",
+                "Ventas posteriores": d.later_sales,
+                "Beneficio estimado": money(d.estimated_profit_minor, BASE_CURRENCY),
+                "Beneficio posterior": money(d.actual_profit_minor, BASE_CURRENCY)
+                if d.horizon_complete
+                else "Pendiente",
+            }
+            for d in result.report.decisions
+        ],
+        hide_index=True,
+    )
 
 
 # --- Inventario ------------------------------------------------------------
@@ -583,6 +830,7 @@ def _products_tab(session: Session, settings: Settings) -> None:
                 _submit(session, save_variant)
 
     st.subheader("Datos de mercado")
+    _observation_form(session, settings)
     uploaded = st.file_uploader("Importar observaciones desde CSV", type="csv", key="csv")
     if uploaded is not None and st.button("Importar", key="import_csv"):
 
@@ -602,6 +850,110 @@ def _products_tab(session: Session, settings: Settings) -> None:
             _submit(session, run)
 
 
+def _observation_form(session: Session, settings: Settings) -> None:
+    variants = _variants(session)
+    if not variants:
+        return
+    with st.expander("Añadir un precio a mano"), st.form("observation"):
+        st.caption("Un anuncio es un precio pedido. Usa «Venta completada» solo si se vendió.")
+        variant_id = _variant_select(variants, "obs_variant")
+        left, right = st.columns(2)
+        source = left.text_input("Fuente", key="obs_source")
+        kind = left.selectbox("Tipo", list(ObservationType), format_func=label, key="obs_type")
+        price = left.text_input("Precio", key="obs_price")
+        currency = left.selectbox("Moneda", list(CURRENCY_EXPONENTS), key="obs_currency")
+        condition = right.selectbox(
+            "Condición",
+            [Condition.NEW, Condition.USED, Condition.UNKNOWN],
+            format_func=label,
+            key="obs_condition",
+        )
+        now = datetime.now(settings.timezone)
+        day = right.date_input("Fecha", now.date(), key="obs_day")
+        hour = right.time_input(f"Hora ({settings.app_timezone})", time(0), key="obs_hour")
+        region = right.text_input("Región (vacía si no se conoce)", key="obs_region")
+        reference = st.text_input("Enlace o referencia", key="obs_reference")
+        if st.form_submit_button("Guardar precio"):
+
+            def save_observation() -> str:
+                add_manual_observation(
+                    session,
+                    variant_id=variant_id,
+                    source=source,
+                    observed_at=local_to_utc(day, hour, settings.timezone),
+                    price_minor=amount(price, "Precio", currency),
+                    currency=currency,
+                    observation_type=kind,
+                    condition=condition,
+                    region=region,
+                    source_reference=reference,
+                )
+                return "Precio guardado."
+
+            _submit(session, save_observation)
+
+
+# --- Tarifas ---------------------------------------------------------------
+
+
+def _verification_time(day: date | None, settings: Settings) -> datetime | None:
+    """Mediodía local, para que sea el mismo día en UTC; nunca en el futuro."""
+    noon = local_to_utc(day, time(12), settings.timezone)
+    if noon is None or day != datetime.now(settings.timezone).date():
+        return noon
+    return min(noon, datetime.now(UTC))
+
+
+def _fees_tab(session: Session, settings: Settings) -> None:
+    st.caption(
+        "ResellBot no trae ninguna tarifa. Cópialas de la página oficial de cada marketplace "
+        "y anota cuándo lo comprobaste."
+    )
+    current = fees.list_fee_schedules(session)
+    if current:
+        st.dataframe(
+            [
+                {
+                    "Marketplace": f.marketplace,
+                    "Región": f.region,
+                    "Comisión": percent(f.fee_basis_points),
+                    "Fijo": money(f.fixed_fee_minor, f.currency),
+                    "Verificada": f"{f.verified_at.astimezone(settings.timezone):%d/%m/%Y}"
+                    if f.verified_at
+                    else "Sin verificar",
+                    "Fuente": f.source_url,
+                }
+                for f in current
+            ],
+            hide_index=True,
+            column_config={"Fuente": st.column_config.LinkColumn()},
+        )
+    else:
+        st.info("No hay tarifas guardadas.")
+    with st.form("fee"):
+        marketplace = st.text_input("Marketplace", key="fee_marketplace")
+        region = st.text_input("Región (p. ej. ES)", key="fee_region")
+        rate = st.text_input("Comisión (%)", key="fee_rate")
+        fixed = st.text_input("Comisión fija (EUR)", "0", key="fee_fixed")
+        verified = st.date_input("Comprobada el (vacía si no)", value=None, key="fee_verified")
+        url = st.text_input("Página de la tarifa", key="fee_url")
+        if st.form_submit_button("Guardar tarifa"):
+
+            def save_fee() -> str:
+                fees.create_fee_schedule(
+                    session,
+                    marketplace=marketplace,
+                    region=region,
+                    fee_basis_points=percent_to_basis_points(rate, "Comisión"),
+                    fixed_fee_minor=amount(fixed, "Comisión fija"),
+                    verified_at=_verification_time(verified, settings),
+                    source_url=url.strip() or None,
+                )
+                return "Tarifa guardada. Sustituye a la anterior de ese marketplace y región."
+
+            _submit(session, save_fee)
+
+
 # --- Página ----------------------------------------------------------------
 
 
@@ -617,22 +969,26 @@ def main() -> None:
     else:
         st.info("Modo real: registras compras y ventas tuyas. ResellBot nunca compra ni vende.")
     with _session_factory(settings.database_url)() as session:
-        columns = {c["name"] for c in _purchase_columns(session)}
-        if "is_simulated" not in columns:
+        if not inspect(session.get_bind()).has_table("fee_schedules"):
             st.error("La base de datos no está al día. Ejecuta: python scripts/init_db.py")
             st.stop()
+        # Hueco fijo: si el aviso apareciera y desapareciera, Streamlit volvería a la
+        # primera pestaña.
+        notice = st.empty()
         if flash := st.session_state.pop("flash", None):
-            st.success(flash)
-        tabs = st.tabs(["Oportunidades", "Inventario", "Lanzamientos", "Productos"])
-        renderers = (_opportunities_tab, _inventory_tab, _drops_tab, _products_tab)
-        for tab, render in zip(tabs, renderers, strict=True):
+            notice.success(flash)
+        renderers = {
+            "Oportunidades": _opportunities_tab,
+            "Inventario": _inventory_tab,
+            "Lanzamientos": _drops_tab,
+            "Productos": _products_tab,
+            "Tarifas": _fees_tab,
+            "Backtesting": _backtest_tab,
+        }
+        tabs = st.tabs(list(renderers))
+        for tab, render in zip(tabs, renderers.values(), strict=True):
             with tab:
                 render(session, settings)
-
-
-def _purchase_columns(session: Session) -> list[dict]:
-    inspector = inspect(session.get_bind())
-    return inspector.get_columns("purchases") if inspector.has_table("purchases") else []
 
 
 main()

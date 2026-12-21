@@ -6,12 +6,15 @@ arrancar. Cualquier valor inválido detiene el arranque con un error claro.
 
 from __future__ import annotations
 
+from dataclasses import fields
 from functools import lru_cache
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.domain.analysis_config import AnalysisConfig
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
@@ -24,6 +27,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        env_nested_delimiter="__",
     )
 
     database_url: str = Field(default="sqlite:///data/resellbot.db", min_length=1)
@@ -33,6 +37,17 @@ class Settings(BaseSettings):
     log_level: LogLevel = "INFO"
     simulation_mode: bool = True
     alert_min_score: int = Field(default=60, ge=0, le=100)
+    # Se cambia con ANALYSIS__<PARÁMETRO>, p. ej. ANALYSIS__SALES_WINDOW_DAYS=30
+    analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)
+
+    @field_validator("analysis", mode="before")
+    @classmethod
+    def _known_analysis_parameters(cls, value: object) -> object:
+        if isinstance(value, dict):
+            unknown = sorted(set(value) - {f.name for f in fields(AnalysisConfig)})
+            if unknown:
+                raise ValueError(f"Parámetros de análisis desconocidos: {', '.join(unknown)}")
+        return value
 
     @field_validator("telegram_bot_token", "telegram_chat_id", mode="before")
     @classmethod

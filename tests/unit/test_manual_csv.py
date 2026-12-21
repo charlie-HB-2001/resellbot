@@ -54,3 +54,12 @@ def test_extra_columns_in_row_rejected() -> None:
     row = "A,B,,EU 42,F,2026-11-01T00:00:00Z,10,EUR,ask,,,extra"
     parsed = parse_observations_csv(f"{header}\n{row}\n", NOW)
     assert parsed.rows == [] and len(parsed.errors) == 1
+
+
+def test_optional_region_and_sample_size() -> None:
+    header = (FIXTURES / "observaciones_validas.csv").read_text().splitlines()[0]
+    row = "A,B,,EU 42,F,2026-11-01T00:00:00Z,10,EUR,completed_sale,new,"
+    text = f"{header},region,sample_size\n{row},ES,12\n{row},,\n{row},ES,muchas\n"
+    parsed = parse_observations_csv(text, NOW)
+    assert [(o.region, o.sample_size) for _, o in parsed.rows] == [("ES", 12), (None, None)]
+    assert "sample_size" in parsed.errors[0].reasons[0]

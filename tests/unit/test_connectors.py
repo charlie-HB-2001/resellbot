@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +20,12 @@ def test_interface_cannot_be_partially_implemented() -> None:
 
     with pytest.raises(TypeError):
         Incomplete()
+
+
+def test_every_source_documents_its_conditions() -> None:
+    assert ManualCsvConnector("").info.policy and DemoConnector().info.policy
+    with pytest.raises(ValueError, match="cost"):
+        replace(DemoConnector().info.policy, cost=" ")
 
 
 def test_demo_data_is_clearly_fictional() -> None:

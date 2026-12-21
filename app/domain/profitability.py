@@ -3,56 +3,56 @@
 Todo en céntimos enteros y sin ``float``. Los porcentajes se expresan en puntos
 básicos (1 % = 100 pb). El beneficio *estimado* (previo a vender) y el
 *realizado* (venta liquidada) se calculan con funciones distintas para que
-nunca se confundan.
+nunca se confundan. Un coste desconocido es ``None``, nunca 0: sin él no hay
+beneficio estimado.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from app.domain.models import ObservationType
-
-BASIS_POINTS = 10_000
-SALES_WINDOW = timedelta(days=90)
-ASKS_WINDOW = timedelta(days=30)
+from app.domain.analysis_config import AnalysisConfig
+from app.domain.pricing import BASIS_POINTS, SalePriceEstimate, divide_half_up
 
 
 class ProfitabilityError(ValueError):
-    """Datos insuficientes o inválidos para calcular la rentabilidad."""
+    """Datos inválidos para calcular la rentabilidad."""
 
 
-def _check_non_negative(obj: object, names: Sequence[str]) -> None:
+def _check_non_negative(obj: object, names: Sequence[str], optional: Sequence[str] = ()) -> None:
     for name in names:
         value = getattr(obj, name)
+        if value is None and name in optional:
+            continue
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ProfitabilityError(f"{name} debe ser un entero mayor o igual que 0")
 
 
-def _divide_half_up(numerator: int, denominator: int) -> int:
-    """División entera con redondeo al más cercano (los empates, hacia arriba)."""
-    return (2 * numerator + denominator) // (2 * denominator)
-
-
 @dataclass(frozen=True, slots=True)
 class AcquisitionCosts:
-    """Coste total de adquirir ``quantity`` unidades."""
+    """Coste total de adquirir ``quantity`` unidades. ``None`` = desconocido."""
 
-    unit_price_minor: int
-    inbound_shipping_minor: int = 0
+    unit_price_minor: int | None
+    inbound_shipping_minor: int | None = 0
     taxes_minor: int = 0
     other_costs_minor: int = 0
     quantity: int = 1
 
     def __post_init__(self) -> None:
-        _check_non_negative(self, tuple(self.__dataclass_fields__))
+        _check_non_negative(
+            self,
+            tuple(self.__dataclass_fields__),
+            optional=("unit_price_minor", "inbound_shipping_minor"),
+        )
         if self.quantity < 1:
             raise ProfitabilityError("quantity debe ser al menos 1")
 
     @property
-    def total_minor(self) -> int:
+    def total_minor(self) -> int | None:
+        if self.unit_price_minor is None or self.inbound_shipping_minor is None:
+            return None
         return (
             self.unit_price_minor * self.quantity
             + self.inbound_shipping_minor
@@ -63,21 +63,38 @@ class AcquisitionCosts:
 
 @dataclass(frozen=True, slots=True)
 class SellingCosts:
-    """Supuestos de coste de venta. La comisión depende del precio de venta."""
+    """Costes de venta. La comisión depende del precio; ``None`` = desconocido."""
 
-    fee_basis_points: int
-    outbound_shipping_minor: int
+    fee_basis_points: int | None
+    outbound_shipping_minor: int | None
     fixed_fee_minor: int = 0
     other_costs_minor: int = 0
 
     def __post_init__(self) -> None:
-        _check_non_negative(self, tuple(self.__dataclass_fields__))
-        if self.fee_basis_points > BASIS_POINTS:
+        _check_non_negative(
+            self,
+            tuple(self.__dataclass_fields__),
+            optional=("fee_basis_points", "outbound_shipping_minor"),
+        )
+        if self.fee_basis_points is not None and self.fee_basis_points > BASIS_POINTS:
             raise ProfitabilityError("La comisión no puede superar el 100 %")
 
-    def fees_minor(self, sale_price_minor: int) -> int:
-        percentage = _divide_half_up(sale_price_minor * self.fee_basis_points, BASIS_POINTS)
+    def fees_minor(self, sale_price_minor: int) -> int | None:
+        if self.fee_basis_points is None:
+            return None
+        percentage = divide_half_up(sale_price_minor * self.fee_basis_points, BASIS_POINTS)
         return percentage + self.fixed_fee_minor
+
+
+def missing_costs(acquisition: AcquisitionCosts, selling: SellingCosts) -> tuple[str, ...]:
+    """Nombres legibles de los costes desconocidos."""
+    checks = (
+        ("precio de compra", acquisition.unit_price_minor),
+        ("envío de entrada", acquisition.inbound_shipping_minor),
+        ("comisión de venta", selling.fee_basis_points),
+        ("envío de salida", selling.outbound_shipping_minor),
+    )
+    return tuple(name for name, value in checks if value is None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,99 +102,87 @@ class ProfitEstimate:
     """Estimación previa a la venta. No es un beneficio realizado."""
 
     sale_price_minor: int
-    fees_minor: int
-    shipping_minor: int
+    fees_minor: int | None
+    shipping_minor: int | None
     other_costs_minor: int
-    acquisition_cost_minor: int
-    profit_minor: int
-    roi_basis_points: int
+    return_reserve_minor: int
+    acquisition_cost_minor: int | None
+    profit_minor: int | None  # ``None`` si falta algún coste
+    roi_basis_points: int | None  # ``None`` si el coste es 0 o desconocido
+    margin_basis_points: int | None  # beneficio sobre el precio de venta
 
 
 def estimate_profit(
-    sale_price_minor: int, acquisition: AcquisitionCosts, selling: SellingCosts
+    sale_price_minor: int,
+    acquisition: AcquisitionCosts,
+    selling: SellingCosts,
+    return_reserve_basis_points: int = 0,
 ) -> ProfitEstimate:
-    """Beneficio = venta - comisiones - envío - otros - coste; ROI = beneficio / coste."""
+    """Beneficio = venta - comisión - envío - otros - reserva por devoluciones - coste."""
     if sale_price_minor <= 0:
         raise ProfitabilityError("El precio de venta estimado debe ser positivo")
     cost = acquisition.total_minor
-    if cost <= 0:
-        raise ProfitabilityError("El coste de adquisición debe ser positivo para calcular el ROI")
     fees = selling.fees_minor(sale_price_minor)
-    profit = (
-        sale_price_minor - fees - selling.outbound_shipping_minor - selling.other_costs_minor - cost
-    )
+    shipping = selling.outbound_shipping_minor
+    reserve = divide_half_up(sale_price_minor * return_reserve_basis_points, BASIS_POINTS)
+    profit = roi = margin = None
+    if cost is not None and fees is not None and shipping is not None:
+        net_revenue = sale_price_minor - fees - shipping - selling.other_costs_minor - reserve
+        profit = net_revenue - cost
+        margin = divide_half_up(profit * BASIS_POINTS, sale_price_minor)
+        if cost > 0:
+            roi = divide_half_up(profit * BASIS_POINTS, cost)
     return ProfitEstimate(
         sale_price_minor=sale_price_minor,
         fees_minor=fees,
-        shipping_minor=selling.outbound_shipping_minor,
+        shipping_minor=shipping,
         other_costs_minor=selling.other_costs_minor,
+        return_reserve_minor=reserve,
         acquisition_cost_minor=cost,
         profit_minor=profit,
-        roi_basis_points=_divide_half_up(profit * BASIS_POINTS, cost),
+        roi_basis_points=roi,
+        margin_basis_points=margin,
     )
 
 
-@dataclass(frozen=True, slots=True)
-class PricePoint:
-    price_minor: int
-    observed_at: datetime
-    observation_type: ObservationType
+class Scenario(StrEnum):
+    CONSERVATIVE = "conservative"
+    BASE = "base"
+    OPTIMISTIC = "optimistic"
 
 
-class PriceBasis(StrEnum):
-    COMPLETED_SALES = "completed_sales"
-    ASKING_PRICES = "asking_prices"
+def with_higher_costs(selling: SellingCosts, uplift_basis_points: int) -> SellingCosts:
+    """Costes de venta aumentados, redondeando siempre hacia arriba."""
 
+    def raised(value: int | None) -> int | None:
+        if value is None:
+            return None
+        return -(-value * (BASIS_POINTS + uplift_basis_points) // BASIS_POINTS)
 
-@dataclass(frozen=True, slots=True)
-class SalePriceEstimate:
-    price_minor: int
-    basis: PriceBasis
-    sample_size: int
-    latest_age_days: int
-    dispersion_basis_points: int  # (máximo - mínimo) / mediana
-
-
-def _median(prices: Sequence[int]) -> int:
-    ordered = sorted(prices)
-    middle = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[middle]
-    return (ordered[middle - 1] + ordered[middle]) // 2
-
-
-def estimate_sale_price(points: Sequence[PricePoint], as_of: datetime) -> SalePriceEstimate | None:
-    """Precio de venta esperado a partir de observaciones de una misma moneda.
-
-    1. Mediana de las ventas completadas de los últimos 90 días.
-    2. Si no hay ninguna, el anuncio o ask más barato de los últimos 30 días:
-       es un precio pedido, no una venta, y el resultado lo indica en ``basis``.
-    3. Si tampoco hay, ``None``: no se inventa un precio.
-    """
-
-    def recent(types: set[ObservationType], window: timedelta) -> list[PricePoint]:
-        return [
-            p
-            for p in points
-            if p.observation_type in types and as_of - window <= p.observed_at <= as_of
-        ]
-
-    basis = PriceBasis.COMPLETED_SALES
-    chosen = recent({ObservationType.COMPLETED_SALE}, SALES_WINDOW)
-    if not chosen:
-        basis = PriceBasis.ASKING_PRICES
-        chosen = recent({ObservationType.ACTIVE_LISTING, ObservationType.ASK}, ASKS_WINDOW)
-    if not chosen:
-        return None
-    prices = [p.price_minor for p in chosen]
-    median = _median(prices)
-    return SalePriceEstimate(
-        price_minor=median if basis is PriceBasis.COMPLETED_SALES else min(prices),
-        basis=basis,
-        sample_size=len(prices),
-        latest_age_days=(as_of - max(p.observed_at for p in chosen)).days,
-        dispersion_basis_points=_divide_half_up((max(prices) - min(prices)) * BASIS_POINTS, median),
+    fee = raised(selling.fee_basis_points)
+    return replace(
+        selling,
+        fee_basis_points=None if fee is None else min(fee, BASIS_POINTS),
+        outbound_shipping_minor=raised(selling.outbound_shipping_minor),
+        fixed_fee_minor=raised(selling.fixed_fee_minor),
+        other_costs_minor=raised(selling.other_costs_minor),
     )
+
+
+def estimate_scenarios(
+    price: SalePriceEstimate,
+    acquisition: AcquisitionCosts,
+    selling: SellingCosts,
+    config: AnalysisConfig,
+) -> dict[Scenario, ProfitEstimate]:
+    """Conservador: precio bajo y costes altos. Base: mediana. Optimista: precio alto."""
+    reserve = config.return_reserve_basis_points
+    higher = with_higher_costs(selling, config.conservative_cost_uplift_basis_points)
+    return {
+        Scenario.CONSERVATIVE: estimate_profit(price.low_minor, acquisition, higher, reserve),
+        Scenario.BASE: estimate_profit(price.base_minor, acquisition, selling, reserve),
+        Scenario.OPTIMISTIC: estimate_profit(price.high_minor, acquisition, selling, reserve),
+    }
 
 
 def allocate_unit_costs(total_minor: int, quantity: int) -> list[tuple[int, int]]:

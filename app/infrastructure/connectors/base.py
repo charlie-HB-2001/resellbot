@@ -22,6 +22,25 @@ class RateLimitError(ConnectorError):
 
 
 @dataclass(frozen=True, slots=True)
+class SourcePolicy:
+    """Ficha obligatoria de una fuente (doc 04, §2). Ver ``docs/FUENTES.md``."""
+
+    documentation: str  # dónde se describen la fuente y sus condiciones
+    authentication: str
+    allowed_data: str
+    rate_limits: str
+    cost: str
+    attribution: str
+    retention: str
+    on_error: str
+
+    def __post_init__(self) -> None:
+        empty = [name for name in self.__dataclass_fields__ if not getattr(self, name).strip()]
+        if empty:
+            raise ValueError(f"Ficha de la fuente incompleta: {', '.join(empty)}")
+
+
+@dataclass(frozen=True, slots=True)
 class ConnectorInfo:
     """Identidad y permisos de una fuente.
 
@@ -36,6 +55,7 @@ class ConnectorInfo:
     permission_verified: bool
     permission_note: str
     min_interval: timedelta
+    policy: SourcePolicy
     terms_url: str | None = None
 
 

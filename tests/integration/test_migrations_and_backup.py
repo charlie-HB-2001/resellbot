@@ -12,7 +12,7 @@ from app.infrastructure.database.backup import (
     sqlite_path_from_url,
 )
 from app.infrastructure.database.base import Base
-from app.infrastructure.database.models import Product
+from app.infrastructure.database.models import Opportunity, Product, Variant
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +25,29 @@ def _alembic_config(db_url: str) -> Config:
     return config
 
 
+def _checks(db_url: str) -> dict[str, dict[str, str]]:
+    """Restricciones CHECK por tabla; ``alembic check`` no las compara."""
+    engine = create_db_engine(db_url)
+    inspector = inspect(engine)
+    found = {
+        table: {
+            c["name"]: " ".join(c["sqltext"].split())
+            for c in inspector.get_check_constraints(table)
+        }
+        for table in Base.metadata.tables
+    }
+    engine.dispose()
+    return found
+
+
+def _model_checks(tmp_path: Path) -> dict[str, dict[str, str]]:
+    db_url = f"sqlite:///{tmp_path / 'models.db'}"
+    engine = create_db_engine(db_url)
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    return _checks(db_url)
+
+
 def test_migration_matches_models(tmp_path: Path) -> None:
     db_url = f"sqlite:///{tmp_path / 'migrated.db'}"
     config = _alembic_config(db_url)
@@ -33,6 +56,7 @@ def test_migration_matches_models(tmp_path: Path) -> None:
     engine = create_db_engine(db_url)
     assert set(inspect(engine).get_table_names()) >= set(Base.metadata.tables)
     engine.dispose()
+    assert _checks(db_url) == _model_checks(tmp_path)
     command.downgrade(config, "base")
 
 
@@ -86,13 +110,39 @@ def test_upgrade_and_downgrade_keep_existing_purchases(tmp_path: Path) -> None:
             "INSERT INTO inventory_lots (id, purchase_id, variant_id, quantity_acquired, "
             "quantity_available, unit_cost_basis_minor, currency, condition, created_at) "
             "VALUES (1, 1, 1, 1, 1, 100, 'EUR', 'new', '2026-01-01')",
+            "INSERT INTO opportunities (id, variant_id, calculated_at, currency, "
+            "estimated_sale_price_minor, estimated_fees_minor, estimated_shipping_minor, "
+            "estimated_other_costs_minor, estimated_profit_minor, estimated_roi_basis_points, "
+            "status, calculation_version) "
+            "VALUES (1, 1, '2026-01-01', 'EUR', 200, 20, 10, 0, 70, 7000, 'watch', 'v1')",
         ):
             connection.execute(text(statement))
     command.upgrade(config, "head")
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT is_simulated FROM purchases")) == 0
+        cost = text("SELECT estimated_acquisition_cost_minor FROM opportunities")
+        assert connection.scalar(cost) == 100
     command.downgrade(config, "0001")
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM purchases")) == 1
         assert connection.scalar(text("SELECT count(*) FROM inventory_lots")) == 1
+        assert connection.scalar(text("SELECT count(*) FROM opportunities")) == 1
     engine.dispose()
+
+
+def test_downgrade_refuses_to_lose_insufficient_results(tmp_path: Path) -> None:
+    db_url = f"sqlite:///{tmp_path / 'live.db'}"
+    config = _alembic_config(db_url)
+    command.upgrade(config, "head")
+    engine = create_db_engine(db_url)
+    with create_session_factory(engine)() as session:
+        variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+        session.add(
+            Opportunity(
+                variant=variant, recommendation="insufficient_data", calculation_version="v2"
+            )
+        )
+        session.commit()
+    engine.dispose()
+    with pytest.raises(RuntimeError, match="copia de seguridad"):
+        command.downgrade(config, "0002")

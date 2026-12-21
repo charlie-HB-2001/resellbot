@@ -29,6 +29,12 @@ from app.infrastructure.database.models import Source
 logger = logging.getLogger(__name__)
 
 
+UNVERIFIED_MESSAGE = (
+    "Permiso de acceso sin verificar: conector desactivado. "
+    "Añade los datos con el formulario o con un CSV."
+)
+
+
 class RunStatus(StrEnum):
     OK = "ok"
     SKIPPED = "skipped"
@@ -90,7 +96,7 @@ def run_connector(
         session.commit()
         source_id = source.id
         if not info.permission_verified:
-            return ConnectorRun(key, RunStatus.SKIPPED, "Permiso de acceso sin verificar")
+            return ConnectorRun(key, RunStatus.SKIPPED, UNVERIFIED_MESSAGE)
         if not source.enabled:
             return ConnectorRun(key, RunStatus.SKIPPED, "Fuente desactivada")
         if source.last_success_at and now < source.last_success_at + info.min_interval:

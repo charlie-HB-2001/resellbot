@@ -6,13 +6,14 @@ horaria. Los campos desconocidos se rechazan para detectar erratas.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.domain.models import (
     Category,
     Condition,
+    ObservationType,
     OpportunityStatus,
     PurchaseStatus,
     ReleaseStatus,
@@ -23,6 +24,7 @@ from app.domain.money import BASE_CURRENCY
 
 MAX_AMOUNT_MINOR = 100_000_000_00
 Amount = Annotated[int, Field(strict=True, ge=0, le=MAX_AMOUNT_MINOR)]
+BasisPoints = Annotated[int, Field(strict=True, ge=0, le=10_000, description="850 = 8,5 %")]
 Quantity = Annotated[int, Field(strict=True, ge=1, le=10_000)]
 
 
@@ -132,18 +134,115 @@ class DropOut(Out):
 
 
 class OpportunityCalculate(In):
-    """Los costes de venta principales son obligatorios: no se inventan comisiones."""
+    """Un coste ``null`` u omitido es desconocido, no 0: da datos insuficientes.
+
+    La comisión sale de ``fee_schedule_id`` o se escribe en ``fee_basis_points``.
+    """
 
     variant_id: int
     condition: Condition = Condition.NEW
-    purchase_price_minor: Amount
-    inbound_shipping_minor: Amount = 0
+    region: str | None = Field(default=None, max_length=32)
+    purchase_price_minor: Amount | None = None
+    inbound_shipping_minor: Amount | None = None
     taxes_minor: Amount = 0
     other_acquisition_costs_minor: Amount = 0
-    fee_basis_points: int = Field(strict=True, ge=0, le=10_000, description="850 = 8,5 %")
+    fee_schedule_id: int | None = None
+    fee_basis_points: BasisPoints | None = None
     fixed_fee_minor: Amount = 0
-    outbound_shipping_minor: Amount
+    outbound_shipping_minor: Amount | None = None
     other_selling_costs_minor: Amount = 0
+
+
+class BacktestIn(OpportunityCalculate):
+    start: AwareDatetime
+    end: AwareDatetime
+    step_days: int = Field(default=7, ge=1, le=365)
+    horizon_days: int = Field(default=30, ge=1, le=365)
+    only_recorded: bool = Field(
+        default=False, description="Usar solo datos que ya estaban guardados en cada fecha"
+    )
+
+
+class BacktestDecisionOut(Out):
+    as_of: AwareDatetime
+    recommendation: str
+    score: int | None
+    estimated_price_minor: int | None
+    estimated_profit_minor: int | None
+    later_sales: int
+    horizon_complete: bool
+    actual_price_minor: int | None
+    actual_profit_minor: int | None
+
+
+class BacktestMetricsOut(Out):
+    decisions: int
+    insufficient: int
+    measured: int
+    mean_absolute_error_minor: int | None
+    mean_absolute_error_basis_points: int | None
+    optimistic_basis_points: int | None
+    mean_estimated_profit_minor: int | None
+    mean_actual_profit_minor: int | None
+    reviewed: int
+    reviewed_with_loss: int
+    small_sample: bool
+
+
+class BacktestOut(BaseModel):
+    warning: str
+    uses_demo_data: bool
+    metrics: BacktestMetricsOut
+    decisions: list[BacktestDecisionOut]
+
+
+class FeeScheduleCreate(In):
+    marketplace: str = Field(max_length=100)
+    region: str = Field(max_length=32)
+    fee_basis_points: BasisPoints
+    fixed_fee_minor: Amount = 0
+    verified_at: AwareDatetime | None = None
+    source_url: str | None = Field(default=None, max_length=500)
+
+
+class FeeScheduleOut(Out):
+    id: int
+    marketplace: str
+    region: str
+    fee_basis_points: int
+    fixed_fee_minor: int
+    currency: str
+    verified_at: AwareDatetime | None
+    source_url: str | None
+
+
+class ObservationCreate(In):
+    variant_id: int
+    source: str = Field(max_length=100)
+    observed_at: AwareDatetime
+    price_minor: Amount
+    currency: str = BASE_CURRENCY
+    observation_type: ObservationType
+    condition: Condition = Condition.UNKNOWN
+    region: str | None = Field(default=None, max_length=32)
+    sample_size: Quantity | None = None
+    source_reference: str | None = Field(default=None, max_length=500)
+
+
+class ObservationOut(Out):
+    id: int
+    variant_id: int
+    source_id: int
+    observed_at: AwareDatetime
+    recorded_at: AwareDatetime | None
+    price_minor: int
+    currency: str
+    observation_type: str
+    condition: str
+    region: str | None
+    quantity_or_sample_size: int | None
+    source_reference: str | None
+    is_verified: bool
 
 
 class OpportunityStatusUpdate(In):
@@ -155,18 +254,23 @@ class OpportunityOut(Out):
     variant_id: int
     calculated_at: AwareDatetime
     currency: str
-    estimated_sale_price_minor: int
-    estimated_fees_minor: int
-    estimated_shipping_minor: int
-    estimated_other_costs_minor: int
-    estimated_acquisition_cost_minor: int
-    estimated_profit_minor: int
-    estimated_roi_basis_points: int
+    estimated_sale_price_minor: int | None
+    estimated_fees_minor: int | None
+    estimated_shipping_minor: int | None
+    estimated_other_costs_minor: int | None
+    estimated_return_reserve_minor: int | None
+    estimated_acquisition_cost_minor: int | None
+    estimated_profit_minor: int | None
+    estimated_roi_basis_points: int | None
     score: int | None
     confidence: str | None
+    recommendation: str | None
     status: str
     calculation_version: str
     explanation: str | None
+    analysis: dict[str, Any] | None = Field(
+        description="Escenarios, subpuntuaciones, motivos y riesgos"
+    )
     uses_demo_data: bool
     alerted_at: AwareDatetime | None
 
