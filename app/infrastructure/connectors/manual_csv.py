@@ -1,0 +1,195 @@
+"""Lectura y validación de la plantilla CSV de observaciones manuales.
+
+Formato documentado en ``docs/IMPORTACION_CSV.md``. Cada fila se valida por
+separado: las válidas se devuelven normalizadas y las inválidas se devuelven
+con su número de fila y motivos. Ningún error se descarta en silencio.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from app.domain.models import (
+    Condition,
+    ObservationInput,
+    ObservationType,
+    SizeError,
+    normalize_size,
+)
+from app.domain.money import MoneyError, parse_amount, validate_currency
+
+EXPECTED_COLUMNS: tuple[str, ...] = (
+    "brand",
+    "product_name",
+    "sku",
+    "size",
+    "source",
+    "observed_at",
+    "price",
+    "currency",
+    "observation_type",
+    "condition",
+    "source_reference",
+)
+REQUIRED_COLUMNS = frozenset(
+    {
+        "brand",
+        "product_name",
+        "size",
+        "source",
+        "observed_at",
+        "price",
+        "currency",
+        "observation_type",
+    }
+)
+# Margen para pequeñas diferencias de reloj; más allá, una fecha futura es un error.
+MAX_CLOCK_SKEW = timedelta(minutes=5)
+
+
+class CsvHeaderError(ValueError):
+    """El archivo no tiene las columnas esperadas; no se importa nada."""
+
+
+@dataclass(frozen=True, slots=True)
+class RowError:
+    row_number: int  # número de línea en el archivo (la cabecera es la 1)
+    reasons: tuple[str, ...]
+
+
+@dataclass(slots=True)
+class ParsedCsv:
+    rows: list[tuple[int, ObservationInput]] = field(default_factory=list)
+    errors: list[RowError] = field(default_factory=list)
+
+
+def _check_header(header: list[str] | None) -> None:
+    if not header:
+        raise CsvHeaderError("El archivo está vacío o no tiene cabecera")
+    columns = [name.strip().lower() for name in header]
+    missing = [c for c in EXPECTED_COLUMNS if c not in columns]
+    unexpected = [c for c in columns if c not in EXPECTED_COLUMNS]
+    duplicated = sorted({c for c in columns if columns.count(c) > 1})
+    problems = []
+    if missing:
+        problems.append(f"faltan columnas: {', '.join(missing)}")
+    if unexpected:
+        problems.append(f"columnas no reconocidas: {', '.join(unexpected)}")
+    if duplicated:
+        problems.append(f"columnas repetidas: {', '.join(duplicated)}")
+    if problems:
+        raise CsvHeaderError("Cabecera inválida: " + "; ".join(problems))
+
+
+def _parse_datetime(text: str, now: datetime) -> datetime:
+    try:
+        value = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(
+            f"fecha no válida (usa ISO 8601, p. ej. 2026-12-01T10:00:00Z): {text!r}"
+        ) from exc
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"la fecha debe indicar zona horaria (Z o +01:00): {text!r}")
+    value = value.astimezone(UTC)
+    if value > now + MAX_CLOCK_SKEW:
+        raise ValueError(f"la fecha está en el futuro: {text!r}")
+    return value
+
+
+def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[str]:
+    values = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k is not None}
+    reasons: list[str] = []
+
+    for column in sorted(REQUIRED_COLUMNS):
+        if not values.get(column):
+            reasons.append(f"{column} vacío")
+
+    size = observed_at = currency = observation_type = None
+    price_minor: int | None = None
+    condition = Condition.UNKNOWN
+
+    if values.get("size"):
+        try:
+            size = normalize_size(values["size"])
+        except SizeError as exc:
+            reasons.append(str(exc))
+    if values.get("observed_at"):
+        try:
+            observed_at = _parse_datetime(values["observed_at"], now)
+        except ValueError as exc:
+            reasons.append(str(exc))
+    if values.get("currency"):
+        try:
+            currency = validate_currency(values["currency"])
+        except MoneyError as exc:
+            reasons.append(str(exc))
+    if values.get("price") and currency:
+        try:
+            price_minor = parse_amount(values["price"], currency)
+        except MoneyError as exc:
+            reasons.append(str(exc))
+        else:
+            if price_minor <= 0:
+                reasons.append(f"el precio debe ser positivo: {values['price']!r}")
+    if values.get("observation_type"):
+        try:
+            observation_type = ObservationType(values["observation_type"].lower())
+        except ValueError:
+            allowed = ", ".join(t.value for t in ObservationType)
+            reasons.append(
+                f"observation_type no permitido: {values['observation_type']!r} (usa {allowed})"
+            )
+    if values.get("condition"):
+        try:
+            condition = Condition(values["condition"].lower())
+        except ValueError:
+            reasons.append(
+                f"condition no permitida: {values['condition']!r} (usa new, used o unknown)"
+            )
+
+    if reasons:
+        return reasons
+    return ObservationInput(
+        brand=" ".join(values["brand"].split()),
+        product_name=" ".join(values["product_name"].split()),
+        sku=values.get("sku", "").upper() or None,
+        size=size,
+        source=" ".join(values["source"].split()),
+        observed_at=observed_at,
+        price_minor=price_minor,
+        currency=currency,
+        observation_type=observation_type,
+        condition=condition,
+        source_reference=values.get("source_reference") or None,
+    )
+
+
+def parse_observations_csv(text: str, now: datetime | None = None) -> ParsedCsv:
+    """Valida el contenido de un CSV de observaciones.
+
+    Lanza ``CsvHeaderError`` si la cabecera no es la esperada. Las filas
+    totalmente vacías se ignoran; cualquier otra fila acaba en ``rows`` o en
+    ``errors``.
+    """
+    now = now or datetime.now(UTC)
+    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+    _check_header(reader.fieldnames)
+    result = ParsedCsv()
+    for raw in reader:
+        row_number = reader.line_num
+        if None in raw:
+            result.errors.append(
+                RowError(row_number, ("la fila tiene más columnas que la cabecera",))
+            )
+            continue
+        if not any((v or "").strip() for v in raw.values()):
+            continue
+        parsed = _parse_row(raw, now)
+        if isinstance(parsed, ObservationInput):
+            result.rows.append((row_number, parsed))
+        else:
+            result.errors.append(RowError(row_number, tuple(parsed)))
+    return result

@@ -1,0 +1,4 @@
+brand,product_name,sku,size,source,observed_at,price,currency,observation_type,condition,source_reference
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01T10:00:00Z,150.00,EUR,active_listing,new,ref-1
+Marca Prueba,Modelo Prueba,TST-001,EU 42,Fuente Prueba,2026-11-01T11:00:00+01:00,140.50,EUR,completed_sale,new,ref-2
+Marca Prueba,Modelo Prueba,TST-001,EU 43,Fuente Prueba,2026-11-02T09:00:00Z,155,EUR,ask,,

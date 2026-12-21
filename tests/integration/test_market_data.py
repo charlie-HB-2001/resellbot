@@ -1,0 +1,113 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.application.market_data import (
+    ImportRowRejected,
+    import_observations,
+    latest_observation,
+    observation_history,
+    record_observation,
+)
+from app.domain.models import Condition, ObservationInput, ObservationType
+from app.infrastructure.connectors.manual_csv import parse_observations_csv
+from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
+
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+def _obs(**changes) -> ObservationInput:
+    values = dict(
+        brand="Marca",
+        product_name="Modelo",
+        sku="SKU-1",
+        size="EU 42",
+        source="Fuente",
+        observed_at=datetime(2026, 11, 1, tzinfo=UTC),
+        price_minor=15000,
+        currency="EUR",
+        observation_type=ObservationType.ACTIVE_LISTING,
+        condition=Condition.NEW,
+        source_reference=None,
+    )
+    values.update(changes)
+    return ObservationInput(**values)
+
+
+def _import(session: Session, name: str):
+    parsed = parse_observations_csv((FIXTURES / name).read_text(), NOW)
+    report = import_observations(session, parsed)
+    session.commit()
+    return report
+
+
+def test_import_valid_file_creates_records(session: Session) -> None:
+    report = _import(session, "observaciones_validas.csv")
+    assert report.imported == 3 and report.rejected == []
+    assert report.created_products == 1 and report.created_variants == 2
+    assert report.created_sources == ["Fuente Prueba"]
+    source = session.scalar(select(Source))
+    assert source.source_type == "manual_import"
+    assert all(not o.is_verified for o in session.scalars(select(MarketObservation)))
+
+
+def test_import_reports_every_rejected_row(session: Session) -> None:
+    report = _import(session, "observaciones_con_errores.csv")
+    assert report.imported == 1
+    assert sorted(e.row_number for e in report.rejected) == [3, 4, 5, 6, 7, 8]
+    duplicate = next(e for e in report.rejected if e.row_number == 8)
+    assert "duplicada" in duplicate.reasons[0]
+    assert "Rechazadas: 6" in report.summary()
+
+
+def test_reimporting_same_file_creates_no_duplicates(session: Session) -> None:
+    _import(session, "observaciones_validas.csv")
+    report = _import(session, "observaciones_validas.csv")
+    assert report.imported == 0 and len(report.rejected) == 3
+    assert session.scalar(select(func.count(MarketObservation.id))) == 3
+    assert session.scalar(select(func.count(Product.id))) == 1
+
+
+def test_price_change_keeps_history(session: Session) -> None:
+    first = record_observation(session, _obs(price_minor=15000))
+    record_observation(
+        session, _obs(price_minor=16500, observed_at=datetime(2026, 11, 2, tzinfo=UTC))
+    )
+    session.commit()
+    history = observation_history(session, first.variant_id, ObservationType.ACTIVE_LISTING)
+    assert [o.price_minor for o in history] == [15000, 16500]
+    current = latest_observation(session, first.variant_id, ObservationType.ACTIVE_LISTING)
+    assert current.price_minor == 16500
+
+
+def test_active_listing_and_completed_sale_kept_apart(session: Session) -> None:
+    listing = record_observation(session, _obs(price_minor=20000))
+    record_observation(
+        session,
+        _obs(
+            price_minor=14000,
+            observation_type=ObservationType.COMPLETED_SALE,
+            observed_at=datetime(2026, 10, 1, tzinfo=UTC),
+        ),
+    )
+    session.commit()
+    sale = latest_observation(session, listing.variant_id, ObservationType.COMPLETED_SALE)
+    active = latest_observation(session, listing.variant_id, ObservationType.ACTIVE_LISTING)
+    assert (sale.price_minor, active.price_minor) == (14000, 20000)
+
+
+def test_sku_of_other_product_rejected(session: Session) -> None:
+    record_observation(session, _obs())
+    with pytest.raises(ImportRowRejected, match="otro producto"):
+        record_observation(session, _obs(product_name="Otro modelo"))
+    assert session.scalar(select(func.count(Product.id))) == 1
+
+
+def test_sizes_are_separate_variants(session: Session) -> None:
+    record_observation(session, _obs(size="EU 42"))
+    record_observation(session, _obs(size="US 9"))
+    assert sorted(session.scalars(select(Variant.size))) == ["EU 42", "US 9"]
