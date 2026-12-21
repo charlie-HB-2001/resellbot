@@ -5,8 +5,7 @@ streetwear y coleccionables. Recopila datos de fuentes **autorizadas**, estima
 márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 
 > Estado: funciones de la versión 1.0 implementadas. Todavía no hay conectores
-> a fuentes reales (los datos se escriben a mano, entran por CSV o son de demostración) ni tareas
-> programadas.
+> a fuentes reales: los datos se escriben a mano, entran por CSV o son de demostración.
 
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
 límites, y Telegram solo envía información. Ver
@@ -45,12 +44,14 @@ inválido detiene la aplicación con un mensaje claro.
 | Variable             | Por defecto                   | Descripción                                              |
 |----------------------|-------------------------------|----------------------------------------------------------|
 | `DATABASE_URL`       | `sqlite:///data/resellbot.db` | Base de datos (solo SQLite en la v1).                    |
-| `TELEGRAM_BOT_TOKEN` | vacío                         | Token del bot. Si se define, `TELEGRAM_CHAT_ID` también. |
+| `TELEGRAM_BOT_TOKEN` | vacío                         | Token del bot. Sin él, funciona sin Telegram.            |
 | `TELEGRAM_CHAT_ID`   | vacío                         | Chat al que se envían las alertas.                       |
 | `APP_TIMEZONE`       | `Europe/Madrid`               | Zona horaria para mostrar fechas (se guardan en UTC).    |
 | `LOG_LEVEL`          | `INFO`                        | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`.        |
 | `ALERT_MIN_SCORE`    | `60`                          | Puntuación mínima (0-100) para enviar una alerta.        |
 | `ANALYSIS__*`        | ver enlace                    | [Parámetros del motor de análisis](docs/OPORTUNIDADES.md#8-configuración). |
+| `CAPITAL__*`         | sin límites                   | [Presupuesto y límites de compra](docs/AUTOMATIZACION.md#4-capital-y-límites). |
+| Automatización       | ver enlace                    | [Avisos, tareas y frecuencias](docs/AUTOMATIZACION.md#8-variables). |
 | `SIMULATION_MODE`    | `true`                        | Ver [Modo simulación](#modo-simulación).                 |
 
 ## Ejecutar
@@ -63,8 +64,20 @@ Ejecuta los comandos desde la raíz del proyecto, tras `python scripts/init_db.p
 streamlit run app/dashboard/streamlit_app.py
 ```
 
-Para probarlo sin datos propios, abre «Productos» y pulsa «Cargar datos de esta
+Para probarlo sin datos propios, abre «Producto» y pulsa «Cargar datos de esta
 fuente»: añade productos **ficticios** marcados como DEMO.
+
+Páginas: Resumen, Oportunidades, Producto, Inventario, Operaciones, Lanzamientos, Tarifas,
+Backtesting y Fuentes y sistema.
+
+**Programador** (tareas automáticas y comandos de Telegram; opcional):
+
+```bash
+python scripts/run_worker.py
+```
+
+Déjalo abierto en otra terminal. Tareas, frecuencias y límites en
+[docs/AUTOMATIZACION.md](docs/AUTOMATIZACION.md).
 
 ### Streamlit Community Cloud
 
@@ -75,6 +88,10 @@ para probar con datos de demostración:
   local. Las tablas se crean solas al arrancar.
 - **La aplicación es pública** si el repositorio lo es, y el panel no pide contraseña.
   Restríngela en «App settings > Sharing».
+- **No hay programador** ni comandos de Telegram: las tareas solo se ejecutan a mano desde
+  «Fuentes y sistema».
+- Tras una actualización, si el panel dice que la base de datos no está al día, pulsa «Copiar y
+  actualizar la base de datos». Si sigue fallando, reinicia con «Reboot app».
 
 Para llevar tus compras y ventas reales, usa el panel en tu equipo.
 
@@ -99,6 +116,9 @@ El panel no necesita que la API esté en marcha.
 | `/opportunities/alerts`                    | Reintentar alertas pendientes                   |
 | `/purchases`, `/sales`                     | Registrar compras y ventas y cambiar su estado  |
 | `/inventory`, `/inventory/summary`         | Existencias y resultado realizado               |
+| `.../{id}/corrections`, `.../{id}/history` | Corregir una compra o venta y ver su historial  |
+| `/capital`                                 | Capital comprometido y disponible               |
+| `/system`, `/system/tasks/{key}/run`       | Tareas: ver, ejecutar y pausar (`.../paused`)   |
 | `/connectors`, `/connectors/{key}/run`     | Ver y consultar conectores                      |
 
 Los importes van en céntimos enteros y las fechas deben llevar zona horaria.
@@ -114,11 +134,12 @@ modo decide cómo se guardan:
 
 Cada modo solo muestra, modifica y suma sus propios registros. Una compra
 simulada no se convierte en real y no cierra su oportunidad. Las alertas enviadas
-en simulación empiezan por `[SIMULACIÓN]`.
+en simulación empiezan por `[SIMULACIÓN]` y el panel muestra esa etiqueta siempre. También
+puedes anotar [decisiones hipotéticas](docs/AUTOMATIZACION.md#6-decisiones-simuladas).
 
 ## Oportunidades
 
-1. Añade precios en «Productos» (a mano o con un CSV). Hacen falta al menos 3 ventas
+1. Añade precios en «Producto» (a mano o con un CSV). Hacen falta al menos 3 ventas
    completadas recientes: los anuncios solo sirven de referencia.
 2. Guarda en «Tarifas» la comisión de cada marketplace y región, con la fecha en que la
    comprobaste. ResellBot no incluye ninguna.
@@ -128,17 +149,16 @@ en simulación empiezan por `[SIMULACIÓN]`.
 
 Fórmulas, umbrales, configuración y límites en [docs/OPORTUNIDADES.md](docs/OPORTUNIDADES.md).
 
-## Alertas de Telegram
+## Telegram
 
-1. Crea un bot con [@BotFather](https://t.me/BotFather) y escribe a tu bot.
-2. Pon `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `.env` y reinicia.
+Avisa de oportunidades, lanzamientos próximos y pedidos sin novedades, envía un resumen diario
+y responde a comandos como `/capital` o `/pause`. Solo contesta a los chats autorizados y no
+puede comprar. Cómo crear el bot y configurarlo:
+[docs/AUTOMATIZACION.md](docs/AUTOMATIZACION.md#3-telegram).
 
-Al calcular una oportunidad se envía una alerta si alcanza `ALERT_MIN_SCORE`,
-tiene beneficio estimado, su confianza es media o alta y el resultado es «Revisar» o
-«Vigilar» (nunca con datos insuficientes). No se repite la misma
-variante en 24 horas y los datos de demostración nunca generan alertas. Si el
-envío falla, queda pendiente y puede reintentarse con `POST /opportunities/alerts`.
-El mensaje es solo informativo y avisa de que las estimaciones pueden variar.
+Una oportunidad genera alerta si alcanza `ALERT_MIN_SCORE`, tiene beneficio estimado, su
+confianza es media o alta y el resultado es «Revisar» o «Vigilar». Los datos de demostración
+nunca generan alertas.
 
 ## Compras, existencias y ventas
 
@@ -150,6 +170,8 @@ El mensaje es solo informativo y avisa de que las estimaciones pueden variar.
 - El beneficio realizado solo cuenta ventas **completadas y liquidadas**. Las
   reembolsadas se muestran aparte.
 - Cada moneda se resume por separado.
+- Una compra que supera tus límites de capital se rechaza, salvo que confirmes que quieres
+  registrarla. Los errores se corrigen con historial en «Operaciones > Corregir».
 
 ## Conectores
 
@@ -179,6 +201,11 @@ implementado en `app/infrastructure/database/models.py`:
 | `purchases`           | Compras registradas a mano, reales o simuladas (sin datos de pago).  |
 | `inventory_lots`      | Unidades en stock y su coste.                                        |
 | `sales`               | Ventas; solo `completed` + liquidada cuenta como ingreso realizado.  |
+| `operation_changes`   | Historial de cambios de compras y ventas.                            |
+| `simulated_decisions` | Decisiones hipotéticas del modo simulación.                          |
+| `task_states`, `task_runs` | Situación y ejecuciones de las tareas.                          |
+| `notifications`       | Avisos enviados, para no repetirlos.                                 |
+| `system_flags`        | Pausa general y señal de vida del programador.                       |
 
 Reglas que aplica la base de datos:
 
@@ -246,17 +273,20 @@ ruff format --check .
 app/
 ├── config.py          # configuración validada
 ├── main.py            # API FastAPI
+├── worker.py          # proceso de tareas y comandos de Telegram
 ├── domain/            # reglas puras: dinero, estados, rentabilidad y puntuación
 ├── application/       # casos de uso: productos, lanzamientos, datos de mercado,
-│                      # oportunidades, alertas e inventario
+│                      # oportunidades, alertas, inventario, capital y tareas
 ├── infrastructure/
 │   ├── database/      # tablas, sesión y copias de seguridad
 │   ├── connectors/    # interfaz común, CSV manual y demostración
-│   └── telegram/      # envío de mensajes
+│   ├── telegram/      # envío de mensajes y lectura de comandos
+│   ├── scheduler.py   # APScheduler
+│   └── logging.py     # logs JSON saneados
 ├── api/               # contratos y rutas de la API
-└── dashboard/         # panel Streamlit
+└── dashboard/         # panel Streamlit (una página por archivo en views/)
 migrations/            # migraciones Alembic
-scripts/               # init_db, import_csv, backup_db
+scripts/               # init_db, import_csv, backup_db, run_worker
 tests/
 ├── unit/
 ├── integration/

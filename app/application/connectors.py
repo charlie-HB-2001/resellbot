@@ -9,13 +9,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from time import monotonic
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.application.market_data import ImportReport, import_observations
+from app.domain.models import SourceType
+from app.domain.sanitizing import sanitize
 from app.infrastructure.connectors.base import (
     ConnectorError,
     ConnectorInfo,
@@ -33,6 +36,10 @@ UNVERIFIED_MESSAGE = (
     "Permiso de acceso sin verificar: conector desactivado. "
     "Añade los datos con el formulario o con un CSV."
 )
+
+
+def elapsed_ms(started: float) -> int:
+    return round((monotonic() - started) * 1000)
 
 
 class RunStatus(StrEnum):
@@ -79,14 +86,53 @@ def _only_own_source(result: FetchResult, info: ConnectorInfo) -> FetchResult:
     return own
 
 
+def effective_interval(info: ConnectorInfo, configured: timedelta | None = None) -> timedelta:
+    """Intervalo configurado por el usuario, nunca menor que el que permite la fuente."""
+    return max(info.min_interval, configured or timedelta(0))
+
+
+def next_allowed_run(source: Source, interval: timedelta) -> datetime | None:
+    """Primera fecha en que se puede volver a consultar; ``None`` si nunca se consultó.
+
+    También cuentan las consultas fallidas: la fuente las recibió igual. La de
+    demostración es un archivo local, así que solo cuentan sus cargas.
+    """
+    contacts = [source.last_success_at]
+    if source.source_type != SourceType.DEMO.value:
+        contacts.append(source.last_attempt_at)
+    known = [moment for moment in contacts if moment is not None]
+    return max(known) + interval if known else None
+
+
+def _claim(session: Session, source: Source, now: datetime) -> bool:
+    """Reserva la consulta: si otro proceso se adelantó, esta no se hace."""
+    claimed = session.execute(
+        update(Source)
+        .where(
+            Source.id == source.id,
+            Source.last_attempt_at.is_not_distinct_from(source.last_attempt_at),
+        )
+        .values(last_attempt_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    session.commit()
+    session.refresh(source)
+    return claimed.rowcount == 1
+
+
 def run_connector(
     session: Session,
     connector: MarketConnector,
     scope: FetchScope | None = None,
     now: datetime | None = None,
+    interval: timedelta | None = None,
 ) -> ConnectorRun:
-    """Consulta un conector y guarda sus observaciones. Hace ``commit``."""
+    """Consulta un conector y guarda sus observaciones. Hace ``commit``.
+
+    ``interval`` alarga la frecuencia mínima de la fuente; nunca la acorta.
+    """
     now = now or datetime.now(UTC)
+    started = monotonic()
     key = type(connector).__name__
     source_id: int | None = None
     try:
@@ -99,16 +145,19 @@ def run_connector(
             return ConnectorRun(key, RunStatus.SKIPPED, UNVERIFIED_MESSAGE)
         if not source.enabled:
             return ConnectorRun(key, RunStatus.SKIPPED, "Fuente desactivada")
-        if source.last_success_at and now < source.last_success_at + info.min_interval:
-            following = source.last_success_at + info.min_interval
+        following = next_allowed_run(source, effective_interval(info, interval))
+        if following is not None and now < following:
             return ConnectorRun(
                 key,
                 RunStatus.SKIPPED,
-                f"Límite de frecuencia: próxima consulta a partir del {following:%d/%m/%Y}",
+                "Límite de frecuencia: próxima consulta a partir del "
+                f"{following:%d/%m/%Y %H:%M} UTC",
             )
         availability = connector.availability()
         if not availability.available:
             raise ConnectorError(availability.reason or "Fuente no disponible")
+        if not _claim(session, source, now):
+            return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
         result = _only_own_source(connector.fetch(scope or FetchScope()), info)
         report = import_observations(session, result)
         source.last_success_at = now
@@ -117,14 +166,26 @@ def run_connector(
         session.rollback()
         # Solo se muestra el detalle de errores previstos; el resto puede contener secretos.
         expected = isinstance(exc, ConnectorError)
-        message = str(exc) if expected else f"Error inesperado ({type(exc).__name__})"
-        logger.warning("Conector %s: %s", key, message)
+        message = sanitize(exc) if expected else f"Error inesperado ({type(exc).__name__})"
+        logger.warning(
+            "Consulta de la fuente fallida",
+            extra={
+                "source": key,
+                "duration_ms": elapsed_ms(started),
+                "result": RunStatus.FAILED.value,
+                "error": message,
+            },
+        )
         if source_id is not None:
             source = session.get(Source, source_id)
             source.last_error_at = now
             source.last_error_message = message
             session.commit()
         return ConnectorRun(key, RunStatus.FAILED, message)
+    logger.info(
+        "Fuente consultada",
+        extra={"source": key, "duration_ms": elapsed_ms(started), "result": RunStatus.OK.value},
+    )
     return ConnectorRun(
         key,
         RunStatus.OK,

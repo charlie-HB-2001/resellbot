@@ -16,6 +16,7 @@ from app.api.schemas import (
     OpportunityStatusUpdate,
 )
 from app.application import alerts, backtesting, opportunities
+from app.application.tasks import alert_policy
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 
 router = APIRouter(prefix="/opportunities", tags=["oportunidades"])
@@ -68,8 +69,7 @@ def calculate(
         session,
         opportunity,
         notifier,
-        min_score=settings.alert_min_score,
-        simulation=settings.simulation_mode,
+        alert_policy(settings),
     )
     return OpportunityCalculated(
         opportunity=OpportunityOut.model_validate(opportunity), alert=outcome.value
@@ -109,8 +109,7 @@ def send_pending_alerts(
     counts = alerts.send_pending_alerts(
         session,
         notifier,
-        min_score=settings.alert_min_score,
-        simulation=settings.simulation_mode,
+        alert_policy(settings),
     )
     return {outcome.value: count for outcome, count in counts.items()}
 

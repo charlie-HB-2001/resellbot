@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.application.errors import ConflictError, RuleViolation, get_or_fail
-from app.application.fees import get_current_fee
+from app.application.fees import get_current_fee, list_fee_schedules
 from app.application.products import get_variant
 from app.domain.analysis import Analysis, AnalysisRequest, analyze
 from app.domain.analysis_config import AnalysisConfig
@@ -324,6 +324,45 @@ def _build_inputs(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _Calculation:
+    variant: Variant
+    request: AnalysisRequest
+    inputs: dict[str, Any]
+    analysis: Analysis
+    is_demo: bool
+
+
+def _calculate(
+    session: Session,
+    variant_id: int,
+    acquisition: AcquisitionCosts,
+    selling: SellingCosts,
+    now: datetime,
+    *,
+    condition: Condition,
+    region: str | None,
+    fee_schedule_id: int | None,
+    config: AnalysisConfig | None,
+) -> _Calculation:
+    variant = get_variant(session, variant_id)
+    request, origin = prepare_request(
+        session,
+        variant,
+        acquisition,
+        selling,
+        condition=condition,
+        region=region,
+        fee_schedule_id=fee_schedule_id,
+        config=config or AnalysisConfig(),
+    )
+    observations, is_demo = _market_observations(
+        session, variant.id, now - lookback(request.config), now
+    )
+    inputs = _build_inputs(request, origin, observations, now)
+    return _Calculation(variant, request, inputs, evaluate_inputs(inputs), is_demo)
+
+
 def calculate_opportunity(
     session: Session,
     variant_id: int,
@@ -342,22 +381,23 @@ def calculate_opportunity(
     oportunidades abiertas anteriores de la misma variante pasan a ``expired``.
     """
     now = now or datetime.now(UTC)
-    variant = get_variant(session, variant_id)
-    request, origin = prepare_request(
+    calculation = _calculate(
         session,
-        variant,
+        variant_id,
         acquisition,
         selling,
+        now,
         condition=condition,
         region=region,
         fee_schedule_id=fee_schedule_id,
-        config=config or AnalysisConfig(),
+        config=config,
     )
-    observations, is_demo = _market_observations(
-        session, variant.id, now - lookback(request.config), now
-    )
-    inputs = _build_inputs(request, origin, observations, now)
-    analysis = evaluate_inputs(inputs)
+    return _save(session, calculation, now)
+
+
+def _save(session: Session, calculation: _Calculation, now: datetime) -> Opportunity:
+    variant, request, inputs = calculation.variant, calculation.request, calculation.inputs
+    analysis, is_demo = calculation.analysis, calculation.is_demo
     base = analysis.scenarios.get(Scenario.BASE)
     session.execute(
         update(Opportunity)
@@ -389,6 +429,59 @@ def calculate_opportunity(
     session.add(opportunity)
     session.flush()
     return opportunity
+
+
+def recalculate_opportunity(
+    session: Session,
+    opportunity: Opportunity,
+    config: AnalysisConfig | None = None,
+    now: datetime | None = None,
+) -> Opportunity | None:
+    """Repite un cálculo con los mismos costes y los datos de hoy.
+
+    Aplica la tarifa vigente si el original usaba una guardada. Si el resultado no
+    cambia devuelve ``None`` y conserva el cálculo anterior.
+    """
+    now = now or datetime.now(UTC)
+    inputs = json.loads(opportunity.calculation_inputs or "{}")
+    if inputs.get("version") != CALCULATION_VERSION:
+        return None
+    selling, fee_id = SellingCosts(**inputs["selling"]), None
+    origin = inputs["fee"]
+    if origin["marketplace"]:
+        fee_id = next(
+            (
+                fee.id
+                for fee in list_fee_schedules(session)
+                if fee.marketplace.lower() == origin["marketplace"].lower()
+                and fee.region == origin["region"]
+            ),
+            None,
+        )
+        if fee_id is not None:
+            selling = replace(selling, fee_basis_points=None, fixed_fee_minor=0)
+    calculation = _calculate(
+        session,
+        opportunity.variant_id,
+        AcquisitionCosts(**inputs["acquisition"]),
+        selling,
+        now,
+        condition=Condition(inputs["condition"]),
+        region=inputs["region"],
+        fee_schedule_id=fee_id,
+        config=config,
+    )
+    analysis = calculation.analysis
+    base = analysis.scenarios.get(Scenario.BASE)
+    unchanged = (
+        opportunity.recommendation == analysis.recommendation.value
+        and opportunity.score == analysis.score
+        and opportunity.confidence == analysis.confidence.value
+        and opportunity.estimated_sale_price_minor == (base.sale_price_minor if base else None)
+        and opportunity.estimated_profit_minor == (base.profit_minor if base else None)
+        and opportunity.uses_demo_data == calculation.is_demo
+    )
+    return None if unchanged else _save(session, calculation, now)
 
 
 def get_opportunity(session: Session, opportunity_id: int) -> Opportunity:
@@ -424,3 +517,45 @@ def set_opportunity_status(
     opportunity.status = status.value
     session.flush()
     return opportunity
+
+
+@dataclass(frozen=True, slots=True)
+class OpportunityFilter:
+    """Filtros combinables. ``None`` o vacío = sin filtrar.
+
+    Un cálculo que no tiene el dato filtrado (p. ej. sin ROI) queda fuera.
+    """
+
+    brands: frozenset[str] = frozenset()
+    categories: frozenset[str | None] = frozenset()
+    sizes: frozenset[str] = frozenset()
+    confidences: frozenset[str] = frozenset()
+    min_score: int | None = None
+    min_roi_basis_points: int | None = None
+    max_data_age_days: int | None = None
+
+    def matches(self, opportunity: Opportunity, now: datetime) -> bool:
+        product = opportunity.variant.product
+        age = data_age_days(opportunity, now)
+        return (
+            (not self.brands or product.brand in self.brands)
+            and (not self.categories or product.category in self.categories)
+            and (not self.sizes or opportunity.variant.size in self.sizes)
+            and (not self.confidences or opportunity.confidence in self.confidences)
+            and _at_least(opportunity.score, self.min_score)
+            and _at_least(opportunity.estimated_roi_basis_points, self.min_roi_basis_points)
+            and (self.max_data_age_days is None or (age or 0) <= self.max_data_age_days)
+            and (self.max_data_age_days is None or age is not None)
+        )
+
+
+def _at_least(value: int | None, minimum: int | None) -> bool:
+    return minimum is None or (value is not None and value >= minimum)
+
+
+def data_age_days(opportunity: Opportunity, now: datetime) -> int | None:
+    """Días desde el dato más reciente usado; ``None`` si no se usó ninguno."""
+    analysis = opportunity.analysis
+    if not analysis or not analysis["price"]:
+        return None
+    return analysis["price"]["latest_age_days"] + max((now - opportunity.calculated_at).days, 0)

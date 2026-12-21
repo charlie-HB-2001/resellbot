@@ -16,12 +16,21 @@ CONFIG_VARS = (
     "LOG_LEVEL",
     "SIMULATION_MODE",
     "ALERT_MIN_SCORE",
+    "ALERT_MAX_PER_HOUR",
+    "TELEGRAM_ALLOWED_CHAT_IDS",
+    "DASHBOARD_URL",
+    "DROP_NOTICE_HOURS",
+    "STALE_ORDER_DAYS",
+    "DAILY_SUMMARY_TIME",
+    "TASK_INTERVALS_MINUTES",
+    "CONNECTOR_INTERVALS_MINUTES",
 )
 
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    for name in (*CONFIG_VARS, *(n for n in os.environ if n.upper().startswith("ANALYSIS__"))):
+    nested = [n for n in os.environ if n.upper().startswith(("ANALYSIS__", "CAPITAL__"))]
+    for name in (*CONFIG_VARS, *nested):
         monkeypatch.delenv(name, raising=False)
     # Directorio sin .env para que no se lean secretos locales.
     monkeypatch.chdir(tmp_path)

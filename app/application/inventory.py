@@ -1,6 +1,8 @@
 """Casos de uso de compras, existencias y ventas. El llamador hace ``commit``.
 
 Todo se registra a mano: ninguna función compra ni vende en ninguna tienda.
+Una compra que supera un límite de capital se rechaza, salvo que se confirme de forma
+expresa. Los cambios y correcciones dejan historial (``app.application.history``).
 Cada compra queda marcada como simulada o real según el modo activo al crearla,
 y sus lotes y ventas heredan esa marca. Los dos mundos nunca se mezclan: solo se
 listan, modifican y suman los registros del modo activo.
@@ -14,8 +16,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.application.capital import (
+    COMMITTING_STATUSES,
+    LimitExceededError,
+    check_limits,
+    purchase_total_cost,
+)
 from app.application.errors import (
     ConflictError,
     RuleViolation,
@@ -24,19 +33,23 @@ from app.application.errors import (
     get_or_fail,
     require_amounts,
     require_not_future,
+    require_text,
 )
+from app.application.history import record_change
 from app.application.opportunities import OPEN_STATUSES, get_opportunity
 from app.application.products import get_variant
+from app.domain.capital import CapitalLimits
 from app.domain.models import (
+    ChangeKind,
     Condition,
     OpportunityStatus,
     PurchaseStatus,
+    RecordType,
     SaleStatus,
     is_realized_sale,
 )
 from app.domain.money import BASE_CURRENCY, Money, MoneyError, sum_money, validate_currency
 from app.domain.profitability import (
-    AcquisitionCosts,
     allocate_unit_costs,
     net_sale_revenue,
     realized_profit,
@@ -59,6 +72,7 @@ SALE_TRANSITIONS: dict[SaleStatus, frozenset[SaleStatus]] = {
     S.REFUNDED: frozenset(),
     S.CANCELLED: frozenset(),
 }
+LIMIT_PREFIX = "Límite de capital: "
 SOLD_STATUSES = frozenset({S.SOLD_PENDING, S.COMPLETED})
 SALE_AMOUNTS = (
     "gross_sale_minor",
@@ -67,7 +81,21 @@ SALE_AMOUNTS = (
     "refund_minor",
     "other_costs_minor",
 )
-SALE_FIELDS = (*SALE_AMOUNTS, "status", "sold_at", "settled_at", "marketplace", "sale_reference")
+SALE_CORRECTABLE = (*SALE_AMOUNTS, "sold_at", "settled_at", "marketplace", "sale_reference")
+SALE_FIELDS = (*SALE_CORRECTABLE, "status")
+PURCHASE_COSTS = (
+    "unit_purchase_price_minor",
+    "inbound_shipping_minor",
+    "taxes_minor",
+    "other_costs_minor",
+)
+PURCHASE_CORRECTABLE = (
+    *PURCHASE_COSTS,
+    "quantity",
+    "purchase_at",
+    "retailer",
+    "order_reference",
+)
 
 
 def _check_mode(purchase: Purchase, simulation: bool) -> None:
@@ -77,7 +105,92 @@ def _check_mode(purchase: Purchase, simulation: bool) -> None:
         raise ConflictError(f"El registro es {kind} y la aplicación está en modo {active}")
 
 
+def _already_created[T: (Purchase, Sale)](
+    session: Session, model: type[T], key: str | None, expected: dict[str, Any]
+) -> T | None:
+    """Registro creado antes con la misma clave: repetir una acción no lo duplica."""
+    if key is None:
+        return None
+    if not key.strip() or len(key) > 64:
+        raise RuleViolation("La clave de idempotencia debe tener entre 1 y 64 caracteres")
+    record = session.scalar(select(model).where(model.idempotency_key == key))
+    if record is None:
+        return None
+    if any(getattr(record, name) != value for name, value in expected.items()):
+        raise ConflictError("Esa clave de idempotencia ya se usó con otros datos")
+    return record
+
+
+def _flush_new(session: Session) -> None:
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        # Otra petición con la misma clave se adelantó entre la consulta y el guardado.
+        raise ConflictError("La operación ya se estaba registrando; vuelve a cargarla") from exc
+
+
 # --- Compras ---------------------------------------------------------------
+
+
+def _find_order(
+    session: Session,
+    *,
+    variant_id: int,
+    retailer: str | None,
+    order_reference: str | None,
+    simulation: bool,
+    exclude_id: int = 0,
+) -> Purchase | None:
+    if not order_reference:
+        return None
+    closed = [PurchaseStatus.CANCELLED.value, PurchaseStatus.RETURNED.value]
+    return session.scalar(
+        select(Purchase)
+        .where(
+            Purchase.variant_id == variant_id,
+            Purchase.order_reference == order_reference,
+            Purchase.retailer.is_not_distinct_from(retailer),
+            Purchase.is_simulated == simulation,
+            Purchase.status.not_in(closed),
+            Purchase.id != exclude_id,
+        )
+        .limit(1)
+    )
+
+
+def _apply_limits(
+    session: Session,
+    purchase: Purchase,
+    variant: Variant,
+    limits: CapitalLimits,
+    *,
+    committing: bool,
+    ignore: bool,
+    opportunity_id: int | None = None,
+) -> tuple[str, ...]:
+    """Devuelve los avisos, o lanza ``LimitExceededError`` si la compra no cabe.
+
+    Planear una compra no compromete dinero: ahí los límites solo avisan.
+    """
+    check = check_limits(
+        session,
+        limits,
+        variant=variant,
+        quantity=purchase.quantity,
+        cost_minor=purchase_total_cost(purchase),
+        currency=purchase.currency,
+        simulation=purchase.is_simulated,
+        opportunity_id=opportunity_id,
+    )
+    exceeded = "; ".join(check.blocking)
+    if not exceeded:
+        return check.warnings
+    if committing and not ignore:
+        raise LimitExceededError(
+            f"Compra no registrada: {exceeded}. Si ya la has hecho, confírmalo para "
+            "registrarla igualmente."
+        )
+    return (f"{LIMIT_PREFIX}{exceeded}.", *check.warnings)
 
 
 def create_purchase(
@@ -97,8 +210,14 @@ def create_purchase(
     other_costs_minor: int = 0,
     condition: Condition = Condition.NEW,
     opportunity_id: int | None = None,
+    limits: CapitalLimits | None = None,
+    ignore_limits: bool = False,
+    idempotency_key: str | None = None,
 ) -> Purchase:
-    """Anota una compra hecha (o planeada) por el usuario fuera de la aplicación."""
+    """Anota una compra hecha (o planeada) por el usuario fuera de la aplicación.
+
+    Con una ``idempotency_key`` ya usada devuelve la compra existente.
+    """
     variant = get_variant(session, variant_id)
     status = PurchaseStatus(status)
     if status in (PurchaseStatus.CANCELLED, PurchaseStatus.RETURNED):
@@ -117,22 +236,33 @@ def create_purchase(
     except MoneyError as exc:
         raise RuleViolation(str(exc)) from exc
     retailer, order_reference = clean_text(retailer), clean_text(order_reference)
-    if order_reference:
-        duplicate = session.scalar(
-            select(Purchase).where(
-                Purchase.variant_id == variant.id,
-                Purchase.order_reference == order_reference,
-                Purchase.retailer.is_not_distinct_from(retailer),
-                Purchase.is_simulated == simulation,
-                Purchase.status != PurchaseStatus.CANCELLED.value,
-            )
-        )
-        if duplicate is not None:
-            raise ConflictError(f"Ese pedido ya está registrado (compra {duplicate.id})")
+    existing = _already_created(
+        session,
+        Purchase,
+        idempotency_key,
+        {
+            "variant_id": variant.id,
+            "quantity": quantity,
+            "unit_purchase_price_minor": unit_purchase_price_minor,
+            "currency": currency,
+            "is_simulated": simulation,
+        },
+    )
+    if existing is not None:
+        return existing
+    duplicate = _find_order(
+        session,
+        variant_id=variant.id,
+        retailer=retailer,
+        order_reference=order_reference,
+        simulation=simulation,
+    )
+    if duplicate is not None:
+        raise ConflictError(f"Ese pedido ya está registrado (compra {duplicate.id})")
     if purchase_at is None and status is not PurchaseStatus.PLANNED:
         purchase_at = datetime.now(UTC)
     purchase = Purchase(
-        variant=variant,
+        variant_id=variant.id,
         quantity=quantity,
         unit_purchase_price_minor=unit_purchase_price_minor,
         currency=currency,
@@ -144,14 +274,44 @@ def create_purchase(
         other_costs_minor=other_costs_minor,
         status=status.value,
         is_simulated=simulation,
+        idempotency_key=idempotency_key,
     )
+    committing = status in COMMITTING_STATUSES
+    warnings: tuple[str, ...] = ()
+    if limits is not None:
+        # Se comprueba antes de guardarla, para que no cuente como ya comprometida.
+        warnings = _apply_limits(
+            session,
+            purchase,
+            variant,
+            limits,
+            committing=committing,
+            ignore=ignore_limits,
+            opportunity_id=opportunity_id,
+        )
     session.add(purchase)
-    session.flush()
+    _flush_new(session)
+    _note_override(session, purchase, warnings, committing=committing)
     if opportunity_id is not None:
         _link_opportunity(session, purchase, opportunity_id)
     if status is PurchaseStatus.RECEIVED:
         _create_lots(session, purchase, condition)
     return purchase
+
+
+def _note_override(
+    session: Session, purchase: Purchase, warnings: tuple[str, ...], *, committing: bool
+) -> None:
+    """Deja los avisos a mano de quien llama y anota el límite superado a sabiendas."""
+    purchase.limit_warnings = warnings
+    if committing and warnings and warnings[0].startswith(LIMIT_PREFIX):
+        record_change(
+            session,
+            RecordType.PURCHASE,
+            purchase.id,
+            ChangeKind.LIMIT_OVERRIDE,
+            reason=warnings[0],
+        )
 
 
 def _link_opportunity(session: Session, purchase: Purchase, opportunity_id: int) -> None:
@@ -164,16 +324,6 @@ def _link_opportunity(session: Session, purchase: Purchase, opportunity_id: int)
     if not purchase.is_simulated:
         opportunity.status = OpportunityStatus.PURCHASED.value
         session.flush()
-
-
-def purchase_total_cost(purchase: Purchase) -> int:
-    return AcquisitionCosts(
-        unit_price_minor=purchase.unit_purchase_price_minor,
-        inbound_shipping_minor=purchase.inbound_shipping_minor,
-        taxes_minor=purchase.taxes_minor,
-        other_costs_minor=purchase.other_costs_minor,
-        quantity=purchase.quantity,
-    ).total_minor
 
 
 def _create_lots(session: Session, purchase: Purchase, condition: Condition) -> None:
@@ -201,6 +351,8 @@ def change_purchase_status(
     *,
     simulation: bool,
     condition: Condition = Condition.NEW,
+    limits: CapitalLimits | None = None,
+    ignore_limits: bool = False,
 ) -> Purchase:
     """Avanza el estado. Al recibir se crean los lotes; al devolver se vacían."""
     purchase = get_or_fail(session, Purchase, purchase_id, "una compra")
@@ -208,6 +360,12 @@ def change_purchase_status(
     current, status = PurchaseStatus(purchase.status), PurchaseStatus(status)
     if status not in PURCHASE_TRANSITIONS[current]:
         raise ConflictError(f"Una compra no puede pasar de {current.value} a {status.value}")
+    warnings: tuple[str, ...] = ()
+    committing = current is PurchaseStatus.PLANNED and status in COMMITTING_STATUSES
+    if limits is not None and committing:
+        warnings = _apply_limits(
+            session, purchase, purchase.variant, limits, committing=True, ignore=ignore_limits
+        )
     if status is PurchaseStatus.RETURNED:
         for lot in purchase.lots:
             active = any(sale.status != S.CANCELLED.value for sale in lot.sales)
@@ -227,8 +385,111 @@ def change_purchase_status(
     if status is PurchaseStatus.RECEIVED:
         _create_lots(session, purchase, condition)
     session.flush()
+    record_change(
+        session,
+        RecordType.PURCHASE,
+        purchase.id,
+        ChangeKind.STATUS,
+        before={"status": current.value},
+        after={"status": status.value},
+    )
     session.refresh(purchase)
+    _note_override(session, purchase, warnings, committing=committing)
     return purchase
+
+
+def correct_purchase(
+    session: Session, purchase_id: int, changes: dict[str, Any], *, reason: str, simulation: bool
+) -> Purchase:
+    """Corrige un error al anotar la compra y guarda el valor anterior y el motivo.
+
+    Si ya se recibió, el coste corregido se reparte de nuevo entre sus lotes, y con él
+    cambia el beneficio de sus ventas. La cantidad solo se corrige antes de recibirla.
+    """
+    reason = require_text(reason, "El motivo de la corrección")
+    check_changes(changes, PURCHASE_CORRECTABLE, (*PURCHASE_COSTS, "quantity"))
+    purchase = get_or_fail(session, Purchase, purchase_id, "una compra")
+    _check_mode(purchase, simulation)
+    status = PurchaseStatus(purchase.status)
+    if status in (PurchaseStatus.CANCELLED, PurchaseStatus.RETURNED):
+        raise ConflictError(f"La compra ya está cerrada ({status.value})")
+    before = {name: getattr(purchase, name) for name in changes}
+    after = dict(changes)
+    for name in ("retailer", "order_reference"):
+        if name in after:
+            after[name] = clean_text(after[name])
+    require_amounts(**{name: after[name] for name in PURCHASE_COSTS if name in after})
+    require_not_future("La fecha de compra", after.get("purchase_at"))
+    if after.get("purchase_at", purchase.purchase_at) is None and status is not P.PLANNED:
+        raise RuleViolation("Una compra ya hecha necesita su fecha")
+    if after.get("quantity", purchase.quantity) != purchase.quantity:
+        if after["quantity"] < 1:
+            raise RuleViolation("La cantidad debe ser al menos 1")
+        if status is PurchaseStatus.RECEIVED:
+            raise ConflictError(
+                "La cantidad no se puede corregir después de recibir la compra: márcala como "
+                "devuelta y regístrala de nuevo"
+            )
+    duplicate = _find_order(
+        session,
+        variant_id=purchase.variant_id,
+        retailer=after.get("retailer", purchase.retailer),
+        order_reference=after.get("order_reference", purchase.order_reference),
+        simulation=simulation,
+        exclude_id=purchase.id,
+    )
+    if duplicate is not None:
+        raise ConflictError(f"Ese pedido ya está registrado (compra {duplicate.id})")
+    for name, value in after.items():
+        setattr(purchase, name, value)
+    if status is PurchaseStatus.RECEIVED:
+        _reallocate_costs(session, purchase)
+    session.flush()
+    record_change(
+        session,
+        RecordType.PURCHASE,
+        purchase.id,
+        ChangeKind.CORRECTION,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+    return purchase
+
+
+def _reallocate_costs(session: Session, purchase: Purchase) -> None:
+    """Reparte el coste corregido entre los lotes existentes sin perder céntimos."""
+    base, extra = divmod(purchase_total_cost(purchase), purchase.quantity)
+    # ``extra`` unidades cuestan un céntimo más. Un lote solo se divide si tiene
+    # unidades libres: las vendidas o anunciadas no cambian de lote.
+    for lot in sorted(purchase.lots, key=lambda x: x.id):
+        lot.unit_cost_basis_minor = base
+        if extra == 0:
+            continue
+        listed = sum(s.quantity for s in lot.sales if s.status == S.LISTED.value)
+        if lot.quantity_acquired <= extra:
+            lot.unit_cost_basis_minor = base + 1
+            extra -= lot.quantity_acquired
+        elif lot.quantity_available - listed >= extra:
+            lot.quantity_acquired -= extra
+            lot.quantity_available -= extra
+            session.add(
+                InventoryLot(
+                    purchase=purchase,
+                    variant_id=lot.variant_id,
+                    quantity_acquired=extra,
+                    quantity_available=extra,
+                    unit_cost_basis_minor=base + 1,
+                    currency=lot.currency,
+                    condition=lot.condition,
+                )
+            )
+            extra = 0
+    if extra:
+        raise ConflictError(
+            "El coste no se puede repartir en céntimos exactos entre unidades ya vendidas: "
+            f"ajusta «otros costes» para que el total sea múltiplo de {purchase.quantity} céntimos"
+        )
 
 
 def list_purchases(session: Session, *, simulation: bool) -> list[Purchase]:
@@ -320,10 +581,12 @@ def create_sale(
     settled_at: datetime | None = None,
     marketplace: str | None = None,
     sale_reference: str | None = None,
+    idempotency_key: str | None = None,
 ) -> Sale:
     """Anota un anuncio o una venta. Los importes son totales, no por unidad.
 
-    Un anuncio (``listed``) no descuenta existencias; una venta sí.
+    Un anuncio (``listed``) no descuenta existencias; una venta sí. Con una
+    ``idempotency_key`` ya usada devuelve la venta existente.
     """
     lot = get_or_fail(session, InventoryLot, inventory_lot_id, "un lote")
     _check_mode(lot.purchase, simulation)
@@ -343,6 +606,20 @@ def create_sale(
         "settled_at": settled_at,
     }
     _validate_sale(values, datetime.now(UTC))
+    existing = _already_created(
+        session,
+        Sale,
+        idempotency_key,
+        {
+            "inventory_lot_id": lot.id,
+            "quantity": quantity,
+            "gross_sale_minor": gross_sale_minor,
+        },
+    )
+    if existing is not None:
+        return existing
+    marketplace, sale_reference = clean_text(marketplace), clean_text(sale_reference)
+    _check_sale_reference(session, marketplace, sale_reference, simulation=simulation)
     if status in SOLD_STATUSES:
         _take_stock(session, lot, quantity)
     elif lot.quantity_available < quantity:
@@ -351,13 +628,41 @@ def create_sale(
         inventory_lot=lot,
         quantity=quantity,
         currency=lot.currency,
-        marketplace=clean_text(marketplace),
-        sale_reference=clean_text(sale_reference),
+        marketplace=marketplace,
+        sale_reference=sale_reference,
+        idempotency_key=idempotency_key,
         **values,
     )
     session.add(sale)
-    session.flush()
+    _flush_new(session)
     return sale
+
+
+def _check_sale_reference(
+    session: Session,
+    marketplace: str | None,
+    reference: str | None,
+    *,
+    simulation: bool,
+    exclude_id: int = 0,
+) -> None:
+    if not reference:
+        return
+    duplicate = session.scalar(
+        select(Sale.id)
+        .join(InventoryLot)
+        .join(Purchase)
+        .where(
+            Sale.sale_reference == reference,
+            Sale.marketplace.is_not_distinct_from(marketplace),
+            Sale.status != S.CANCELLED.value,
+            Sale.id != exclude_id,
+            Purchase.is_simulated == simulation,
+        )
+        .limit(1)
+    )
+    if duplicate is not None:
+        raise ConflictError(f"Esa venta ya está registrada (venta {duplicate})")
 
 
 def update_sale(
@@ -391,11 +696,7 @@ def update_sale(
             raise ConflictError(
                 f"La venta está liquidada; no se puede cambiar: {', '.join(sorted(frozen))}"
             )
-    values = {name: getattr(sale, name) for name in SALE_FIELDS}
-    values.update(changes, status=status.value)
-    values["marketplace"] = clean_text(values["marketplace"])
-    values["sale_reference"] = clean_text(values["sale_reference"])
-    _validate_sale(values, datetime.now(UTC))
+    before, values = _changed_sale(session, sale, {**changes, "status": status.value}, simulation)
 
     if status is not current:
         changed = session.execute(
@@ -412,7 +713,56 @@ def update_sale(
     for name, value in values.items():
         setattr(sale, name, value)
     session.flush()
+    record_change(session, RecordType.SALE, sale.id, ChangeKind.STATUS, before=before, after=values)
     session.refresh(sale)
+    return sale
+
+
+def _changed_sale(
+    session: Session, sale: Sale, changes: dict[str, Any], simulation: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Valores anteriores y nuevos, ya validados, de una venta."""
+    before = {name: getattr(sale, name) for name in SALE_FIELDS}
+    values = before | changes
+    values["marketplace"] = clean_text(values["marketplace"])
+    values["sale_reference"] = clean_text(values["sale_reference"])
+    _validate_sale(values, datetime.now(UTC))
+    _check_sale_reference(
+        session,
+        values["marketplace"],
+        values["sale_reference"],
+        simulation=simulation,
+        exclude_id=sale.id,
+    )
+    return before, values
+
+
+def correct_sale(
+    session: Session, sale_id: int, changes: dict[str, Any], *, reason: str, simulation: bool
+) -> Sale:
+    """Corrige importes, fechas o referencias, incluso de una venta ya liquidada.
+
+    Guarda el valor anterior y el motivo. El estado se cambia con ``update_sale``.
+    """
+    reason = require_text(reason, "El motivo de la corrección")
+    check_changes(changes, SALE_CORRECTABLE, SALE_AMOUNTS)
+    sale = get_or_fail(session, Sale, sale_id, "una venta")
+    _check_mode(sale.inventory_lot.purchase, simulation)
+    if sale.status == S.CANCELLED.value:
+        raise ConflictError("La venta está cancelada")
+    before, values = _changed_sale(session, sale, changes, simulation)
+    for name, value in values.items():
+        setattr(sale, name, value)
+    session.flush()
+    record_change(
+        session,
+        RecordType.SALE,
+        sale.id,
+        ChangeKind.CORRECTION,
+        before=before,
+        after=values,
+        reason=reason,
+    )
     return sale
 
 

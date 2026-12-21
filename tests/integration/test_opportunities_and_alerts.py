@@ -6,12 +6,20 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application import alerts, opportunities
-from app.application.alerts import AlertOutcome, NotificationError
+from app.application.alerts import AlertOutcome, AlertPolicy
 from app.application.connectors import run_connector
+from app.application.drops import create_drop, create_source
 from app.application.errors import ConflictError, RuleViolation
 from app.application.fees import create_fee_schedule
 from app.application.market_data import record_observation
-from app.domain.models import Condition, ObservationInput, ObservationType, OpportunityStatus
+from app.application.notifications import NotificationError
+from app.domain.models import (
+    Condition,
+    ObservationInput,
+    ObservationType,
+    OpportunityStatus,
+    SourceType,
+)
 from app.domain.profitability import AcquisitionCosts, Scenario, SellingCosts
 from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.database.models import Opportunity, Variant
@@ -22,12 +30,13 @@ BUY, SELL = AcquisitionCosts(10000), SellingCosts(1000, 500)
 
 class FakeNotifier:
     def __init__(self, fail: bool = False) -> None:
-        self.fail, self.sent = fail, []
+        self.fail, self.sent, self.buttons = fail, [], []
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, buttons=()) -> None:
         if self.fail:
             raise NotificationError("sin red")
         self.sent.append(text)
+        self.buttons.append(list(buttons))
 
 
 def _observe(session: Session, days: int, price: int = 18000, **changes) -> int:
@@ -105,7 +114,7 @@ def test_zero_cost_has_no_roi(session: Session) -> None:
     result = opportunities.calculate_opportunity(session, variant_id, free, SELL, now=NOW)
     assert result.estimated_roi_basis_points is None and result.estimated_profit_minor > 0
     assert "ROI no calculable" in result.explanation
-    assert "ROI no calculable" in alerts.format_alert(result, simulation=False)
+    assert "ROI no calculable" in alerts.format_alert(session, result, NOW)
 
 
 def test_fee_schedule_is_applied_and_shown(session: Session) -> None:
@@ -157,10 +166,9 @@ def test_manual_status_rules(session: Session) -> None:
         opportunities.set_opportunity_status(session, opportunity.id, OpportunityStatus.WATCH)
 
 
-def _alert(session, opportunity, notifier, now=NOW, min_score=60, simulation=False):
-    return alerts.alert_opportunity(
-        session, opportunity, notifier, min_score=min_score, simulation=simulation, now=now
-    )
+def _alert(session, opportunity, notifier, now=NOW, **policy):
+    policy = AlertPolicy(**({"min_score": 60, "simulation": False} | policy))
+    return alerts.alert_opportunity(session, opportunity, notifier, policy, now)
 
 
 def test_alert_is_informative_and_sent_once(session: Session) -> None:
@@ -172,11 +180,78 @@ def test_alert_is_informative_and_sent_once(session: Session) -> None:
     assert "pueden variar" in text and "no compra" in text and "51.60 EUR" in text
     assert "conservador" in text and "10 ventas comparables" in text
     assert "SIMULACIÓN" not in text
-    assert "[SIMULACIÓN]" in alerts.format_alert(opportunity, simulation=True)
 
     again = _good_opportunity(session, NOW + timedelta(hours=1))
     assert _alert(session, again, notifier, NOW + timedelta(hours=1)) is AlertOutcome.COOLDOWN
-    assert _alert(session, again, notifier, NOW + timedelta(hours=25)) is AlertOutcome.SENT
+    # Pasado un día no se repite lo mismo, pero sí se avisa si cambia el resultado.
+    later = NOW + timedelta(hours=25)
+    assert _alert(session, again, notifier, later) is AlertOutcome.UNCHANGED
+    for extra in range(12):
+        _observe(session, 0, price=19000 + extra)
+    changed = _good_opportunity(session, later)
+    assert _alert(session, changed, notifier, later, simulation=True) is AlertOutcome.SENT
+    assert notifier.sent[1].startswith("[SIMULACIÓN]")
+
+
+def test_alert_has_every_required_field(session: Session) -> None:
+    _good_opportunity(session)
+    _observe(session, 0, source_reference="https://mercado.example/venta/1?id=2")
+    opportunity = _good_opportunity(session, NOW + timedelta(minutes=1))
+    source = create_source(session, name="Tienda", source_type=SourceType.OFFICIAL)
+    create_drop(
+        session,
+        product_id=opportunity.variant.product_id,
+        source_id=source.id,
+        retail_price_minor=12000,
+        official_url="https://tienda.example/modelo",
+    )
+    notifier = FakeNotifier()
+    outcome = _alert(session, opportunity, notifier, dashboard_url="https://panel.example/")
+    assert outcome is AlertOutcome.SENT
+    (text,), (buttons,) = notifier.sent, notifier.buttons
+    for expected in (
+        "Marca Modelo · EU 42 · SKU-1",
+        "Precio oficial: 120.00 EUR",
+        "mediana de ventas completadas",
+        "Costes incluidos: compra 100.00 EUR",
+        "Costes no incluidos",
+        "Puntuación",
+        "confianza alta",
+        "11 ventas comparables, la última de hace 0 días",
+        "https://mercado.example/venta/1?id=2",
+        "Estimación, no garantía",
+    ):
+        assert expected in text, expected
+    assert [(b.label, b.url) for b in buttons] == [
+        ("Ver ficha", f"https://panel.example/?producto={opportunity.variant.product_id}"),
+        ("Tienda oficial", "https://tienda.example/modelo"),
+    ]
+
+
+def test_local_dashboard_gets_no_button(session: Session) -> None:
+    notifier = FakeNotifier()
+    _alert(session, _good_opportunity(session), notifier, dashboard_url="http://127.0.0.1:8501")
+    assert notifier.buttons == [[]]
+
+
+def test_hourly_limit_leaves_alerts_pending(session: Session) -> None:
+    notifier, first = FakeNotifier(), _good_opportunity(session)
+    for days in range(1, 11):
+        other = _observe(session, days, product_name="Otro", sku="SKU-2")
+    second = opportunities.calculate_opportunity(session, other, BUY, SELL, now=NOW)
+    session.commit()
+    policy = AlertPolicy(min_score=60, simulation=False, max_per_hour=1)
+    counts = alerts.send_pending_alerts(session, notifier, policy, NOW)
+    assert (counts[AlertOutcome.SENT], counts[AlertOutcome.RATE_LIMITED]) == (1, 1)
+    counts = alerts.send_pending_alerts(session, notifier, policy, NOW + timedelta(minutes=61))
+    assert counts[AlertOutcome.SENT] == 1 and len(notifier.sent) == 2
+    assert first.alerted_at and second.alerted_at
+
+
+def test_alert_gives_up_after_limited_attempts(session: Session) -> None:
+    opportunity, broken = _good_opportunity(session), FakeNotifier(fail=True)
+    outcomes = [_alert(session, opportunity, broken) for _ in range(6)]
+    assert outcomes == [AlertOutcome.FAILED] * 5 + [AlertOutcome.UNCHANGED]
 
 
 def test_failed_alert_stays_pending(session: Session) -> None:
@@ -184,7 +259,7 @@ def test_failed_alert_stays_pending(session: Session) -> None:
     assert _alert(session, opportunity, FakeNotifier(fail=True)) is AlertOutcome.FAILED
     assert opportunity.alerted_at is None
     counts = alerts.send_pending_alerts(
-        session, FakeNotifier(), min_score=60, simulation=False, now=NOW
+        session, FakeNotifier(), AlertPolicy(min_score=60, simulation=False), NOW
     )
     assert counts[AlertOutcome.SENT] == 1
 

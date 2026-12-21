@@ -26,7 +26,9 @@ def create_db_engine(database_url: str) -> Engine:
     url = make_url(database_url)
     if url.get_backend_name() == "sqlite" and url.database and url.database != ":memory:":
         Path(url.database).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(url)
+    # El panel, la API y el programador pueden escribir a la vez: se espera al otro.
+    connect_args = {"timeout": 30} if url.get_backend_name() == "sqlite" else {}
+    engine = create_engine(url, connect_args=connect_args)
     if url.get_backend_name() == "sqlite":
         event.listen(engine, "connect", _enable_sqlite_foreign_keys)
     return engine

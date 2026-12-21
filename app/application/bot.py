@@ -1,0 +1,224 @@
+"""Respuestas a los comandos de Telegram.
+
+Solo consulta datos y pausa o reanuda tareas: ningún comando compra ni vende.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.application import flags
+from app.application.alerts import ALERT_WARNING
+from app.application.capital import capital_status
+from app.application.inventory import inventory_summary, list_lots
+from app.application.notifications import tag_simulation
+from app.application.opportunities import RECOMMENDATION_LABELS, list_opportunities
+from app.application.products import variant_label
+from app.application.summary import (
+    estimated_stock_profit,
+    pending_sales_profit,
+    upcoming_drops,
+)
+from app.application.tasks import RELEASE_LABELS
+from app.config import Settings
+from app.domain.models import Recommendation, ReleaseStatus
+from app.domain.money import BASE_CURRENCY, Money
+
+logger = logging.getLogger(__name__)
+
+MAX_ITEMS = 5
+MAX_LENGTH = 4000  # Telegram admite 4096 caracteres
+
+HELP = """Comandos:
+/opportunities - oportunidades recientes
+/drops - lanzamientos próximos
+/inventory - inventario
+/capital - capital comprometido y disponible
+/profit - beneficio realizado y estimado, por separado
+/pause - pausar las tareas no críticas
+/resume - reanudarlas
+/help - esta lista"""
+START = (
+    "Soy ResellBot. Te aviso de oportunidades y lanzamientos y respondo a consultas. "
+    "Solo informo: no compro ni vendo.\n\n"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class IncomingCommand:
+    chat_id: str
+    user_id: str
+    is_private: bool
+    text: str
+
+
+def _money(minor: int | None, currency: str = BASE_CURRENCY) -> str:
+    return "desconocido" if minor is None else str(Money(minor, currency))
+
+
+def is_authorized(command: IncomingCommand, allowed: frozenset[str]) -> bool:
+    """El chat debe estar autorizado; en un grupo, también la persona que escribe."""
+    return command.chat_id in allowed and (command.is_private or command.user_id in allowed)
+
+
+def parse_update(update: dict[str, Any]) -> IncomingCommand | None:
+    """Mensaje de texto de una actualización de Telegram; ``None`` para lo demás."""
+    message = update.get("message")
+    if not isinstance(message, dict) or not isinstance(message.get("text"), str):
+        return None
+    chat, sender = message.get("chat") or {}, message.get("from") or {}
+    if "id" not in chat or "id" not in sender:
+        return None
+    return IncomingCommand(
+        chat_id=str(chat["id"]),
+        user_id=str(sender["id"]),
+        is_private=chat.get("type") == "private",
+        text=message["text"],
+    )
+
+
+def _opportunities(session: Session, _settings: Settings, _now: datetime) -> str:
+    found = [o for o in list_opportunities(session) if o.estimated_profit_minor is not None]
+    found.sort(key=lambda o: o.calculated_at, reverse=True)
+    if not found:
+        return "No hay oportunidades abiertas con beneficio estimado."
+    lines = ["Oportunidades recientes:"]
+    for o in found[:MAX_ITEMS]:
+        demo = "[DATOS FICTICIOS] " if o.uses_demo_data else ""
+        result = RECOMMENDATION_LABELS[Recommendation(o.recommendation)]
+        score = "sin puntuación" if o.score is None else f"{o.score}/100"
+        lines.append(
+            f"- {demo}{variant_label(o.variant)}: {result.lower()}, {score}, "
+            f"beneficio estimado {_money(o.estimated_profit_minor, o.currency)}"
+        )
+    return "\n".join([*lines, "", ALERT_WARNING])
+
+
+def _drops(session: Session, settings: Settings, now: datetime) -> str:
+    found = upcoming_drops(session, now=now)
+    if not found:
+        return "No hay lanzamientos próximos con fecha."
+    lines = ["Lanzamientos próximos:"]
+    for drop in found[:MAX_ITEMS]:
+        when = f"{drop.release_at.astimezone(settings.timezone):%d/%m/%Y %H:%M}"
+        status = RELEASE_LABELS[ReleaseStatus(drop.release_status)]
+        price = _money(drop.retail_price_minor, drop.currency)
+        lines.append(
+            f"- {drop.product.brand} {drop.product.name}: {when} ({status}), precio {price}"
+            + (f"\n  {drop.official_url}" if drop.official_url else "")
+        )
+    return "\n".join(lines)
+
+
+def _inventory(session: Session, settings: Settings, _now: datetime) -> str:
+    lots = list_lots(session, simulation=settings.simulation_mode)
+    if not lots:
+        return "No hay existencias."
+    lines = [f"Inventario: {sum(lot.quantity_available for lot in lots)} unidades"]
+    lines += [
+        f"- {variant_label(lot.variant)}: {lot.quantity_available} uds. a "
+        f"{_money(lot.unit_cost_basis_minor, lot.currency)}"
+        for lot in lots[:20]
+    ]
+    if len(lots) > 20:
+        lines.append(f"... y {len(lots) - 20} lotes más en el panel")
+    return "\n".join(lines)
+
+
+def _capital(session: Session, settings: Settings, _now: datetime) -> str:
+    status = capital_status(session, settings.capital, simulation=settings.simulation_mode)
+    lines = [f"Capital comprometido: {_money(status.committed_minor)}"]
+    if status.available_minor is None:
+        lines.append("Capital disponible: configura tu presupuesto para calcularlo")
+    else:
+        lines += [
+            f"Capital disponible: {_money(status.available_minor)}",
+            f"Presupuesto: {_money(status.limits.total_budget_minor)}",
+            f"Reserva: {_money(status.limits.reserve_minor)}",
+        ]
+    if status.other_currencies:
+        lines.append(f"No incluye lo comprometido en {', '.join(status.other_currencies)}")
+    if status.integrity_error:
+        lines += ["", status.integrity_error]
+    return "\n".join(lines)
+
+
+def _profit(session: Session, settings: Settings, _now: datetime) -> str:
+    simulation = settings.simulation_mode
+    totals = inventory_summary(session, simulation=simulation)
+    lines = ["REALIZADO (ventas cobradas)"]
+    lines += [f"- {_money(t.realized_profit_minor, t.currency)}" for t in totals] or ["- Ninguno"]
+    pending = pending_sales_profit(session, simulation=simulation)
+    if pending:
+        lines += ["", "VENDIDO, SIN COBRAR"]
+        lines += [f"- {_money(minor, currency)}" for currency, minor in sorted(pending.items())]
+    estimated = estimated_stock_profit(session, simulation=simulation)
+    lines += [
+        "",
+        "ESTIMADO (stock sin vender)",
+        f"- {_money(estimated.profit_minor)} en {estimated.units} unidades",
+    ]
+    if estimated.units_without_estimate:
+        lines.append(f"- {estimated.units_without_estimate} unidades sin estimación")
+    if estimated.uses_demo_data:
+        lines.append("- Incluye DATOS FICTICIOS")
+    return "\n".join([*lines, "", ALERT_WARNING])
+
+
+def _pause(session: Session, _settings: Settings, _now: datetime) -> str:
+    flags.set_paused(session, True)
+    session.commit()
+    return (
+        "Tareas no críticas en pausa. Sigue activo el aviso de pedidos sin actualizar. "
+        "Usa /resume para reanudarlas."
+    )
+
+
+def _resume(session: Session, _settings: Settings, _now: datetime) -> str:
+    flags.set_paused(session, False)
+    session.commit()
+    return "Tareas reanudadas. Las que pausaste una a una en el panel siguen en pausa."
+
+
+COMMANDS: dict[str, Callable[[Session, Settings, datetime], str]] = {
+    "/start": lambda *_: START + HELP,
+    "/help": lambda *_: HELP,
+    "/opportunities": _opportunities,
+    "/drops": _drops,
+    "/inventory": _inventory,
+    "/capital": _capital,
+    "/profit": _profit,
+    "/pause": _pause,
+    "/resume": _resume,
+}
+
+
+def handle_command(
+    session: Session, settings: Settings, command: IncomingCommand, now: datetime | None = None
+) -> str | None:
+    """Respuesta al comando, o ``None`` si no debe responderse.
+
+    A un desconocido no se le contesta: ni siquiera se le confirma que el bot existe.
+    """
+    if not is_authorized(command, settings.allowed_chat_ids):
+        logger.warning("Mensaje de Telegram no autorizado", extra={"result": "rejected"})
+        return None
+    words = command.text.split()
+    # En los grupos llega como /comando@nombre_del_bot.
+    name = words[0].split("@")[0].lower() if words else ""
+    if not name.startswith("/"):
+        return None if not command.is_private else HELP
+    action = COMMANDS.get(name)
+    text = (
+        action(session, settings, now or datetime.now(UTC))
+        if action
+        else f"No conozco ese comando.\n\n{HELP}"
+    )
+    tagged = tag_simulation(text, simulation=settings.simulation_mode)
+    return tagged if len(tagged) <= MAX_LENGTH else tagged[: MAX_LENGTH - 1] + "…"

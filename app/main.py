@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from app.api.routes import connectors, drops, inventory, market, opportunities, products
+from app.api.routes import (
+    automation,
+    connectors,
+    drops,
+    inventory,
+    market,
+    opportunities,
+    products,
+)
 from app.application.errors import ApplicationError, ConflictError, NotFoundError
+from app.application.tasks import TaskServices, build_tasks
 from app.config import get_settings
+from app.infrastructure.connectors.registry import build_connectors
 from app.infrastructure.database.session import create_db_engine, create_session_factory
+from app.infrastructure.logging import configure_logging
 from app.infrastructure.telegram.client import build_notifier
 
 
@@ -31,20 +41,23 @@ def _application_error(_request: Request, exc: ApplicationError) -> JSONResponse
 def create_app() -> FastAPI:
     """Crea la aplicación validando la configuración al arrancar."""
     settings = get_settings()
-    logging.basicConfig(level=settings.log_level)
+    configure_logging(settings)
+
+    notifier = build_notifier(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_db_engine(settings.database_url)
         app.state.session_factory = create_session_factory(engine)
+        app.state.tasks = build_tasks(TaskServices(settings, notifier, build_connectors()))
         yield
         engine.dispose()
 
-    app = FastAPI(title="ResellBot", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="ResellBot", version="0.4.0", lifespan=lifespan)
     app.state.settings = settings
-    app.state.notifier = build_notifier(settings)
+    app.state.notifier = notifier
     app.add_exception_handler(ApplicationError, _application_error)
-    for module in (products, market, drops, opportunities, inventory, connectors):
+    for module in (products, market, drops, opportunities, inventory, connectors, automation):
         app.include_router(module.router)
 
     @app.get("/health")
