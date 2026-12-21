@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -146,3 +147,32 @@ def test_downgrade_refuses_to_lose_insufficient_results(tmp_path: Path) -> None:
     engine.dispose()
     with pytest.raises(RuntimeError, match="copia de seguridad"):
         command.downgrade(config, "0002")
+
+
+def test_restore_keeps_the_previous_database_even_if_damaged(tmp_path: Path) -> None:
+    db = tmp_path / "live.db"
+    engine = create_db_engine(f"sqlite:///{db}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    backup = backup_database(db, tmp_path / "copias")
+    db.write_bytes(b"archivo estropeado")
+    db.with_name("live.db-journal").write_bytes(b"diario antiguo")
+    restore_database(backup, db, overwrite=True)
+    saved = sorted(p.name for p in (tmp_path / "backups").iterdir())
+    assert len(saved) == 2 and saved[1].endswith("-journal")
+    assert (tmp_path / "backups" / saved[0]).read_bytes() == b"archivo estropeado"
+    assert sorted(p.name for p in tmp_path.glob("live.db*")) == ["live.db"]
+
+
+def test_restore_rejects_files_that_are_not_a_backup(tmp_path: Path) -> None:
+    db = tmp_path / "live.db"
+    db.write_bytes(b"datos actuales")
+    broken, foreign = tmp_path / "rota.db", tmp_path / "otra.db"
+    broken.write_bytes(b"esto no es SQLite" * 100)
+    connection = sqlite3.connect(foreign)
+    connection.execute("CREATE TABLE notas (id INTEGER)")
+    connection.close()
+    for path, message in ((broken, "dañada"), (foreign, "no es una copia de ResellBot")):
+        with pytest.raises(BackupError, match=message):
+            restore_database(path, db, overwrite=True)
+    assert db.read_bytes() == b"datos actuales"

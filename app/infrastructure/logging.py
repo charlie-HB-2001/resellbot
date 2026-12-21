@@ -1,7 +1,7 @@
 """Logs estructurados: una línea JSON por evento, sin datos sensibles.
 
 Campos: ``time`` (UTC), ``level``, ``module``, ``message`` y, si existen, ``task_id``,
-``source``, ``duration_ms``, ``result`` y ``error``.
+``source``, ``duration_ms``, ``result``, ``error`` y ``error_kind``.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 from app.config import Settings
 from app.domain.sanitizing import sanitize
 
-FIELDS = ("task_id", "source", "duration_ms", "result", "error")
+FIELDS = ("task_id", "source", "duration_ms", "result", "error", "error_kind")
 STACK_FRAMES = 5
 
 

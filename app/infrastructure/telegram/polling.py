@@ -11,12 +11,14 @@ from app.application import flags
 from app.application.bot import handle_command, parse_update
 from app.application.notifications import NotificationError
 from app.config import Settings
+from app.domain.errors import ErrorKind
 from app.domain.sanitizing import sanitize
 from app.infrastructure.telegram.client import TelegramClient
 
 logger = logging.getLogger(__name__)
 
 MAX_WAIT_SECONDS = 300
+BLOCKED_WAIT_SECONDS = 30
 
 
 def poll_once(client: TelegramClient, sessions: sessionmaker[Session], settings: Settings) -> int:
@@ -45,16 +47,33 @@ def poll_once(client: TelegramClient, sessions: sessionmaker[Session], settings:
     return len(updates)
 
 
+def _is_blocked(sessions: sessionmaker[Session]) -> bool:
+    with sessions() as session:
+        return flags.telegram_block(session) is not None
+
+
+def _block(sessions: sessionmaker[Session], reason: str) -> None:
+    with sessions() as session:
+        flags.block_telegram(session, reason)
+        session.commit()
+
+
 def poll_forever(
     client: TelegramClient,
     sessions: sessionmaker[Session],
     settings: Settings,
     stop: threading.Event,
 ) -> None:
-    """Atiende comandos hasta que se active ``stop``, con esperas crecientes si falla."""
+    """Atiende comandos hasta que se active ``stop``, con esperas crecientes si falla.
+
+    Si Telegram rechaza la credencial deja de llamarlo hasta que el usuario lo reactive.
+    """
     wait = 5
     while not stop.is_set():
         try:
+            if _is_blocked(sessions):
+                stop.wait(BLOCKED_WAIT_SECONDS)
+                continue
             poll_once(client, sessions, settings)
             wait = 5
         except Exception as exc:
@@ -63,5 +82,8 @@ def poll_forever(
                 "No se pueden leer los comandos",
                 extra={"error": sanitize(exc) if expected else type(exc).__name__},
             )
+            if expected and exc.kind is ErrorKind.PERMISSION:
+                _block(sessions, sanitize(exc))
+                continue
             stop.wait(wait)
             wait = min(wait * 2, MAX_WAIT_SECONDS)

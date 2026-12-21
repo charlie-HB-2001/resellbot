@@ -17,6 +17,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.application import flags
+from app.domain.errors import ErrorKind
 from app.domain.models import NotificationStatus
 from app.domain.sanitizing import sanitize
 from app.infrastructure.database.models import Notification
@@ -31,6 +33,13 @@ STUCK_AFTER = timedelta(minutes=10)
 
 class NotificationError(RuntimeError):
     """No se pudo enviar el mensaje. El texto nunca contiene credenciales."""
+
+    kind = ErrorKind.NOTIFICATION
+
+    def __init__(self, message: str = "", *, kind: ErrorKind | None = None) -> None:
+        super().__init__(message)
+        if kind is not None:
+            self.kind = kind
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +61,7 @@ class DeliveryOutcome(StrEnum):
     DUPLICATE = "duplicate"
     RATE_LIMITED = "rate_limited"
     FAILED = "failed"
+    BLOCKED = "blocked"  # Telegram rechazó la credencial: no se reintenta solo
 
 
 def tag_simulation(text: str, *, simulation: bool) -> str:
@@ -121,6 +131,8 @@ def notify(
     now = now or datetime.now(UTC)
     if notifier is None:
         return DeliveryOutcome.DISABLED
+    if flags.telegram_block(session) is not None:
+        return DeliveryOutcome.BLOCKED
     if _rate_limited(session, max_per_hour, now):
         return DeliveryOutcome.RATE_LIMITED
     record = _claim(session, key, now)
@@ -130,9 +142,17 @@ def notify(
         notifier.send(tag_simulation(text, simulation=simulation), buttons)
     except NotificationError as exc:
         record.status = NotificationStatus.FAILED.value
+        blocked = exc.kind is ErrorKind.PERMISSION
+        if blocked:
+            # El aviso no tiene la culpa: no gasta intento y saldrá cuando se corrija.
+            record.attempts -= 1
+            flags.block_telegram(session, sanitize(exc))
         session.commit()
-        logger.warning("Aviso no enviado", extra={"result": "failed", "error": sanitize(exc)})
-        return DeliveryOutcome.FAILED
+        logger.warning(
+            "Aviso no enviado",
+            extra={"result": "failed", "error": sanitize(exc), "error_kind": exc.kind.value},
+        )
+        return DeliveryOutcome.BLOCKED if blocked else DeliveryOutcome.FAILED
     record.status, record.sent_at = NotificationStatus.SENT.value, now
     session.commit()
     return DeliveryOutcome.SENT

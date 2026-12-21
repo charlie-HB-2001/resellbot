@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.application.errors import RuleViolation, clean_text, require_not_future, require_text
 from app.application.products import get_variant
+from app.domain.errors import ErrorKind, error_label
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
 from app.domain.money import MoneyError, validate_currency
 from app.domain.pricing import normalize_region
@@ -26,6 +27,14 @@ from app.infrastructure.database.models import MarketObservation, Product, Sourc
 
 class ImportRowRejected(ValueError):
     """Una observación no puede guardarse (duplicada o incoherente)."""
+
+    kind = ErrorKind.INVALID_DATA
+
+
+class ProductMismatch(ImportRowRejected):
+    """La observación contradice un producto ya registrado."""
+
+    kind = ErrorKind.PRODUCT_MISMATCH
 
 
 @dataclass(slots=True)
@@ -51,7 +60,8 @@ class ImportReport:
         if self.created_sources:
             lines.append("Fuentes nuevas (tipo manual_import): " + ", ".join(self.created_sources))
         for error in sorted(self.rejected, key=lambda e: e.row_number):
-            lines.append(f"  Fila {error.row_number}: " + "; ".join(error.reasons))
+            detail = "; ".join(error.reasons)
+            lines.append(f"  Fila {error.row_number} ({error_label(error.kind)}): {detail}")
         return "\n".join(lines)
 
 
@@ -80,7 +90,7 @@ def _get_or_create_variant(
         ]
         if foreign:
             p = foreign[0].product
-            raise ImportRowRejected(
+            raise ProductMismatch(
                 f"el SKU {obs.sku} ya pertenece a otro producto ({p.brand} {p.name})"
             )
 
@@ -246,7 +256,7 @@ def import_observations(session: Session, parsed: FetchResult) -> ImportReport:
         try:
             record_observation(session, obs, report)
         except ImportRowRejected as exc:
-            report.rejected.append(RowError(row_number, (str(exc),)))
+            report.rejected.append(RowError(row_number, (str(exc),), exc.kind))
         else:
             report.imported += 1
     return report

@@ -21,6 +21,7 @@ from app.infrastructure.telegram.client import build_notifier
 ALERT_MESSAGES = {
     alerts.AlertOutcome.SENT: "Alerta enviada por Telegram.",
     alerts.AlertOutcome.FAILED: "No se pudo enviar la alerta; queda pendiente.",
+    alerts.AlertOutcome.BLOCKED: "Telegram rechaza la credencial: revísala en «Fuentes y sistema».",
     alerts.AlertOutcome.COOLDOWN: "Ya se avisó de esta variante en las últimas 24 horas.",
     alerts.AlertOutcome.UNCHANGED: "Ya se avisó de este mismo resultado.",
     alerts.AlertOutcome.RATE_LIMITED: "Se alcanzó el máximo de avisos por hora; queda pendiente.",

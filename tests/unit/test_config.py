@@ -107,3 +107,32 @@ def test_invalid_automation_settings(monkeypatch, name: str, value: str) -> None
     monkeypatch.setenv(name, value)
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_project_budget_applies_unless_the_user_sets_one(monkeypatch) -> None:
+    limits = Settings().capital
+    assert (limits.total_budget_minor, limits.reserve_minor) == (50000, 20000)
+    monkeypatch.setenv("CAPITAL__MAX_UNITS_PER_PRODUCT", "3")
+    limits = Settings().capital
+    assert (limits.total_budget_minor, limits.max_units_per_product) == (50000, 3)
+    monkeypatch.setenv("CAPITAL__TOTAL_BUDGET_MINOR", "15000")
+    limits = Settings().capital
+    assert (limits.total_budget_minor, limits.reserve_minor) == (15000, 0)
+    monkeypatch.setenv("CAPITAL__TOTAL_BUDGET_MINOR", "")
+    assert Settings().capital.total_budget_minor is None
+
+
+def test_dashboard_password_is_optional_but_not_short(monkeypatch) -> None:
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "")
+    assert Settings().dashboard_password is None
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "corta")
+    with pytest.raises(ValidationError) as error:
+        Settings()
+    assert "corta" not in str(error.value)
+
+
+def test_configuration_errors_never_show_the_token(monkeypatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456:token-secreto")
+    with pytest.raises(ValidationError) as error:
+        Settings()
+    assert "token-secreto" not in str(error.value) and "TELEGRAM_CHAT_ID" in str(error.value)

@@ -1,0 +1,43 @@
+# Seguridad y privacidad
+
+## Qué no se guarda
+
+Ni tarjetas, ni contraseñas de tiendas, ni datos de compradores. ResellBot no los pide. No los
+escribas en notas ni referencias. `.env`, la base de datos y `backups/` están en `.gitignore`.
+
+## Panel
+
+Por defecto solo se abre desde tu equipo (`.streamlit/config.toml`). Si lo abres desde otro sitio:
+
+- Define `DASHBOARD_PASSWORD` con 12 caracteres o más. El panel la pide antes de mostrar nada.
+- Sin contraseña, en simulación muestra un aviso; en modo real no muestra ningún dato.
+
+En **Streamlit Community Cloud** añade esta línea en «App settings > Secrets» y reinicia la
+aplicación. Además puedes limitar quién la ve en «App settings > Sharing».
+
+```toml
+DASHBOARD_PASSWORD = "una frase larga que no uses en otro sitio"
+```
+
+Es una sola contraseña para todo el panel, sin usuarios ni límite estricto de intentos. No
+sustituye a los pasos de un servidor propio.
+
+## API
+
+No tiene autenticación. No la expongas: úsala solo en `127.0.0.1`.
+
+## Antes de usar un servidor propio (VPS)
+
+1. HTTPS con un proxy inverso (Caddy o nginx) delante del panel, que sigue en `127.0.0.1`.
+2. Autenticación en el proxy, además de `DASHBOARD_PASSWORD`.
+3. Cortafuegos: solo los puertos 443 y SSH. Los puertos 8000 y 8501, cerrados.
+4. Copia diaria con `python scripts/backup_db.py backup`, guardada fuera del servidor, y una
+   restauración de prueba.
+5. Actualizaciones de seguridad del sistema.
+
+Un VPS cuesta dinero. La alternativa gratuita es usar ResellBot en tu equipo.
+
+## Dependencias
+
+Tienen versión fija en `pyproject.toml`. Para actualizarlas, cambia la versión, reinstala y pasa
+las pruebas antes de usarla.

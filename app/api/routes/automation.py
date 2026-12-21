@@ -33,6 +33,7 @@ def system(session: SessionDep, settings: SettingsDep, tasks: TasksDep) -> Syste
         simulation_mode=settings.simulation_mode,
         scheduler_running=flags.active_worker(session) is not None,
         paused=flags.is_paused(session),
+        telegram_blocked=flags.telegram_block(session),
         tasks=[
             TaskOut(
                 title=tasks[state.key].title,
@@ -54,6 +55,14 @@ def set_paused(body: PausedIn, session: SessionDep) -> dict[str, bool]:
     flags.set_paused(session, body.paused)
     session.commit()
     return {"paused": body.paused}
+
+
+@router.post("/system/telegram/resume")
+def resume_telegram(session: SessionDep) -> dict[str, None]:
+    """Vuelve a usar Telegram tras corregir el token o el chat."""
+    flags.unblock_telegram(session)
+    session.commit()
+    return {"telegram_blocked": None}
 
 
 @router.put("/system/tasks/{key}/paused")

@@ -56,5 +56,5 @@ Ejemplo de informe:
 Filas procesadas: 3
 Importadas: 2
 Rechazadas: 1
-  Fila 3: el precio debe ser positivo: '-5.00'
+  Fila 3 (Datos inválidos): el precio debe ser positivo: '-5.00'
 ```

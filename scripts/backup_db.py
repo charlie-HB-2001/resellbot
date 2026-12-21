@@ -44,6 +44,9 @@ def main(argv: list[str] | None = None) -> int:
                 args.backup_path, args.target or db_path, overwrite=args.overwrite
             )
             print(f"Copia restaurada en: {path}")
+            if args.overwrite:
+                print(f"La base anterior, si existía, está en: {path.parent / 'backups'}")
+            print("Si la copia es de una versión anterior, ejecuta: python scripts/init_db.py")
     except BackupError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

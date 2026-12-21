@@ -9,7 +9,6 @@ import streamlit as st
 from app.application import inventory, products
 from app.dashboard.common import Page
 from app.dashboard.formatting import label, local_time, money
-from app.domain.models import SaleStatus
 from app.infrastructure.database.models import InventoryLot
 
 
@@ -46,5 +45,5 @@ def render(page: Page) -> None:
 
 
 def _status(lot: InventoryLot) -> str:
-    listed = sum(s.quantity for s in lot.sales if s.status == SaleStatus.LISTED.value)
+    listed = inventory.listed_units(lot)
     return f"Anunciadas: {listed}" if listed else "Sin anunciar"

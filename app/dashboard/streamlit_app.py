@@ -6,10 +6,12 @@ Ejecutar desde la raíz del proyecto: ``streamlit run app/dashboard/streamlit_ap
 from __future__ import annotations
 
 import streamlit as st
+from pydantic import ValidationError
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
+from app.dashboard.access import is_allowed
 from app.dashboard.common import Page
 from app.dashboard.views import (
     backtest,
@@ -86,11 +88,24 @@ def _show_mode(simulation: bool) -> None:
         st.info("Modo real: registras compras y ventas tuyas. ResellBot nunca compra ni vende.")
 
 
+def _show_invalid_settings(exc: ValidationError) -> None:
+    st.error("La configuración no es válida. Corrígela en .env y reinicia el panel.")
+    for error in exc.errors(include_input=False, include_url=False, include_context=False):
+        name = "__".join(str(part) for part in error["loc"]).upper()
+        st.markdown(f"- {name + ': ' if name else ''}{error['msg']}")
+
+
 def main() -> None:
-    settings = get_settings()
+    try:
+        settings = get_settings()
+    except ValidationError as exc:
+        _show_invalid_settings(exc)
+        return
     configure_logging(settings)
     title = "[SIMULACIÓN] ResellBot" if settings.simulation_mode else "ResellBot"
     st.set_page_config(page_title=title, layout="wide")
+    if not is_allowed(settings):
+        return
     # Un enlace de Telegram (?producto=3) abre directamente la ficha.
     if "page" not in st.session_state and "producto" in st.query_params:
         st.session_state["page"] = "Producto"

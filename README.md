@@ -10,7 +10,9 @@ márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
 límites, y Telegram solo envía información. Ver
 [docs/01_VISION_Y_REGLAS.md](docs/01_VISION_Y_REGLAS.md) y
-[docs/02_ARQUITECTURA_Y_ESTRUCTURA.md](docs/02_ARQUITECTURA_Y_ESTRUCTURA.md).
+[docs/02_ARQUITECTURA_Y_ESTRUCTURA.md](docs/02_ARQUITECTURA_Y_ESTRUCTURA.md). Qué está comprobado
+y qué falta: [docs/VALIDACION.md](docs/VALIDACION.md). Antes de usar dinero:
+[docs/PRIMERA_OPERACION.md](docs/PRIMERA_OPERACION.md).
 
 ## Requisitos
 
@@ -50,7 +52,8 @@ inválido detiene la aplicación con un mensaje claro.
 | `LOG_LEVEL`          | `INFO`                        | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`.        |
 | `ALERT_MIN_SCORE`    | `60`                          | Puntuación mínima (0-100) para enviar una alerta.        |
 | `ANALYSIS__*`        | ver enlace                    | [Parámetros del motor de análisis](docs/OPORTUNIDADES.md#8-configuración). |
-| `CAPITAL__*`         | sin límites                   | [Presupuesto y límites de compra](docs/AUTOMATIZACION.md#4-capital-y-límites). |
+| `DASHBOARD_PASSWORD` | vacío                         | [Contraseña del panel](docs/SEGURIDAD.md), de 12 caracteres o más. |
+| `CAPITAL__*`         | 500 €, 200 € de reserva       | [Presupuesto y límites de compra](docs/AUTOMATIZACION.md#4-capital-y-límites). |
 | Automatización       | ver enlace                    | [Avisos, tareas y frecuencias](docs/AUTOMATIZACION.md#8-variables). |
 | `SIMULATION_MODE`    | `true`                        | Ver [Modo simulación](#modo-simulación).                 |
 
@@ -86,8 +89,8 @@ para probar con datos de demostración:
 
 - **Los datos se pierden** cada vez que la aplicación se reinicia: la base es un archivo
   local. Las tablas se crean solas al arrancar.
-- **La aplicación es pública** si el repositorio lo es, y el panel no pide contraseña.
-  Restríngela en «App settings > Sharing».
+- **La aplicación es pública** si el repositorio lo es. Ponle contraseña con
+  `DASHBOARD_PASSWORD` ([cómo](docs/SEGURIDAD.md#panel)) o restríngela en «App settings > Sharing».
 - **No hay programador** ni comandos de Telegram: las tareas solo se ejecutan a mano desde
   «Fuentes y sistema».
 - Tras una actualización, si el panel dice que la base de datos no está al día, pulsa «Copiar y
@@ -115,11 +118,13 @@ El panel no necesita que la API esté en marcha.
 | `/fees`                                    | Tarifas por marketplace y región                |
 | `/opportunities/alerts`                    | Reintentar alertas pendientes                   |
 | `/purchases`, `/sales`                     | Registrar compras y ventas y cambiar su estado  |
+| `/sales/results`                           | Beneficio estimado frente al realizado          |
 | `/inventory`, `/inventory/summary`         | Existencias y resultado realizado               |
 | `.../{id}/corrections`, `.../{id}/history` | Corregir una compra o venta y ver su historial  |
 | `/capital`                                 | Capital comprometido y disponible               |
 | `/system`, `/system/tasks/{key}/run`       | Tareas: ver, ejecutar y pausar (`.../paused`)   |
 | `/connectors`, `/connectors/{key}/run`     | Ver y consultar conectores                      |
+| `/sources/{id}/resume`, `/system/telegram/resume` | Reactivar una fuente o Telegram          |
 
 Los importes van en céntimos enteros y las fechas deben llevar zona horaria.
 
@@ -170,6 +175,7 @@ nunca generan alertas.
 - El beneficio realizado solo cuenta ventas **completadas y liquidadas**. Las
   reembolsadas se muestran aparte.
 - Cada moneda se resume por separado.
+- «Operaciones > Estimado y real» compara cada venta cobrada con lo que se estimó al comprarla.
 - Una compra que supera tus límites de capital se rechaza, salvo que confirmes que quieres
   registrarla. Los errores se corrigen con historial en «Operaciones > Corregir».
 
@@ -178,7 +184,7 @@ nunca generan alertas.
 Toda fuente implementa `MarketConnector` (`app/infrastructure/connectors/base.py`):
 identidad, permiso y método de acceso, disponibilidad, frecuencia mínima y
 obtención de observaciones normalizadas dentro de un alcance. Un fallo se guarda
-en la fuente y no afecta al resto. Para añadir una fuente real:
+en la fuente y no afecta al resto; si se repite, [se suspende](docs/FUENTES.md#cuando-una-fuente-falla). Para añadir una fuente real:
 
 1. Revisa sus condiciones de uso y rellena su ficha, como explica
    [docs/FUENTES.md](docs/FUENTES.md). Con `permission_verified=False` no se ejecuta.
@@ -255,8 +261,8 @@ Para **restaurar**:
 1. Detén la API y cualquier otro proceso que use la base de datos.
 2. Prueba primero la copia en una base temporal:
    `python scripts/backup_db.py restore backups/resellbot-....db --target /tmp/prueba.db`
-3. Si está bien, restaura sobre la base real (el comando se niega a
-   sobrescribir sin `--overwrite`):
+3. Si está bien, restaura sobre la base real. El comando se niega a sobrescribir sin
+   `--overwrite`, y aun así guarda la base anterior en `data/backups/`:
    `python scripts/backup_db.py restore backups/resellbot-....db --overwrite`
 
 ## Pruebas y calidad

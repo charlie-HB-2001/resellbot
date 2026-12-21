@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time
 import streamlit as st
 from sqlalchemy.orm import Session
 
-from app.application import history, inventory, opportunities, products
+from app.application import history, inventory, opportunities, products, results
 from app.config import Settings
 from app.dashboard.common import Page, idempotency_key, load_variants, submit, texts, variant_select
 from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
@@ -48,8 +48,8 @@ def render(page: Page) -> None:
     lots = inventory.list_lots(session, simulation=simulation)
     purchases = inventory.list_purchases(session, simulation=simulation)
     sales = inventory.list_sales(session, simulation=simulation)
-    buying, selling, returns, costs, corrections = st.tabs(
-        ["Compras", "Ventas", "Devoluciones", "Costes", "Corregir"]
+    buying, selling, compared, returns, costs, corrections = st.tabs(
+        ["Compras", "Ventas", "Estimado y real", "Devoluciones", "Costes", "Corregir"]
     )
     with buying:
         _purchases_table(purchases, settings)
@@ -59,6 +59,8 @@ def render(page: Page) -> None:
         _sales_table(sales)
         _sale_form(session, lots, simulation)
         _sale_status_form(session, sales, simulation)
+    with compared:
+        _results(page)
     with returns:
         _returns_table(purchases, sales)
     with costs:
@@ -113,6 +115,48 @@ def _sales_table(sales: list[Sale]) -> None:
     st.dataframe(rows, hide_index=True)
 
 
+def _results(page: Page) -> None:
+    report = results.compare_results(page.session, simulation=page.settings.simulation_mode)
+    st.caption(
+        "Ventas cobradas, comparadas con la oportunidad que había calculada al registrar la compra."
+    )
+    if not report.results:
+        st.info("Todavía no hay ninguna venta cobrada con una estimación con la que compararla.")
+    else:
+        columns = st.columns(4)
+        for column, title, value in (
+            (columns[0], "Beneficio que se estimó", report.estimated_profit_minor),
+            (columns[1], "Beneficio realizado", report.realized_profit_minor),
+            (columns[2], "Diferencia", report.difference_minor),
+        ):
+            column.metric(title, money(value, report.currency))
+        columns[3].metric(
+            "Ventas por debajo de lo estimado", f"{report.below_estimate} de {len(report.results)}"
+        )
+        st.dataframe(
+            [
+                {
+                    "Venta": r.sale.id,
+                    "Producto": products.variant_label(r.sale.inventory_lot.variant),
+                    "Venta estimada": money(r.estimated_sale_minor, report.currency),
+                    "Venta real": money(r.actual_sale_minor, report.currency),
+                    "Coste estimado": money(r.estimated_cost_minor, report.currency),
+                    "Coste real": money(r.actual_cost_minor, report.currency),
+                    "Beneficio estimado": money(r.estimated_profit_minor, report.currency),
+                    "Beneficio realizado": money(r.realized_profit_minor, report.currency),
+                    "Diferencia": money(r.difference_minor, report.currency),
+                    "Estimación con datos": "FICTICIOS" if r.uses_demo_data else "Reales",
+                }
+                for r in report.results
+            ],
+            hide_index=True,
+        )
+    if report.without_estimate:
+        st.caption(f"{report.without_estimate} ventas cobradas sin estimación, no incluidas.")
+    if report.refunded:
+        st.caption(f"{report.refunded} ventas reembolsadas, no incluidas: ver «Devoluciones».")
+
+
 def _returns_table(purchases: list[Purchase], sales: list[Sale]) -> None:
     rows = [
         {
@@ -146,7 +190,7 @@ def _costs_table(purchases: list[Purchase], sales: list[Sale]) -> None:
         {
             "Operación": f"Compra {p.id}",
             "Estado": label(p.status),
-            "Producto": money(p.unit_purchase_price_minor * p.quantity, p.currency),
+            "Producto": money(inventory.purchase_goods_cost(p), p.currency),
             "Envío": money(p.inbound_shipping_minor, p.currency),
             "Impuestos": money(p.taxes_minor, p.currency),
             "Comisión": "—",
@@ -207,13 +251,13 @@ def _purchase_form(session: Session, settings: Settings) -> None:
     if submitted:
 
         def save() -> str:
-            # Una compra ya hecha cierra la oportunidad abierta de esa variante.
+            # Guarda con qué estimación se decidió; si la compra ya está hecha, la cierra.
             matching = [
                 o.id
                 for o in opportunities.list_opportunities(session)
                 if o.variant_id == variant_id
             ]
-            linked = matching[0] if matching and status is not PurchaseStatus.PLANNED else None
+            linked = matching[0] if matching else None
             purchase = inventory.create_purchase(
                 session,
                 variant_id=variant_id,

@@ -1,0 +1,52 @@
+# Validación contra el plan
+
+Comprobación del [documento 06](06_PLAN_DE_IMPLEMENTACION_Y_PRUEBAS.md). Cada criterio indica la
+prueba que lo demuestra. Para repetirla: `pytest`, `ruff check .` y `ruff format --check .`.
+
+## Fases
+
+| Fase | Situación | Dónde |
+|------|-----------|-------|
+| 0. Preparación | Completa | `pyproject.toml`, `.env.example`, README |
+| 1. Dominio y persistencia | Completa | `app/domain`, `app/infrastructure/database`, `migrations/` |
+| 2. Motor financiero | Completa | [OPORTUNIDADES.md](OPORTUNIDADES.md) |
+| 3. Importación y conectores | Completa, sin fuentes reales | [FUENTES.md](FUENTES.md) |
+| 4. Aplicación y API | Completa | `app/application`, `app/api` |
+| 5. Scheduler y Telegram | Completa, sin probar con un bot real | [AUTOMATIZACION.md](AUTOMATIZACION.md) |
+| 6. Dashboard | Completa | `app/dashboard` |
+| 7. Simulación y validación | Herramientas completas; falta usarlas con datos reales | «Backtesting» |
+| 8. Primera operación | Pendiente: la hace el usuario | [PRIMERA_OPERACION.md](PRIMERA_OPERACION.md) |
+
+## Pruebas de aceptación globales
+
+| Criterio | Prueba |
+|----------|--------|
+| Instalación desde un entorno limpio | Manual: entorno nuevo e instalación con `pip install -e ".[dev]"` |
+| Arranque sin credenciales opcionales | `test_acceptance`, `test_worker_starts_without_token_and_only_once` |
+| Base de datos inicializable | `test_from_an_empty_folder_to_a_restored_backup` |
+| Importación CSV con informe de errores | `test_import_reports_every_rejected_row` |
+| Cálculo financiero correcto | `test_profitability`, `test_pricing`, `test_analysis` |
+| No mezclar divisas | `test_currencies_are_never_added_together` |
+| Diferenciar anuncio y venta completada | `test_active_listing_and_completed_sale_kept_apart` |
+| No mostrar datos ficticios como reales | `test_demo_run_is_marked_and_rate_limited`, `test_results` |
+| Alertas deduplicadas | `test_repeated_tasks_do_not_repeat_alerts`, `test_concurrent_senders_alert_once` |
+| Control de acceso de Telegram | `test_unknown_users_get_nothing` |
+| Presupuesto y reserva aplicados | `test_capital`, `test_project_budget_applies_unless_the_user_sets_one` |
+| Modo simulación visible y seguro | `test_every_page_opens_without_data`, `test_simulation_performs_no_external_action` |
+| Backup y restauración comprobados | `test_acceptance`, `test_migrations_and_backup` |
+| Logs sin secretos | `test_logging`, `test_errors_never_reveal_the_token` |
+
+## Otros apartados
+
+| Apartado | Prueba |
+|----------|--------|
+| Cifras del panel desde los servicios | `test_dashboard_has_no_money_formulas` |
+| Backtesting sin información futura | `tests/unit/test_backtesting.py` |
+| Errores clasificados, sin reintentos indefinidos | `test_error_handling` |
+| Panel local por defecto | `test_panel_only_listens_on_this_computer_by_default` |
+
+## Lo que estas pruebas no demuestran
+
+- Que las estimaciones acierten: hacen falta ventas reales importadas y tiempo.
+- Que Telegram funcione con tu bot: se prueba con respuestas simuladas.
+- Que haya fuentes con permiso: hoy no hay ninguna conectada.

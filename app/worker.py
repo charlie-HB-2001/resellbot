@@ -59,6 +59,10 @@ class Worker:
     def run(self) -> None:
         """Bloquea hasta que se active ``stop_event``."""
         self._beat()
+        with self._sessions() as session:
+            # Al arrancar puede haber cambiado el token: se le da otra oportunidad.
+            flags.unblock_telegram(session)
+            session.commit()
         polling: threading.Thread | None = None
         try:
             self.scheduler.start()

@@ -13,6 +13,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from app.domain.errors import ErrorKind
 from app.domain.models import (
     Condition,
     ObservationInput,
@@ -77,7 +78,9 @@ class DemoConnector(MarketConnector):
         try:
             items = json.loads(self._fixture.read_text(encoding="utf-8"))["observations"]
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise ConnectorError(f"Archivo de demostración ilegible: {exc}") from exc
+            raise ConnectorError(
+                f"Archivo de demostración ilegible: {exc}", kind=ErrorKind.INVALID_DATA
+            ) from exc
         today = self._clock().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         result = FetchResult()
         for number, item in enumerate(items, start=1):

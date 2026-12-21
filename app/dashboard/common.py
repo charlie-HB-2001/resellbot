@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from uuid import uuid4
 
 import streamlit as st
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.application import opportunities, products
-from app.application.errors import ApplicationError
+from app.application.errors import PERSISTENCE_MESSAGE, ApplicationError
 from app.application.tasks import TaskServices
 from app.config import Settings
+from app.domain.errors import ErrorKind
 from app.domain.models import Recommendation
 from app.infrastructure.connectors.base import ConnectorError
 from app.infrastructure.connectors.registry import build_connectors
 from app.infrastructure.database.models import Opportunity, Variant
 from app.infrastructure.telegram.client import build_notifier
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +48,15 @@ def submit(session: Session, action: Callable[[], str], form: str | None = None)
     except (ApplicationError, ConnectorError, ValueError) as exc:
         session.rollback()
         st.error(str(exc))
+        return
+    except SQLAlchemyError as exc:
+        session.rollback()
+        logger.error(
+            "Error de base de datos",
+            exc_info=exc,
+            extra={"error_kind": ErrorKind.PERSISTENCE.value},
+        )
+        st.error(PERSISTENCE_MESSAGE)
         return
     if form is not None:
         st.session_state.pop(f"idempotency_{form}", None)

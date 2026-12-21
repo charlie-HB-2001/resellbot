@@ -37,6 +37,11 @@ class CapitalLimits:
             raise ValueError("La reserva no puede superar el presupuesto total")
 
 
+# Reparto inicial del proyecto (documento 06, §6): 500 € en total, de los que 200 € no se
+# usan para comprar (80 de desarrollo, 70 de reserva y 50 sin comprometer).
+PROJECT_BUDGET = CapitalLimits(total_budget_minor=50_000, reserve_minor=20_000)
+
+
 @dataclass(frozen=True, slots=True)
 class CapitalStatus:
     committed_minor: int

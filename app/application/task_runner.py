@@ -20,9 +20,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.application.connectors import elapsed_ms
-from app.application.errors import ApplicationError, NotFoundError
+from app.application.errors import ApplicationError, NotFoundError, classify_error
 from app.application.flags import is_paused
 from app.application.notifications import NotificationError
+from app.domain.errors import ErrorKind
 from app.domain.models import TaskStatus
 from app.domain.sanitizing import sanitize
 from app.infrastructure.connectors.base import ConnectorError
@@ -44,6 +45,13 @@ class TaskCancelled(RuntimeError):
 
 class TaskFailed(ApplicationError):
     """La tarea terminó con un problema que conviene mostrar."""
+
+    kind = ErrorKind.UNEXPECTED
+
+    def __init__(self, message: str, *, kind: ErrorKind | None = None) -> None:
+        super().__init__(message)
+        if kind is not None:
+            self.kind = kind
 
 
 class TaskContext:
@@ -89,6 +97,7 @@ class TaskDefinition:
 class TaskOutcome:
     status: TaskStatus
     message: str
+    error_kind: ErrorKind | None = None
 
 
 def ensure_states(session: Session, definitions: dict[str, TaskDefinition]) -> None:
@@ -161,11 +170,15 @@ def _execute(
         except TaskCancelled:
             pass
         except SAFE_ERRORS as exc:
-            result.append(TaskOutcome(TaskStatus.FAILED, sanitize(exc)))
+            result.append(TaskOutcome(TaskStatus.FAILED, sanitize(exc), classify_error(exc)))
         except Exception as exc:  # el detalle puede contener secretos: solo va al log, saneado
             logger.error("Error inesperado", exc_info=exc, extra={"task_id": definition.key})
             result.append(
-                TaskOutcome(TaskStatus.FAILED, f"Error inesperado ({type(exc).__name__})")
+                TaskOutcome(
+                    TaskStatus.FAILED,
+                    f"Error inesperado ({type(exc).__name__})",
+                    classify_error(exc),
+                )
             )
         finally:
             ready.set()
@@ -231,6 +244,7 @@ def run_task(
             "duration_ms": duration,
             "result": outcome.status.value,
             "error": outcome.message if failed else None,
+            "error_kind": outcome.error_kind.value if outcome.error_kind else None,
         },
     )
     return outcome
@@ -246,12 +260,16 @@ def _record(
     with sessions() as session:
         run = session.get(TaskRun, run_id)
         run.finished_at, run.status, run.message = finished, outcome.status.value, outcome.message
+        run.error_kind = outcome.error_kind.value if outcome.error_kind else None
         state = session.get(TaskState, definition.key)
         state.last_finished_at = finished
         state.last_status, state.last_message = outcome.status.value, outcome.message
         regular = definition.next_after(finished)
         if outcome.status is TaskStatus.OK:
             state.consecutive_failures, state.next_run_at = 0, regular
+        elif outcome.error_kind is ErrorKind.PERMISSION:
+            # Insistir no arregla una credencial rechazada: se espera al horario normal.
+            state.next_run_at = regular
         else:
             failures = state.consecutive_failures
             retry = finished + RETRY_DELAYS[failures] if failures < len(RETRY_DELAYS) else regular

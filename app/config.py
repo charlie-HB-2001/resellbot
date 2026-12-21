@@ -16,8 +16,9 @@ from pydantic import Field, PositiveInt, SecretStr, field_validator, model_valid
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.domain.analysis_config import AnalysisConfig
-from app.domain.capital import CapitalLimits
+from app.domain.capital import PROJECT_BUDGET, CapitalLimits
 
+MIN_PASSWORD_LENGTH = 12
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -29,6 +30,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        # Un error de validación no debe mostrar el valor: puede ser un token.
+        hide_input_in_errors=True,
         env_nested_delimiter="__",
     )
 
@@ -53,7 +56,10 @@ class Settings(BaseSettings):
     task_intervals_minutes: dict[str, PositiveInt] = Field(default_factory=dict)
     connector_intervals_minutes: dict[str, PositiveInt] = Field(default_factory=dict)
     # Se cambia con CAPITAL__<LÍMITE>, en céntimos, p. ej. CAPITAL__TOTAL_BUDGET_MINOR=100000
-    capital: CapitalLimits = Field(default_factory=CapitalLimits)
+    # Sin presupuesto ni reserva configurados se aplica el del proyecto (documento 06).
+    capital: CapitalLimits = PROJECT_BUDGET
+    # Si se define, el panel la pide antes de mostrar nada
+    dashboard_password: SecretStr | None = None
 
     @field_validator("analysis", mode="before")
     @classmethod
@@ -72,7 +78,13 @@ class Settings(BaseSettings):
         unknown = sorted(set(value) - {f.name for f in fields(CapitalLimits)})
         if unknown:
             raise ValueError(f"Límites de capital desconocidos: {', '.join(unknown)}")
-        # Un límite vacío equivale a no configurarlo.
+        if not {"total_budget_minor", "reserve_minor"} & set(value):
+            value = {
+                "total_budget_minor": PROJECT_BUDGET.total_budget_minor,
+                "reserve_minor": PROJECT_BUDGET.reserve_minor,
+                **value,
+            }
+        # Un límite escrito y vacío quiere decir «sin límite».
         return {k: v for k, v in value.items() if not isinstance(v, str) or v.strip()}
 
     @field_validator("dashboard_url")
@@ -92,7 +104,22 @@ class Settings(BaseSettings):
                 )
         return value
 
-    @field_validator("telegram_bot_token", "telegram_chat_id", "dashboard_url", mode="before")
+    @field_validator("dashboard_password")
+    @classmethod
+    def _strong_password(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < MIN_PASSWORD_LENGTH:
+            raise ValueError(
+                f"DASHBOARD_PASSWORD debe tener al menos {MIN_PASSWORD_LENGTH} caracteres"
+            )
+        return value
+
+    @field_validator(
+        "telegram_bot_token",
+        "telegram_chat_id",
+        "dashboard_url",
+        "dashboard_password",
+        mode="before",
+    )
     @classmethod
     def _empty_as_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

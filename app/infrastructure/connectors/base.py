@@ -10,15 +10,35 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from app.domain.errors import ErrorKind
 from app.domain.models import ObservationInput, SourceType
 
 
 class ConnectorError(RuntimeError):
-    """Fallo esperado de una fuente (red, formato, permisos...)."""
+    """Fallo esperado de una fuente. ``kind`` decide cómo se reacciona."""
+
+    kind = ErrorKind.CONNECTION
+
+    def __init__(self, message: str = "", *, kind: ErrorKind | None = None) -> None:
+        super().__init__(message)
+        if kind is not None:
+            self.kind = kind
+
+
+class PermissionDeniedError(ConnectorError):
+    """La fuente rechaza el acceso o la credencial. No se vuelve a intentar solo."""
+
+    kind = ErrorKind.PERMISSION
 
 
 class RateLimitError(ConnectorError):
     """La fuente pide esperar antes de la siguiente consulta."""
+
+    kind = ErrorKind.RATE_LIMIT
+
+    def __init__(self, message: str = "", *, retry_after: timedelta | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +107,7 @@ class FetchScope:
 class RowError:
     row_number: int  # posición en el origen (en CSV, línea del archivo; la cabecera es la 1)
     reasons: tuple[str, ...]
+    kind: ErrorKind = ErrorKind.INVALID_DATA
 
 
 @dataclass(slots=True)

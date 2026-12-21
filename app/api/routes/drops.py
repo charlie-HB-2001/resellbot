@@ -5,7 +5,7 @@ from pydantic import AwareDatetime
 
 from app.api.deps import SessionDep
 from app.api.schemas import DropCreate, DropOut, DropUpdate, SourceCreate, SourceOut
-from app.application import drops
+from app.application import connectors, drops
 from app.domain.models import ReleaseStatus, is_confirmed_release
 from app.infrastructure.database.models import Drop
 
@@ -25,6 +25,14 @@ def list_sources(session: SessionDep):
 @router.post("/sources", response_model=SourceOut, status_code=201)
 def create_source(body: SourceCreate, session: SessionDep):
     source = drops.create_source(session, **body.model_dump())
+    session.commit()
+    return source
+
+
+@router.post("/sources/{source_id}/resume", response_model=SourceOut)
+def resume_source(source_id: int, session: SessionDep):
+    """Reactiva una fuente suspendida por errores."""
+    source = connectors.resume_source(session, source_id)
     session.commit()
     return source
 

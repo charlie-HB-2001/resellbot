@@ -11,6 +11,7 @@ import csv
 import io
 from datetime import UTC, datetime, timedelta
 
+from app.domain.errors import ErrorKind
 from app.domain.models import (
     Condition,
     ObservationInput,
@@ -64,6 +65,8 @@ MAX_CLOCK_SKEW = timedelta(minutes=5)
 
 class CsvHeaderError(ConnectorError, ValueError):
     """El archivo no tiene las columnas esperadas; no se importa nada."""
+
+    kind = ErrorKind.INVALID_DATA
 
 
 def _check_header(header: list[str] | None) -> None:

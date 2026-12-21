@@ -27,7 +27,8 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
   datos de demostración nunca se cargan solos.
 - **Tiempo máximo:** 2 minutos. Al agotarse se pide a la tarea que pare y no se permite otra
   ejecución hasta que lo haga.
-- **Reintentos:** si falla, a los 1, 5 y 15 minutos; después, a su hora normal.
+- **Reintentos:** si falla, a los 1, 5 y 15 minutos; después, a su hora normal. Un error de
+  permiso no se reintenta antes de su hora.
 - **Pausa:** la general detiene las tareas no críticas. `stale_orders` sigue porque afecta a
   dinero ya gastado; se puede pausar aparte en el panel.
 - **Recalcular** solo guarda un cálculo nuevo si cambia el resultado.
@@ -72,6 +73,10 @@ Los botones solo abren páginas: la ficha del producto, si defines `DASHBOARD_UR
 dirección pública, y la tienda oficial. Telegram no admite direcciones locales como
 `127.0.0.1`, así que en ese caso se omite el botón.
 
+Si Telegram rechaza el token o el chat (o has bloqueado al bot), ResellBot deja de llamarlo y lo
+muestra en «Fuentes y sistema». Los avisos pendientes no se pierden. Corrige la causa y pulsa
+«Volver a usar Telegram», o reinicia el programador.
+
 ## 4. Capital y límites
 
 `capital disponible = presupuesto total - capital comprometido - reserva`
@@ -89,7 +94,13 @@ pero no cobradas. Una compra planeada no cuenta.
 | `CAPITAL__MIN_PROFIT_MINOR`       | Avisa        |
 | `CAPITAL__MIN_CONFIDENCE`         | Avisa (`low`, `medium` o `high`) |
 
-Los importes van en céntimos: `100000` son 1000 €. Sin configurar, no hay límite.
+Los importes van en céntimos: `100000` son 1000 €.
+
+**Por defecto** se aplica el reparto del [plan](06_PLAN_DE_IMPLEMENTACION_Y_PRUEBAS.md): presupuesto
+de 500 € y reserva de 200 € (80 de desarrollo, 70 de reserva y 50 sin comprometer). Quedan 300 €
+para compras. Si defines el presupuesto o la reserva, se usan solo tus valores. Con
+`CAPITAL__TOTAL_BUDGET_MINOR=` vacío no hay límite. Los demás límites no se aplican si no los
+defines.
 
 - **Bloquea** significa que la compra no se registra salvo que marques «Registrar aunque
   supere un límite de capital»; queda anotado en su historial. Así puedes registrar una compra
@@ -116,7 +127,7 @@ mismos costes. El resultado está en «Backtesting».
 ## 7. Logs
 
 Una línea JSON por evento: `time` (UTC), `level`, `module`, `message` y, cuando procede,
-`task_id`, `source`, `duration_ms`, `result` y `error`. Antes de escribirse se ocultan tokens,
+`task_id`, `source`, `duration_ms`, `result`, `error` y `error_kind`. Antes de escribirse se ocultan tokens,
 claves, correos, parámetros de URL y números largos. Es una red de seguridad: no escribas datos
 personales en notas ni referencias.
 
@@ -129,6 +140,7 @@ personales en notas ni referencias.
 | `DASHBOARD_URL`               | vacío       | Dirección pública del panel                        |
 | `DROP_NOTICE_HOURS`           | `24`        | Antelación del aviso de lanzamientos               |
 | `STALE_ORDER_DAYS`            | `10`        | Días sin cambios para avisar de un pedido          |
+| `DASHBOARD_PASSWORD`          | vacío       | Contraseña del panel: [SEGURIDAD.md](SEGURIDAD.md) |
 | `DAILY_SUMMARY_TIME`          | `09:00`     | Hora local del resumen                             |
 | `TASK_INTERVALS_MINUTES`      | `{}`        | JSON, p. ej. `{"send_alerts": 5}`                  |
 | `CONNECTOR_INTERVALS_MINUTES` | `{}`        | JSON, p. ej. `{"mi_fuente": 120}`                  |

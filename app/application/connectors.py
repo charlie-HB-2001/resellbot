@@ -14,9 +14,12 @@ from enum import StrEnum
 from time import monotonic
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.application.errors import ConflictError, classify_error, get_or_fail
 from app.application.market_data import ImportReport, import_observations
+from app.domain.errors import ErrorKind, error_label
 from app.domain.models import SourceType
 from app.domain.sanitizing import sanitize
 from app.infrastructure.connectors.base import (
@@ -25,12 +28,16 @@ from app.infrastructure.connectors.base import (
     FetchResult,
     FetchScope,
     MarketConnector,
+    RateLimitError,
     RowError,
 )
 from app.infrastructure.database.models import Source
 
 logger = logging.getLogger(__name__)
 
+# Una fuente que falla tantas veces seguidas descansa este tiempo; después se prueba una vez.
+MAX_CONSECUTIVE_FAILURES = 3
+SUSPENSION = timedelta(hours=24)
 
 UNVERIFIED_MESSAGE = (
     "Permiso de acceso sin verificar: conector desactivado. "
@@ -54,6 +61,7 @@ class ConnectorRun:
     status: RunStatus
     message: str
     report: ImportReport | None = None
+    error_kind: ErrorKind | None = None
 
 
 def _ensure_source(session: Session, info: ConnectorInfo) -> Source:
@@ -72,7 +80,9 @@ def _ensure_source(session: Session, info: ConnectorInfo) -> Source:
         session.add(source)
         session.flush()
     elif source.source_type != info.source_type.value:
-        raise ConnectorError(f"La fuente {source.name} ya existe con otro tipo")
+        raise ConnectorError(
+            f"La fuente {source.name} ya existe con otro tipo", kind=ErrorKind.CONFIGURATION
+        )
     return source
 
 
@@ -102,6 +112,50 @@ def next_allowed_run(source: Source, interval: timedelta) -> datetime | None:
         contacts.append(source.last_attempt_at)
     known = [moment for moment in contacts if moment is not None]
     return max(known) + interval if known else None
+
+
+def suspension_reason(source: Source, now: datetime) -> str | None:
+    """Por qué no se consulta una fuente suspendida; ``None`` si se puede consultar."""
+    if source.suspended_at is None:
+        return None
+    cause = f"{error_label(source.last_error_kind)}: {source.last_error_message}"
+    if source.suspended_until is None:
+        return f"Fuente suspendida hasta que la reactives. {cause}"
+    if now >= source.suspended_until:
+        return None
+    return f"Fuente suspendida hasta el {source.suspended_until:%d/%m/%Y %H:%M} UTC. {cause}"
+
+
+def resume_source(session: Session, source_id: int) -> Source:
+    """Levanta la suspensión tras corregir la causa. El llamador hace ``commit``."""
+    source = get_or_fail(session, Source, source_id, "una fuente")
+    if source.suspended_at is None:
+        raise ConflictError(f"La fuente {source.name} no está suspendida")
+    _clear_failures(source)
+    session.flush()
+    return source
+
+
+def _clear_failures(source: Source) -> None:
+    source.consecutive_failures = 0
+    source.suspended_at = source.suspended_until = None
+
+
+def _record_failure(source: Source, exc: Exception, message: str, now: datetime) -> None:
+    """Anota el error y suspende la fuente si no tiene sentido seguir probando."""
+    kind = classify_error(exc)
+    source.last_error_at, source.last_error_message = now, message
+    source.last_error_kind = kind.value
+    if kind is ErrorKind.PERSISTENCE:
+        return  # falló nuestra base de datos, no la fuente
+    if isinstance(exc, RateLimitError) and exc.retry_after is not None:
+        source.suspended_at, source.suspended_until = now, now + exc.retry_after
+        return
+    source.consecutive_failures += 1
+    if kind is ErrorKind.PERMISSION:
+        source.suspended_at, source.suspended_until = now, None
+    elif source.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+        source.suspended_at, source.suspended_until = now, now + SUSPENSION
 
 
 def _claim(session: Session, source: Source, now: datetime) -> bool:
@@ -145,6 +199,8 @@ def run_connector(
             return ConnectorRun(key, RunStatus.SKIPPED, UNVERIFIED_MESSAGE)
         if not source.enabled:
             return ConnectorRun(key, RunStatus.SKIPPED, "Fuente desactivada")
+        if (reason := suspension_reason(source, now)) is not None:
+            return ConnectorRun(key, RunStatus.SKIPPED, reason)
         following = next_allowed_run(source, effective_interval(info, interval))
         if following is not None and now < following:
             return ConnectorRun(
@@ -161,6 +217,7 @@ def run_connector(
         result = _only_own_source(connector.fetch(scope or FetchScope()), info)
         report = import_observations(session, result)
         source.last_success_at = now
+        _clear_failures(source)
         session.commit()
     except Exception as exc:  # el fallo de una fuente nunca detiene el resto
         session.rollback()
@@ -174,14 +231,17 @@ def run_connector(
                 "duration_ms": elapsed_ms(started),
                 "result": RunStatus.FAILED.value,
                 "error": message,
+                "error_kind": classify_error(exc).value,
             },
         )
         if source_id is not None:
-            source = session.get(Source, source_id)
-            source.last_error_at = now
-            source.last_error_message = message
-            session.commit()
-        return ConnectorRun(key, RunStatus.FAILED, message)
+            try:
+                _record_failure(session.get(Source, source_id), exc, message, now)
+                session.commit()
+            except SQLAlchemyError as failure:  # la base falla: queda al menos en el log
+                session.rollback()
+                logger.error("No se pudo anotar el error de la fuente", exc_info=failure)
+        return ConnectorRun(key, RunStatus.FAILED, message, error_kind=classify_error(exc))
     logger.info(
         "Fuente consultada",
         extra={"source": key, "duration_ms": elapsed_ms(started), "result": RunStatus.OK.value},

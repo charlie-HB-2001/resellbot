@@ -7,13 +7,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.domain.errors import ErrorKind
+
 CLOCK_SKEW = timedelta(minutes=5)
+PERSISTENCE_MESSAGE = (
+    "No se pudo leer o guardar en la base de datos. No se ha guardado nada; vuelve a intentarlo."
+)
 
 
 class ApplicationError(Exception):
     """Base de los errores esperables."""
+
+    kind = ErrorKind.INVALID_DATA
 
 
 class NotFoundError(ApplicationError):
@@ -26,6 +34,18 @@ class ConflictError(ApplicationError):
 
 class RuleViolation(ApplicationError):
     """Los datos no cumplen una regla de negocio."""
+
+
+def classify_error(exc: BaseException) -> ErrorKind:
+    """Categoría de un error; los propios la declaran en ``kind``."""
+    kind = getattr(exc, "kind", None)
+    if isinstance(kind, ErrorKind):
+        return kind
+    if isinstance(exc, SQLAlchemyError):
+        return ErrorKind.PERSISTENCE
+    if isinstance(exc, ConnectionError | TimeoutError):
+        return ErrorKind.CONNECTION
+    return ErrorKind.UNEXPECTED
 
 
 def get_or_fail[T](session: Session, model: type[T], record_id: int, label: str) -> T:
