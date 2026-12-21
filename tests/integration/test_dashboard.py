@@ -285,8 +285,16 @@ def test_link_opens_the_product_sheet(panel: AppTest, session: Session) -> None:
     session.commit()
     panel.query_params["producto"] = "2"
     panel.run()
+    assert not panel.exception
     assert "Producto" in [t.value for t in panel.title]
     assert "Zeta Dos" in [s.value for s in panel.subheader]
+    # La página se dibuja entera, incluidos los formularios del final.
+    assert "Guardar producto" in [b.label for b in panel.button]
+    # Después se puede elegir otro producto y el enlace lo sigue.
+    panel.selectbox(key="product").set_value(1).run()
+    assert not panel.exception
+    assert "Otra Uno" in [s.value for s in panel.subheader]
+    assert panel.query_params["producto"] == "1"
 
 
 def test_previous_version_can_be_upgraded_from_the_panel(tmp_path: Path, monkeypatch) -> None:
