@@ -49,7 +49,8 @@ def render(page: Page) -> None:
 
 def _product_sheet(page: Page, catalog: list[Product]) -> None:
     by_id = {p.id: p for p in catalog}
-    wanted = st.query_params.get("producto", "")
+    # Al cambiar de página se borra el parámetro: se recuerda aparte el último producto visto.
+    wanted = st.query_params.get("producto") or st.session_state.get("last_product", "")
     if "product" not in st.session_state and wanted.isdigit() and int(wanted) in by_id:
         st.session_state["product"] = int(wanted)
     product = by_id[
@@ -60,7 +61,7 @@ def _product_sheet(page: Page, catalog: list[Product]) -> None:
             key="product",
         )
     ]
-    st.query_params["producto"] = str(product.id)
+    st.query_params["producto"] = st.session_state["last_product"] = str(product.id)
     st.subheader(f"{product.brand} {product.name}")
     st.write(f"Categoría: {label(product.category)}")
     if product.description:

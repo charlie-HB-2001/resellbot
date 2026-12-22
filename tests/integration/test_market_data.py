@@ -6,7 +6,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.application.market_data import (
+    DataOrigin,
+    DataStatus,
     ImportRowRejected,
+    data_status,
     import_observations,
     latest_observation,
     observation_history,
@@ -111,3 +114,28 @@ def test_sizes_are_separate_variants(session: Session) -> None:
     record_observation(session, _obs(size="EU 42"))
     record_observation(session, _obs(size="US 9"))
     assert sorted(session.scalars(select(Variant.size))) == ["EU 42", "US 9"]
+
+
+def test_data_status_tells_apart_demo_manual_and_connector(session: Session) -> None:
+    assert data_status(session) == DataStatus(frozenset(), None)
+    variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+    first, last = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+    for name, kind, success, recorded in (
+        ("Ficticia", "demo", first, last),
+        ("A mano", "marketplace", None, first),
+        ("Automática", "marketplace", first, first),
+    ):
+        session.add(
+            MarketObservation(
+                variant=variant,
+                source=Source(name=name, source_type=kind, last_success_at=success),
+                observed_at=first,
+                price_minor=100,
+                currency="EUR",
+                observation_type="ask",
+                condition="new",
+                recorded_at=recorded,
+            )
+        )
+    session.commit()
+    assert data_status(session) == DataStatus(frozenset(DataOrigin), last)

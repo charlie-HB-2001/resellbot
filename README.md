@@ -70,8 +70,9 @@ streamlit run app/dashboard/streamlit_app.py
 Para probarlo sin datos propios, abre «Producto» y pulsa «Cargar datos de esta
 fuente»: añade productos **ficticios** marcados como DEMO.
 
-Páginas: Resumen, Oportunidades, Producto, Inventario, Operaciones, Lanzamientos, Tarifas,
-Backtesting y Fuentes y sistema.
+Páginas: Inicio (Resumen), Mercado (Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
+Operaciones), Análisis (Backtesting) y Configuración (Tarifas, Fuentes y sistema). La cabecera
+de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
 **Programador** (tareas automáticas y comandos de Telegram; opcional):
 
@@ -139,7 +140,8 @@ modo decide cómo se guardan:
 
 Cada modo solo muestra, modifica y suma sus propios registros. Una compra
 simulada no se convierte en real y no cierra su oportunidad. Las alertas enviadas
-en simulación empiezan por `[SIMULACIÓN]` y el panel muestra esa etiqueta siempre. También
+en simulación empiezan por `[SIMULACIÓN]` y el panel muestra esa etiqueta en
+la cabecera de cada página y en la barra lateral. También
 puedes anotar [decisiones hipotéticas](docs/AUTOMATIZACION.md#6-decisiones-simuladas).
 
 ## Oportunidades

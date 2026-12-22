@@ -5,6 +5,9 @@ Ejecutar desde la raíz del proyecto: ``streamlit run app/dashboard/streamlit_ap
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 import streamlit as st
 from pydantic import ValidationError
 from sqlalchemy import inspect
@@ -13,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 from app.dashboard.access import is_allowed
 from app.dashboard.common import Page
+from app.dashboard.header import show_data_status, show_header
 from app.dashboard.views import (
     backtest,
     drops,
@@ -34,22 +38,77 @@ from app.infrastructure.database.migrate import (
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 from app.infrastructure.logging import configure_logging
 
-PAGES = {
-    "Resumen": overview.render,
-    "Oportunidades": opportunities.render,
-    "Producto": product.render,
-    "Inventario": inventory.render,
-    "Operaciones": operations.render,
-    "Lanzamientos": drops.render,
-    "Tarifas": fees.render,
-    "Backtesting": backtest.render,
-    "Fuentes y sistema": system.render,
+PRODUCT = "Producto"
+# Un azul que se lee sobre la barra lateral clara y la oscura.
+LOGO = """<svg xmlns="http://www.w3.org/2000/svg" width="118" height="32" viewBox="0 0 118 32">
+<text x="0" y="23" font-family="Source Sans Pro, Segoe UI, Helvetica, Arial, sans-serif"
+font-size="24" font-weight="700" fill="#3377f2">ResellBot</text></svg>"""
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    title: str
+    url_path: str
+    purpose: str
+    render: Callable[[Page], None]
+
+
+SECTIONS = {
+    "Inicio": (
+        View("Resumen", "", "Capital, existencias y resultados de un vistazo.", overview.render),
+    ),
+    "Mercado": (
+        View(
+            "Oportunidades",
+            "oportunidades",
+            "Compara productos y decide cuáles merece la pena revisar.",
+            opportunities.render,
+        ),
+        View(
+            PRODUCT,
+            "producto",
+            "Tallas, histórico de precios y entrada de datos.",
+            product.render,
+        ),
+        View(
+            "Lanzamientos",
+            "lanzamientos",
+            "Fechas de salida, con su fuente y su grado de confirmación.",
+            drops.render,
+        ),
+    ),
+    "Cartera": (
+        View(
+            "Inventario",
+            "inventario",
+            "Lo que tienes en stock, cuánto costó y desde cuándo.",
+            inventory.render,
+        ),
+        View(
+            "Operaciones",
+            "operaciones",
+            "Anota y corrige tus compras, ventas y devoluciones.",
+            operations.render,
+        ),
+    ),
+    "Análisis": (
+        View(
+            "Backtesting",
+            "backtesting",
+            "Comprueba cuánto se habrían equivocado las estimaciones.",
+            backtest.render,
+        ),
+    ),
+    "Configuración": (
+        View("Tarifas", "tarifas", "Comisiones de cada marketplace y región.", fees.render),
+        View(
+            "Fuentes y sistema",
+            "sistema",
+            "Tareas, fuentes de datos, errores y límites de capital.",
+            system.render,
+        ),
+    ),
 }
-# Fija en pantalla aunque se desplace la página.
-SIMULATION_BADGE = """
-<div style="position:fixed;bottom:16px;right:16px;z-index:1000;background:#fbb315;color:#191919;
-font-weight:700;padding:6px 14px;border-radius:6px;letter-spacing:.05em">SIMULACIÓN</div>
-"""
 
 
 @st.cache_resource
@@ -77,17 +136,6 @@ def _stop_if_outdated(session: Session, database_url: str) -> None:
     st.stop()
 
 
-def _show_mode(simulation: bool) -> None:
-    if simulation:
-        st.html(SIMULATION_BADGE)
-        st.warning(
-            "**SIMULACIÓN**: lo que registres se guarda como simulado, aparte de lo real. "
-            "Para registrar operaciones reales, pon SIMULATION_MODE=false y reinicia."
-        )
-    else:
-        st.info("Modo real: registras compras y ventas tuyas. ResellBot nunca compra ni vende.")
-
-
 def _show_invalid_settings(exc: ValidationError) -> None:
     st.error("La configuración no es válida. Corrígela en .env y reinicia el panel.")
     for error in exc.errors(include_input=False, include_url=False, include_context=False):
@@ -102,26 +150,39 @@ def main() -> None:
         _show_invalid_settings(exc)
         return
     configure_logging(settings)
-    title = "[SIMULACIÓN] ResellBot" if settings.simulation_mode else "ResellBot"
-    st.set_page_config(page_title=title, layout="wide")
+    prefix = "[SIMULACIÓN] " if settings.simulation_mode else ""
+    st.set_page_config(page_title=f"{prefix}ResellBot", layout="wide")
+    views = {view.title: (section, view) for section, group in SECTIONS.items() for view in group}
+    pages = {
+        title: st.Page(view.render, title=title, url_path=view.url_path, default=not view.url_path)
+        for title, (_, view) in views.items()
+    }
+    menu = {section: [pages[v.title] for v in group] for section, group in SECTIONS.items()}
     if not is_allowed(settings):
+        # Registra las direcciones para que, tras la contraseña, se abra la página pedida.
+        st.navigation(menu, position="hidden")
         return
-    # Un enlace de Telegram (?producto=3) abre directamente la ficha.
-    if "page" not in st.session_state and "producto" in st.query_params:
-        st.session_state["page"] = "Producto"
-    st.sidebar.title("ResellBot")
-    chosen = st.sidebar.radio("Página", list(PAGES), key="page")
+    st.logo(LOGO, size="large")
+    chosen = st.navigation(menu, expanded=True)
+    # Un enlace de Telegram (/?producto=3) abre directamente la ficha, solo al entrar.
+    linked = st.query_params.get("producto")
+    if not st.session_state.get("entered"):
+        st.session_state["entered"] = True
+        if linked and chosen is not pages[PRODUCT]:
+            st.switch_page(pages[PRODUCT], query_params={"producto": linked})
+    section, view = views[chosen.title]
+    st.set_page_config(page_title=f"{prefix}{view.title} · ResellBot")
     if settings.simulation_mode:
         st.sidebar.warning("**SIMULACIÓN**")
-    st.title(chosen)
-    _show_mode(settings.simulation_mode)
+    status = show_header(section, view.title, view.purpose, simulation=settings.simulation_mode)
     sessions = _session_factory(settings.database_url)
     with sessions() as session:
         _stop_if_outdated(session, settings.database_url)
+        show_data_status(status, session, settings.timezone)
         notice = st.empty()
         if flash := st.session_state.pop("flash", None):
             notice.success(flash)
-        PAGES[chosen](Page(session, settings, sessions))
+        view.render(Page(session, settings, sessions))
 
 
 main()
