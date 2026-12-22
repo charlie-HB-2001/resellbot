@@ -9,10 +9,12 @@ from app.application.market_data import (
     DataOrigin,
     DataStatus,
     ImportRowRejected,
+    PriceAges,
     data_status,
     import_observations,
     latest_observation,
     observation_history,
+    price_ages,
     record_observation,
 )
 from app.domain.models import Condition, ObservationInput, ObservationType
@@ -139,3 +141,25 @@ def test_data_status_tells_apart_demo_manual_and_connector(session: Session) -> 
         )
     session.commit()
     assert data_status(session) == DataStatus(frozenset(DataOrigin), last)
+
+
+def test_price_ages_count_demo_prices_apart(session: Session) -> None:
+    since = datetime(2026, 1, 10, tzinfo=UTC)
+    assert price_ages(session, since) == PriceAges(0, 0, 0)
+    variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+    own = Source(name="A mano", source_type="manual_import")
+    demo = Source(name="Ficticia", source_type="demo")
+    for source, day in ((own, 9), (own, 10), (own, 11), (demo, 9), (demo, 11)):
+        session.add(
+            MarketObservation(
+                variant=variant,
+                source=source,
+                observed_at=datetime(2026, 1, day, tzinfo=UTC),
+                price_minor=100,
+                currency="EUR",
+                observation_type="ask",
+                condition="new",
+            )
+        )
+    session.commit()
+    assert price_ages(session, since) == PriceAges(recent=2, older=1, demo=2)

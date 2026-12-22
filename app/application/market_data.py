@@ -341,3 +341,31 @@ def data_status(session: Session) -> DataStatus:
     return DataStatus(
         frozenset(origins), max((r for _, _, r in rows if r is not None), default=None)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PriceAges:
+    """Cuántos precios reales son recientes y cuántos antiguos. Los DEMO, aparte."""
+
+    recent: int
+    older: int
+    demo: int
+
+
+def price_ages(session: Session, since: datetime) -> PriceAges:
+    is_demo = Source.source_type == SourceType.DEMO.value
+    is_recent = MarketObservation.observed_at >= since
+    counts = {
+        (demo, recent): count
+        for demo, recent, count in session.execute(
+            select(is_demo, is_recent, func.count())
+            .select_from(MarketObservation)
+            .join(Source, MarketObservation.source_id == Source.id)
+            .group_by(is_demo, is_recent)
+        )
+    }
+    return PriceAges(
+        recent=counts.get((False, True), 0),
+        older=counts.get((False, False), 0),
+        demo=counts.get((True, True), 0) + counts.get((True, False), 0),
+    )
