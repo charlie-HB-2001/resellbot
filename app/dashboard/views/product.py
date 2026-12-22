@@ -16,7 +16,7 @@ from app.application.market_data import (
     list_observations,
 )
 from app.config import Settings
-from app.dashboard.common import Page, load_variants, submit, texts, variant_select
+from app.dashboard.common import Page, form_expander, load_variants, submit, texts, variant_select
 from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
 from app.domain.models import Category, Condition, ObservationType, SourceType
 from app.domain.money import CURRENCY_EXPONENTS, Money
@@ -195,7 +195,7 @@ def _price_chart(page: Page, observations: list[MarketObservation], currency: st
 
 
 def _data_entry(session: Session, settings: Settings, catalog: list[Product]) -> None:
-    with st.expander("Añadir un producto"), st.form("product_form"):
+    with form_expander("Añadir un producto", "product_expander"), st.form("product_form"):
         brand = st.text_input("Marca", key="product_brand")
         name = st.text_input("Nombre", key="product_name")
         category = st.selectbox(

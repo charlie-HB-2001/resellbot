@@ -5,7 +5,7 @@ from __future__ import annotations
 import streamlit as st
 
 from app.application import drops, products
-from app.dashboard.common import Page, submit, texts
+from app.dashboard.common import Page, form_expander, submit, texts
 from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
 from app.domain.models import ReleaseStatus, SourceType
 
@@ -34,7 +34,7 @@ def render(page: Page) -> None:
     else:
         st.info("No hay lanzamientos.")
 
-    with st.expander("Añadir una fuente"), st.form("source"):
+    with form_expander("Añadir una fuente", "source_expander"), st.form("source"):
         name = st.text_input("Nombre", key="source_name")
         kind = st.selectbox(
             "Tipo",
@@ -55,7 +55,7 @@ def render(page: Page) -> None:
     if not catalog or not sources:
         st.info("Para añadir un lanzamiento hacen falta un producto y una fuente.")
         return
-    with st.expander("Añadir un lanzamiento"), st.form("drop"):
+    with form_expander("Añadir un lanzamiento", "drop_expander"), st.form("drop"):
         product_id = st.selectbox(
             "Producto",
             list(catalog),

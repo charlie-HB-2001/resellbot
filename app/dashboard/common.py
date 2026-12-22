@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from uuid import uuid4
 
 import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
+from streamlit.delta_generator import DeltaGenerator
+from streamlit.navigation.page import StreamlitPage
 
 from app.application import opportunities, products
 from app.application.errors import PERSISTENCE_MESSAGE, ApplicationError
@@ -32,6 +34,7 @@ class Page:
     session: Session
     settings: Settings
     sessions: sessionmaker[Session]
+    pages: Mapping[str, StreamlitPage]
 
     def services(self) -> TaskServices:
         return TaskServices(self.settings, build_notifier(self.settings), build_connectors())
@@ -62,6 +65,20 @@ def submit(session: Session, action: Callable[[], str], form: str | None = None)
         st.session_state.pop(f"idempotency_{form}", None)
     st.session_state["flash"] = message
     st.rerun()
+
+
+def open_form(page: Page, title: str, form: str | None = None, hint: str | None = None) -> None:
+    """Lleva a otra página con su formulario ``form`` ya desplegado."""
+    if form is not None:
+        st.session_state[form] = True
+    if hint is not None:
+        st.session_state["hint"] = hint
+    st.switch_page(page.pages[title])
+
+
+def form_expander(title: str, key: str) -> DeltaGenerator:
+    """Desplegable que ``open_form`` puede abrir desde otra página."""
+    return st.expander(title, key=key, on_change="rerun")
 
 
 def idempotency_key(form: str) -> str:

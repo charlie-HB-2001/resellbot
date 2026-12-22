@@ -10,7 +10,15 @@ from sqlalchemy.orm import Session
 
 from app.application import history, inventory, opportunities, products, results
 from app.config import Settings
-from app.dashboard.common import Page, idempotency_key, load_variants, submit, texts, variant_select
+from app.dashboard.common import (
+    Page,
+    form_expander,
+    idempotency_key,
+    load_variants,
+    submit,
+    texts,
+    variant_select,
+)
 from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
 from app.domain.models import ChangeKind, PurchaseStatus, RecordType, SaleStatus
 from app.infrastructure.database.models import InventoryLot, Purchase, Sale
@@ -224,7 +232,7 @@ def _purchase_form(session: Session, settings: Settings) -> None:
     variants = load_variants(session)
     if not variants:
         return
-    with st.expander("Registrar una compra"), st.form("purchase"):
+    with form_expander("Registrar una compra", "purchase_expander"), st.form("purchase"):
         st.caption("Solo anota una compra que ya has hecho tú. ResellBot no compra.")
         variant_id = variant_select(variants, "purchase_variant")
         left, right = st.columns(2)
