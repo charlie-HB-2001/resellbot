@@ -48,8 +48,21 @@ def _click(panel: AppTest, text: str) -> None:
 
 
 def _go(panel: AppTest, page: str) -> None:
-    panel.sidebar.radio(key="page").set_value(page).run()
+    # AppTest.switch_page() solo admite páginas en archivos; las del panel son funciones.
+    registered = panel._registered_pages.items()
+    panel._page_hash = next(key for key, info in registered if info["page_name"] == page)
+    panel.run()
+    assert [t.value for t in panel.title] == [page]
     assert not panel.exception
+
+
+def _header(panel: AppTest) -> list[str]:
+    return [m.value for m in panel.main.markdown if "-badge[" in m.value]
+
+
+def test_menu_has_every_page(panel: AppTest) -> None:
+    panel.run()
+    assert {info["page_name"] for info in panel._registered_pages.values()} == set(PAGES)
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -63,7 +76,11 @@ def test_every_page_opens_without_data(panel: AppTest, page: str) -> None:
 def test_empty_panel_shows_simulation_mode(panel: AppTest) -> None:
     panel.run()
     assert not panel.exception
-    assert "**SIMULACIÓN**" in panel.main.warning[0].value
+    assert _header(panel) == [
+        ":yellow-badge[:material/science: **SIMULACIÓN**]",
+        ":gray-badge[SIN DATOS]",
+    ]
+    assert "Precios: sin actualizar" in [c.value for c in panel.caption]
 
 
 def test_new_database_is_created(tmp_path: Path, monkeypatch) -> None:
@@ -134,7 +151,8 @@ def test_real_purchase_closes_the_opportunity(
 ) -> None:
     monkeypatch.setenv("SIMULATION_MODE", "false")
     panel.run()
-    assert "Modo real" in panel.info[0].value
+    assert ":blue-badge[MODO REAL]" in _header(panel) and not panel.sidebar.warning
+    assert any("nunca compra ni vende" in c.value for c in panel.caption)
     _go(panel, "Producto")
     _click(panel, "Cargar datos de esta fuente")
     _go(panel, "Oportunidades")
@@ -297,6 +315,26 @@ def test_link_opens_the_product_sheet(panel: AppTest, session: Session) -> None:
     assert panel.query_params["producto"] == "1"
 
 
+def test_last_product_is_remembered_between_pages(panel: AppTest, session: Session) -> None:
+    session.add_all([Product(brand="Otra", name="Uno"), Product(brand="Zeta", name="Dos")])
+    session.commit()
+    panel.query_params["producto"] = "2"
+    panel.run()
+    _go(panel, "Inventario")
+    panel.query_params.clear()  # es lo que hace el navegador al cambiar de página
+    _go(panel, "Producto")
+    assert "Zeta Dos" in [s.value for s in panel.subheader]
+
+
+def test_header_names_the_origin_of_the_data(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Producto")
+    _click(panel, "Cargar datos de esta fuente")
+    _go(panel, "Resumen")
+    assert ":yellow-badge[DEMO]" in _header(panel)
+    assert any(c.value.startswith("Último precio guardado: ") for c in panel.caption)
+
+
 def test_previous_version_can_be_upgraded_from_the_panel(tmp_path: Path, monkeypatch) -> None:
     url = f"sqlite:///{tmp_path / 'antigua.db'}"
     config = Config(str(SCRIPT.parents[2] / "alembic.ini"))
@@ -313,13 +351,13 @@ def test_password_protects_every_page(panel: AppTest, monkeypatch: pytest.Monkey
     monkeypatch.setenv("DASHBOARD_PASSWORD", "una-clave-larga")
     monkeypatch.setattr(access, "FAILURE_DELAY_SECONDS", 0)
     panel.run()
-    assert not panel.exception and not panel.sidebar.radio and not panel.metric
+    assert not panel.exception and not panel.title and not panel.metric
     panel.text_input(key="password").input("otra")
     next(b for b in panel.button if b.label == "Entrar").click().run()
-    assert "incorrecta" in panel.error[0].value and not panel.sidebar.radio
+    assert "incorrecta" in panel.error[0].value and not panel.title
     panel.text_input(key="password").input("una-clave-larga")
     _click(panel, "Entrar")
-    assert panel.sidebar.radio(key="page").value == "Resumen"
+    assert [t.value for t in panel.title] == ["Resumen"]
 
 
 def test_exposed_panel_warns_and_hides_real_data(
@@ -332,7 +370,7 @@ def test_exposed_panel_warns_and_hides_real_data(
     get_settings.cache_clear()
     panel.run()
     assert "DASHBOARD_PASSWORD" in panel.error[0].value
-    assert not panel.metric and not panel.sidebar.radio
+    assert not panel.metric and not panel.title
 
 
 @pytest.mark.parametrize(

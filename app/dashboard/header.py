@@ -1,0 +1,50 @@
+"""Cabecera común: qué página es, en qué modo se trabaja y de dónde salen los datos."""
+
+from __future__ import annotations
+
+from zoneinfo import ZoneInfo
+
+import streamlit as st
+from sqlalchemy.orm import Session
+from streamlit.delta_generator import DeltaGenerator
+
+from app.application.market_data import DataOrigin, data_status
+from app.dashboard.formatting import local_time
+
+ORIGINS = (
+    (DataOrigin.DEMO, "DEMO", "yellow", "Datos ficticios de demostración"),
+    (DataOrigin.MANUAL, "MANUAL/CSV", "gray", "Precios escritos a mano o importados de un CSV"),
+    (DataOrigin.CONNECTOR, "CONECTOR", "blue", "Precios consultados por un conector"),
+)
+
+
+def show_header(section: str, title: str, purpose: str, *, simulation: bool) -> DeltaGenerator:
+    """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada."""
+    st.caption(f"ResellBot · {section}")
+    st.title(title)
+    st.write(purpose)
+    status = st.container(horizontal=True, vertical_alignment="center")
+    if simulation:
+        status.badge("**SIMULACIÓN**", icon=":material/science:", color="yellow")
+        st.caption(
+            "Lo que registres se guarda como simulado, aparte de lo real. Para registrar "
+            "operaciones reales, pon SIMULATION_MODE=false y reinicia."
+        )
+    else:
+        status.badge("MODO REAL", color="blue")
+        st.caption("Anotas a mano tus compras y ventas. ResellBot nunca compra ni vende.")
+    return status
+
+
+def show_data_status(row: DeltaGenerator, session: Session, timezone: ZoneInfo) -> None:
+    status = data_status(session)
+    if not status.origins:
+        row.badge("SIN DATOS", color="gray", help="Todavía no hay ningún precio guardado")
+        row.caption("Precios: sin actualizar", width="content")
+        return
+    for origin, text, color, explanation in ORIGINS:
+        if origin in status.origins:
+            row.badge(text, color=color, help=explanation)
+    last = status.last_recorded_at
+    when = local_time(last, timezone) if last else "Desconocido"
+    row.caption(f"Último precio guardado: {when}", width="content")
