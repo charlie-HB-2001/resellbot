@@ -11,6 +11,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
@@ -306,4 +307,37 @@ def list_observations(session: Session, variant_id: int) -> list[MarketObservati
             .where(MarketObservation.variant_id == variant_id)
             .order_by(MarketObservation.observed_at.desc(), MarketObservation.id.desc())
         )
+    )
+
+
+class DataOrigin(StrEnum):
+    DEMO = "demo"
+    MANUAL = "manual"
+    CONNECTOR = "connector"
+
+
+@dataclass(frozen=True, slots=True)
+class DataStatus:
+    """De dónde salen los precios guardados y cuándo se guardó el último."""
+
+    origins: frozenset[DataOrigin]
+    last_recorded_at: datetime | None
+
+
+def data_status(session: Session) -> DataStatus:
+    rows = session.execute(
+        select(Source.source_type, Source.last_success_at, func.max(MarketObservation.recorded_at))
+        .join(MarketObservation, MarketObservation.source_id == Source.id)
+        .group_by(Source.id)
+    ).all()
+    origins = set()
+    for source_type, last_success_at, _ in rows:
+        if source_type == SourceType.DEMO.value:
+            origins.add(DataOrigin.DEMO)
+        elif last_success_at is not None:  # solo lo anota la ejecución de un conector
+            origins.add(DataOrigin.CONNECTOR)
+        else:
+            origins.add(DataOrigin.MANUAL)
+    return DataStatus(
+        frozenset(origins), max((r for _, _, r in rows if r is not None), default=None)
     )
