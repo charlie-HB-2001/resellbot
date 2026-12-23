@@ -187,6 +187,8 @@ nunca generan alertas.
 - Al marcar una compra como recibida se crean sus lotes. El coste total (precio,
   envío, impuestos y otros) se reparte por unidad sin perder céntimos; si no es
   exacto, se crean dos lotes que difieren en un céntimo.
+- «Inventario» muestra el coste del stock por moneda y por antigüedad, con filtros, orden y
+  descarga en CSV de lo filtrado. Los tramos de antigüedad no aconsejan rebajar ni vender.
 - Un anuncio no descuenta existencias; una venta sí. Cancelar una venta pendiente
   las devuelve.
 - El beneficio realizado solo cuenta ventas **completadas y liquidadas**. Las

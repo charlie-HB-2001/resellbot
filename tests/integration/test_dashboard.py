@@ -1,3 +1,4 @@
+import csv
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -793,3 +794,158 @@ def test_status_can_be_changed_and_recovered(panel: AppTest, session: Session) -
     session.refresh(beta)
     assert beta.status == "watch"
     assert not inventory.list_purchases(session, simulation=True)
+
+
+def _add_lot(session: Session, size: str, days: int, quantity: int, price: int, **values) -> int:
+    variant = Variant(product=Product(brand=f"Marca {size[-2:]}", name="Modelo"), size=size)
+    session.add(variant)
+    session.flush()
+    purchase = inventory.create_purchase(
+        session,
+        variant_id=variant.id,
+        quantity=quantity,
+        unit_purchase_price_minor=price,
+        purchase_at=datetime.now(UTC) - timedelta(days=days),
+        status=PurchaseStatus.RECEIVED,
+        simulation=True,
+        **values,
+    )
+    session.flush()
+    return purchase.lots[0].id
+
+
+def _lots(panel: AppTest):
+    return next(t.value for t in panel.dataframe if "Lote" in t.value)
+
+
+@pytest.fixture
+def stock(session: Session) -> dict[str, int]:
+    lots = {
+        "nuevo": _add_lot(session, "EU 40", 30, 1, 9000),
+        "viejo": _add_lot(session, "EU 41", 91, 5, 2000),
+        "dolares": _add_lot(session, "EU 42", 60, 2, 3000, currency="USD"),
+    }
+    for quantity, status in ((3, SaleStatus.LISTED), (1, SaleStatus.SOLD_PENDING)):
+        inventory.create_sale(
+            session,
+            inventory_lot_id=lots["viejo"],
+            quantity=quantity,
+            gross_sale_minor=9000,
+            status=status,
+            simulation=True,
+        )
+    session.commit()
+    return lots
+
+
+def test_inventory_matches_the_service_and_keeps_currencies_apart(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    panel.run()
+    _go(panel, "Inventario")
+    metrics = [(m.label, m.value) for m in panel.metric]
+    eur, usd = inventory.inventory_summary(session, simulation=True)
+    assert (eur.units_in_stock, eur.stock_cost_minor) == (5, 17000)
+    assert metrics == [
+        ("Unidades en stock", "5"),
+        ("Coste del stock", "170.00 EUR"),
+        ("Coste con más de 90 días", "80.00 EUR"),
+        ("Unidades sin anunciar", "2"),
+        ("Ventas sin liquidar", "1"),
+        ("Unidades en stock", str(usd.units_in_stock)),
+        ("Coste del stock", "60.00 USD"),
+        ("Coste con más de 90 días", "0.00 USD"),
+        ("Unidades sin anunciar", "2"),
+        ("Ventas sin liquidar", "0"),
+    ]
+    ages = panel.dataframe[0].value
+    assert list(ages["Unidades"]) == [1, 2, 0, 4]
+    assert list(ages["Coste (EUR)"]) == ["90.00 EUR", "0.00 EUR", "0.00 EUR", "80.00 EUR"]
+    assert list(ages["Coste (USD)"]) == ["0.00 USD", "60.00 USD", "0.00 USD", "0.00 USD"]
+
+
+def test_inventory_is_sorted_and_filtered_without_changing_it(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    before = inventory.inventory_summary(session, simulation=True)
+    panel.run()
+    _go(panel, "Inventario")
+    new, old, usd = stock["nuevo"], stock["viejo"], stock["dolares"]
+    assert list(_lots(panel)["Lote"]) == [old, usd, new]
+    order = panel.selectbox(key="lot_order")
+    order.set_value("Mayor coste por unidad").run()
+    assert list(_lots(panel)["Lote"]) == [new, old, usd]  # cada moneda, por separado
+    order.set_value("Más unidades disponibles").run()
+    assert list(_lots(panel)["Lote"]) == [old, usd, new]
+
+    panel.selectbox(key="lot_state").set_value("Con unidades anunciadas").run()
+    assert list(_lots(panel)["Lote"]) == [old]
+    panel.multiselect(key="lot_age").select("0–30 días").run()
+    assert "Ningún lote cumple los filtros." in _texts(panel)
+    _click(panel, "Limpiar filtros")
+    panel.multiselect(key="lot_size").select("EU 42").run()
+    assert list(_lots(panel)["Lote"]) == [usd]
+    assert "Se muestran 1 de 3 lotes. Unidades: 2. Coste: 60.00 USD." in _texts(panel)
+    session.expire_all()
+    assert inventory.inventory_summary(session, simulation=True) == before
+
+
+def _open_lot(panel: AppTest, stock: dict[str, int]) -> None:
+    panel.run()
+    _go(panel, "Inventario")
+    key = f"lots_{stock['viejo']}_{stock['dolares']}_{stock['nuevo']}"
+    panel.session_state[key] = {"selection": {"rows": [0], "columns": [], "cells": []}}
+    panel.run()
+    assert not panel.exception
+
+
+def test_lot_detail_tells_listed_from_sold_and_opens_the_operation(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    _open_lot(panel, stock)
+    metrics = {m.label: m.value for m in panel.metric}
+    assert (metrics["Disponibles"], metrics["De ellas, sin anunciar"]) == ("4", "1")
+    assert (metrics["Anunciadas (sin vender)"], metrics["Vendidas"]) == ("3", "1")
+    _click(panel, "Registrar anuncio o venta")
+    assert [t.value for t in panel.title] == ["Operaciones"]
+    assert panel.session_state["operations_tabs"] == "Ventas"
+    assert panel.selectbox(key="sale_lot").value == stock["viejo"]
+    assert [e.label for e in panel.expander if e.proto.expanded] == [
+        "Registrar un anuncio o una venta"
+    ]
+
+    _open_lot(panel, stock)
+    _click(panel, "Actualizar la venta 1")
+    assert panel.selectbox(key="move_sale").value == 1
+
+    _open_lot(panel, stock)
+    _click(panel, "Ver ficha del producto")
+    assert "Marca 41 Modelo" in [s.value for s in panel.subheader]
+
+
+def test_inventory_export_has_only_the_filtered_lots(
+    panel: AppTest, stock: dict[str, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = []
+    monkeypatch.setattr(
+        "streamlit.download_button", lambda _label, data, name, *_a, **_k: files.append(data)
+    )
+    panel.run()
+    _go(panel, "Inventario")
+    panel.multiselect(key="lot_size").select("EU 42").run()
+    header, *rows = csv.DictReader(files[-1].decode("utf-8-sig").splitlines()).reader
+    (row,) = [dict(zip(header, values, strict=True)) for values in rows]
+    assert (row["disponibles"], row["coste_del_lote"], row["moneda"]) == ("2", "60.00", "USD")
+    assert row["modo"] == "SIMULADA"
+
+
+def test_empty_inventory_leads_to_what_is_missing(panel: AppTest, session: Session) -> None:
+    panel.run()
+    _go(panel, "Inventario")
+    _click(panel, "Ir a Producto")
+    assert [t.value for t in panel.title] == ["Producto"]
+    session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
+    session.commit()
+    _go(panel, "Inventario")
+    _click(panel, "Registrar compra")
+    assert [e.label for e in panel.expander if e.proto.expanded] == ["Registrar una compra"]
