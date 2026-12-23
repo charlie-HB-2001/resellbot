@@ -77,6 +77,10 @@ de cada una indica el modo, el origen de los precios y cuándo se guardó el úl
 «Resumen» separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 
+«Oportunidades» filtra y ordena los cálculos guardados. Al marcar una fila se abre su detalle: costes,
+escenarios, puntuación, riesgos y los precios que se usaron. Las decisiones hipotéticas no registran
+compras.
+
 **Programador** (tareas automáticas y comandos de Telegram; opcional):
 
 ```bash

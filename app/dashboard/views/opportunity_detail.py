@@ -1,0 +1,357 @@
+"""Detalle de una oportunidad: solo muestra lo que se guardó al calcularla."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any
+
+import altair as alt
+import streamlit as st
+
+from app.application import decisions, opportunities
+from app.application.alerts import is_web_url
+from app.dashboard.common import Page, recommendation_text, submit
+from app.dashboard.formatting import label, local_time, money
+from app.domain.models import HypotheticalDecision, OpportunityStatus, Recommendation
+from app.domain.money import Money
+from app.domain.pricing import PriceBasis
+from app.domain.profitability import Scenario
+from app.domain.scoring import percent
+from app.infrastructure.database.models import MarketObservation, Opportunity
+
+# Azul para lo que sirve de guía y gris para lo que no debe usarse al decidir.
+CHART_COLORS = {
+    "light": {"main": "#2563eb", "muted": "#9ca3af", "text": "#111827"},
+    "dark": {"main": "#3377f2", "muted": "#6b7280", "text": "#f3f4f6"},
+}
+CHART_LABELS = {
+    Scenario.CONSERVATIVE: "Conservador",
+    Scenario.BASE: "Base",
+    Scenario.OPTIMISTIC: "Optimista (no usar)",
+}
+STATUS_ACTIONS = {
+    OpportunityStatus.WATCH: (
+        ("Marcar para revisar", OpportunityStatus.REVIEW),
+        ("Descartar", OpportunityStatus.DISMISSED),
+    ),
+    OpportunityStatus.REVIEW: (
+        ("Pasar a seguimiento", OpportunityStatus.WATCH),
+        ("Descartar", OpportunityStatus.DISMISSED),
+    ),
+    OpportunityStatus.DISMISSED: (("Recuperar en seguimiento", OpportunityStatus.WATCH),),
+}
+
+
+def show_detail(page: Page, opportunity: Opportunity, now: datetime) -> None:
+    inputs = json.loads(opportunity.calculation_inputs or "{}")
+    analysis = opportunity.analysis
+    _heading(page, opportunity, inputs)
+    if analysis is None:
+        st.info("Cálculo de una fórmula anterior. Vuelve a calcularlo para ver los escenarios.")
+    else:
+        for reason in analysis["reasons"]:
+            st.markdown(f"- {reason}")
+        if warnings := opportunities.data_warnings(opportunity, now):
+            st.warning(" ".join(warnings))
+        _figures(opportunity, analysis)
+        if any(s["profit_minor"] is not None for s in analysis["scenarios"].values()):
+            _scenarios(analysis["scenarios"], opportunity.currency)
+    costs, score, prices, risks, explanation = st.tabs(
+        ["Costes", "Puntuación", "Precios usados", "Riesgos", "Explicación completa"]
+    )
+    with costs:
+        _costs(page, opportunity, inputs)
+    with score:
+        _score(opportunity, analysis)
+    with prices:
+        _prices(page, opportunity, now)
+    with risks:
+        _risks(analysis)
+    with explanation:
+        st.text(opportunity.explanation or "Sin explicación guardada")
+    _actions(page, opportunity)
+
+
+def _heading(page: Page, opportunity: Opportunity, inputs: dict[str, Any]) -> None:
+    variant = opportunity.variant
+    st.subheader(f"{variant.product.brand} {variant.product.name}")
+    row = st.container(horizontal=True)
+    to_review = opportunity.recommendation == Recommendation.REVIEW
+    row.badge(
+        f"Resultado: {recommendation_text(opportunity)}", color="blue" if to_review else "gray"
+    )
+    row.badge(f"Estado: {label(opportunity.status)}", color="gray")
+    if opportunity.uses_demo_data:
+        row.badge("DATOS FICTICIOS", icon=":material/science:", color="yellow")
+    facts = {
+        "Talla": variant.size,
+        "SKU": variant.sku or "Desconocido",
+        "Condición": label(inputs.get("condition")),
+        "Región": inputs.get("region") or "Sin indicar",
+        "Calculada": local_time(opportunity.calculated_at, page.settings.timezone),
+    }
+    st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
+
+
+def _figures(opportunity: Opportunity, analysis: dict[str, Any]) -> None:
+    scenarios, price = analysis["scenarios"], analysis["price"]
+    if not scenarios:
+        return
+    currency = opportunity.currency
+    roi = opportunity.estimated_roi_basis_points
+    # En fila y sin ancho fijo: si no caben, bajan de línea en vez de cortar el importe.
+    row = st.container(horizontal=True, gap="medium")
+    row.metric(
+        "Beneficio estimado, conservador",
+        money(scenarios[Scenario.CONSERVATIVE]["profit_minor"], currency),
+        width="content",
+    )
+    row.metric(
+        "Beneficio estimado, base",
+        money(scenarios[Scenario.BASE]["profit_minor"], currency),
+        width="content",
+    )
+    row.metric(
+        "ROI estimado, base", "No calculable" if roi is None else percent(roi), width="content"
+    )
+    row.metric(
+        "Puntuación",
+        "Sin puntuar" if opportunity.score is None else f"{opportunity.score}/100",
+        help="Ordena oportunidades según los datos. No es una probabilidad de éxito.",
+        width="content",
+    )
+    row.metric("Ventas comparables", opportunities.comparable_sales(opportunity), width="content")
+    if price["basis"] == PriceBasis.ASKING_PRICES:
+        st.caption(
+            "Sin ventas completadas: el precio de referencia sale del anuncio más barato, "
+            "que es un precio pedido y no una venta."
+        )
+    elif price["q1_minor"] is not None:
+        st.caption(
+            f"La mitad central de las ventas va de {money(price['q1_minor'], currency)} "
+            f"a {money(price['q3_minor'], currency)}."
+        )
+
+
+def _scenarios(scenarios: dict[str, Any], currency: str) -> None:
+    st.markdown("**Beneficio estimado según el escenario**")
+    theme = CHART_COLORS["dark" if st.context.theme.type == "dark" else "light"]
+    rows = [
+        {
+            "Escenario": text,
+            "Beneficio": float(Money(scenarios[name]["profit_minor"], currency).to_decimal()),
+            "Texto": money(scenarios[name]["profit_minor"], currency),
+        }
+        for name, text in CHART_LABELS.items()
+    ]
+    amounts = [0.0, *(row["Beneficio"] for row in rows)]
+    margin = (max(amounts) - min(amounts) or 1.0) * 0.6  # sitio para el importe
+    domain = [min(amounts) - margin if min(amounts) < 0 else 0, max(amounts) + margin]
+    base = alt.Chart(alt.Data(values=rows)).encode(
+        y=alt.Y(
+            "Escenario:N",
+            sort=[row["Escenario"] for row in rows],
+            title=None,
+            axis=alt.Axis(ticks=False, domain=False, labelLimit=0),
+        ),
+        x=alt.X("Beneficio:Q", title=None, axis=None, scale=alt.Scale(domain=domain, nice=False)),
+        tooltip=[alt.Tooltip("Texto:N", title="Beneficio estimado")],
+    )
+    bars = base.mark_bar(size=18, cornerRadiusEnd=4).encode(
+        color=alt.condition(
+            f"datum.Escenario == '{CHART_LABELS[Scenario.OPTIMISTIC]}'",
+            alt.value(theme["muted"]),
+            alt.value(theme["main"]),
+        )
+    )
+    gains = base.transform_filter("datum.Beneficio >= 0").mark_text(
+        align="left", dx=6, color=theme["text"], fontSize=13
+    )
+    losses = base.transform_filter("datum.Beneficio < 0").mark_text(
+        align="right", dx=-6, color=theme["text"], fontSize=13
+    )
+    chart = bars + gains.encode(text="Texto:N") + losses.encode(text="Texto:N")
+    st.altair_chart(chart.properties(height=150))
+    st.dataframe(
+        [
+            {
+                "Escenario": opportunities.SCENARIO_LABELS[name],
+                "Precio de venta": money(scenarios[name]["sale_price_minor"], currency),
+                "Beneficio": money(scenarios[name]["profit_minor"], currency),
+                "ROI": "No calculable"
+                if scenarios[name]["roi_basis_points"] is None
+                else percent(scenarios[name]["roi_basis_points"]),
+            }
+            for name in (Scenario.CONSERVATIVE, Scenario.BASE, Scenario.OPTIMISTIC)
+        ],
+        hide_index=True,
+    )
+
+
+def _costs(page: Page, opportunity: Opportunity, inputs: dict[str, Any]) -> None:
+    currency = opportunity.currency
+    buying = inputs.get("acquisition", {})
+    left, right = st.columns(2, gap="medium")
+    with left:
+        st.markdown("**Al comprar**")
+        _amounts(
+            {
+                "Precio de compra": buying.get("unit_price_minor"),
+                "Envío de entrada": buying.get("inbound_shipping_minor"),
+                "Impuestos": buying.get("taxes_minor"),
+                "Otros costes": buying.get("other_costs_minor"),
+                "Coste total": opportunity.estimated_acquisition_cost_minor,
+            },
+            currency,
+        )
+    with right:
+        st.markdown("**Al vender, en el escenario base**")
+        _amounts(
+            {
+                "Comisión": opportunity.estimated_fees_minor,
+                "Envío de salida": opportunity.estimated_shipping_minor,
+                "Otros costes": opportunity.estimated_other_costs_minor,
+                "Reserva para devoluciones": opportunity.estimated_return_reserve_minor,
+            },
+            currency,
+        )
+    fee = inputs.get("fee")
+    if fee is None:
+        return
+    origin = f"tarifa de {fee['marketplace']} ({fee['region']})" if fee["marketplace"] else "a mano"
+    checked = (
+        local_time(datetime.fromisoformat(fee["verified_at"]), page.settings.timezone)
+        if fee["verified_at"]
+        else "sin verificar"
+    )
+    st.text(f"Comisión: {origin}. Comprobada: {checked}.")
+
+
+def _amounts(rows: dict[str, int | None], currency: str) -> None:
+    st.dataframe(
+        [{"Concepto": name, "Importe": money(value, currency)} for name, value in rows.items()],
+        hide_index=True,
+    )
+
+
+def _score(opportunity: Opportunity, analysis: dict[str, Any] | None) -> None:
+    if analysis is None or opportunity.score is None:
+        st.write("Sin puntuación: faltan datos para calcularla.")
+        return
+    st.dataframe(
+        [
+            {
+                "Componente": c["name"],
+                "Puntos": f"{c['points']}/{c['max_points']}",
+                "Motivo": c["reason"],
+            }
+            for c in analysis["components"]
+        ],
+        hide_index=True,
+    )
+    if analysis["summary"]:
+        st.markdown(analysis["summary"])
+    st.caption("La puntuación ordena oportunidades. No es una probabilidad de éxito.")
+
+
+def _prices(page: Page, opportunity: Opportunity, now: datetime) -> None:
+    used, others = opportunities.split_observations(opportunity)
+    if not used and not others:
+        st.write("Este cálculo no tenía observaciones de mercado.")
+        return
+    if used:
+        age = opportunities.data_age_days(opportunity, now)
+        st.markdown(
+            f"**Fijan el precio estimado: {len(used)}.** El más reciente, de hace {age} días."
+        )
+        _observations(page, used)
+    else:
+        st.write("Ninguna observación guardada sirve para estimar el precio.")
+    if others:
+        st.markdown(f"**No fijan el precio: {len(others)}**")
+        st.caption("Son de otro tipo, fecha, condición, región o moneda.")
+        _observations(page, others)
+
+
+def _observations(page: Page, observations: list[dict[str, Any]]) -> None:
+    rows = []
+    for item in sorted(observations, key=lambda o: o["observed_at"], reverse=True):
+        stored = page.session.get(MarketObservation, item["id"])
+        reference = stored.source_reference if stored else None
+        rows.append(
+            {
+                "Tipo": label(item["type"]),
+                "Precio": money(item["price_minor"], item["currency"]),
+                "Fecha": local_time(
+                    datetime.fromisoformat(item["observed_at"]), page.settings.timezone
+                ),
+                "Fuente": item["source"],
+                "Condición": label(item["condition"]),
+                "Región": item["region"] or "Desconocida",
+                "Enlace": reference if is_web_url(reference) else None,
+            }
+        )
+    st.dataframe(
+        rows,
+        hide_index=True,
+        column_config={"Enlace": st.column_config.LinkColumn()},
+        placeholder="Sin enlace",
+    )
+
+
+def _risks(analysis: dict[str, Any] | None) -> None:
+    if analysis is None:
+        st.write("Este cálculo no guardó sus riesgos.")
+        return
+    groups = (
+        ("Vistos en estos datos", [r for r in analysis["risks"] if r["detected"]]),
+        ("Comunes a cualquier compra", [r for r in analysis["risks"] if not r["detected"]]),
+    )
+    for title, risks in groups:
+        if risks:
+            st.markdown(f"**{title}**")
+            st.markdown("\n".join(f"- {risk['message']}" for risk in risks))
+
+
+def _actions(page: Page, opportunity: Opportunity) -> None:
+    if page.settings.simulation_mode:
+        _hypothetical_decision(page, opportunity)
+    actions = STATUS_ACTIONS.get(OpportunityStatus(opportunity.status))
+    if not actions:
+        st.caption("Esta oportunidad ya está cerrada y no cambia de estado.")
+        return
+    st.markdown("**Seguimiento**")
+    row = st.container(horizontal=True)
+    for text, status in actions:
+        if row.button(text, key=f"set_{status.value}"):
+
+            def change(status: OpportunityStatus = status) -> str:
+                opportunities.set_opportunity_status(page.session, opportunity.id, status)
+                return f"Estado cambiado a «{label(status.value)}»."
+
+            submit(page.session, change)
+
+
+def _hypothetical_decision(page: Page, opportunity: Opportunity) -> None:
+    """¿Qué harías? Solo en simulación, para medir después si acertaste."""
+    st.markdown("**Decisión hipotética**")
+    if (
+        opportunity.estimated_profit_minor is None
+        or opportunity.recommendation == Recommendation.INSUFFICIENT_DATA
+    ):
+        st.caption("Con datos insuficientes no hay estimación que comprobar después.")
+        return
+    st.caption("Solo se anota para comprobar en «Backtesting» si acertabas. No registra compras.")
+    row = st.container(horizontal=True)
+    for text, choice in (
+        ("Compraría", HypotheticalDecision.BUY),
+        ("No compraría", HypotheticalDecision.SKIP),
+    ):
+        if row.button(text, key=f"decide_{choice.value}"):
+
+            def decide(choice: HypotheticalDecision = choice) -> str:
+                decisions.record_decision(page.session, opportunity.id, choice, simulation=True)
+                return "Decisión simulada anotada. Verás si acertaste en «Backtesting»."
+
+            submit(page.session, decide)
