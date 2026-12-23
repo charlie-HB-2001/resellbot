@@ -43,7 +43,7 @@ class Page:
 def submit(session: Session, action: Callable[[], str], form: str | None = None) -> None:
     """Ejecuta una acción del usuario: confirma y avisa, o muestra el error.
 
-    ``form`` renueva su clave de idempotencia al terminar bien.
+    ``form`` renueva su clave de idempotencia y olvida su borrador al terminar bien.
     """
     try:
         message = action()
@@ -63,6 +63,7 @@ def submit(session: Session, action: Callable[[], str], form: str | None = None)
         return
     if form is not None:
         st.session_state.pop(f"idempotency_{form}", None)
+        st.session_state.pop(draft_key(form), None)
     st.session_state["flash"] = message
     st.rerun()
 
@@ -79,6 +80,11 @@ def open_form(page: Page, title: str, form: str | None = None, hint: str | None 
 def form_expander(title: str, key: str) -> DeltaGenerator:
     """Desplegable que ``open_form`` puede abrir desde otra página."""
     return st.expander(title, key=key, on_change="rerun")
+
+
+def draft_key(form: str) -> str:
+    """Dónde se guarda lo que un formulario tiene pendiente de revisar."""
+    return f"draft_{form}"
 
 
 def idempotency_key(form: str) -> str:

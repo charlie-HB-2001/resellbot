@@ -13,7 +13,7 @@ import streamlit as st
 
 from app.application import inventory, products
 from app.application.inventory import CurrencySummary
-from app.dashboard.common import Page, open_form
+from app.dashboard.common import Page, draft_key, open_form
 from app.dashboard.formatting import label, local_time, money
 from app.dashboard.views import operations
 from app.domain.models import SaleStatus
@@ -350,6 +350,7 @@ def _detail(page: Page, chosen: Stock) -> None:
         )
     if actions.button("Registrar anuncio o venta", key="lot_sale"):
         st.session_state[operations.TABS] = operations.SALES
+        st.session_state.pop(draft_key("sale"), None)
         st.session_state["sale_lot"] = lot.id
         open_form(page, "Operaciones", "sale_expander")
     pending = next(

@@ -189,6 +189,8 @@ nunca generan alertas.
   exacto, se crean dos lotes que difieren en un céntimo.
 - «Inventario» muestra el coste del stock por moneda y por antigüedad, con filtros, orden y
   descarga en CSV de lo filtrado. Los tramos de antigüedad no aconsejan rebajar ni vender.
+- En «Operaciones», cada compra, venta o corrección se revisa en un resumen antes de guardarla.
+  Cancelar, devolver y reembolsar piden además una confirmación, porque no se pueden deshacer.
 - Un anuncio no descuenta existencias; una venta sí. Cancelar una venta pendiente
   las devuelve.
 - El beneficio realizado solo cuenta ventas **completadas y liquidadas**. Las
