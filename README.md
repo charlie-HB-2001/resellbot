@@ -159,6 +159,13 @@ cada vez y no une los puntos. Al subir un CSV se ven las filas válidas y el mot
 rechazo, y no se guarda nada hasta pulsar «Importar filas válidas»
 ([formato](docs/IMPORTACION_CSV.md)).
 
+## Lanzamientos
+
+Es una agenda: los confirmados se agrupan en «Esta semana», «Próximos 30 días» y «Más adelante».
+Los rumores, las fechas esperadas y los que no tienen fecha van aparte, en «Sin fecha confirmada».
+Las horas se muestran en `APP_TIMEZONE`. Todo se añade a mano; no hay ninguna fuente automática de
+lanzamientos.
+
 ## Oportunidades
 
 1. Añade precios en «Producto» (a mano o con un CSV). Hacen falta al menos 3 ventas
