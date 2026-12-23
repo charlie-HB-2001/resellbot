@@ -67,8 +67,8 @@ Ejecuta los comandos desde la raíz del proyecto, tras `python scripts/init_db.p
 streamlit run app/dashboard/streamlit_app.py
 ```
 
-Para probarlo sin datos propios, abre «Producto» y pulsa «Cargar datos de esta
-fuente»: añade productos **ficticios** marcados como DEMO.
+Para probarlo sin datos propios, abre «Producto», ve a «Añadir datos» si ya tienes
+alguno y pulsa «Cargar datos de esta fuente»: añade productos **ficticios** marcados como DEMO.
 
 Páginas: Inicio (Resumen), Mercado (Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
 Operaciones), Análisis (Backtesting) y Configuración (Tarifas, Fuentes y sistema). La cabecera
@@ -150,6 +150,14 @@ simulada no se convierte en real y no cierra su oportunidad. Las alertas enviada
 en simulación empiezan por `[SIMULACIÓN]` y el panel muestra esa etiqueta en
 la cabecera de cada página y en la barra lateral. También
 puedes anotar [decisiones hipotéticas](docs/AUTOMATIZACION.md#6-decisiones-simuladas).
+
+## Producto
+
+Elige el producto (el buscador admite marca, nombre o SKU) y la variante. La ficha se reparte en
+«Resumen», «Precios», «Lanzamientos», «Datos» y «Añadir datos». El gráfico muestra una sola moneda
+cada vez y no une los puntos. Al subir un CSV se ven las filas válidas y el motivo de cada
+rechazo, y no se guarda nada hasta pulsar «Importar filas válidas»
+([formato](docs/IMPORTACION_CSV.md)).
 
 ## Oportunidades
 
