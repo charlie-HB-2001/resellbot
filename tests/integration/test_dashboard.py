@@ -10,7 +10,7 @@ from sqlalchemy import Engine, func, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
-from app.application import drops, flags, inventory, market_data, opportunities
+from app.application import drops, fees, flags, inventory, market_data, opportunities
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
 from app.dashboard import access
@@ -26,9 +26,13 @@ from app.domain.models import (
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import (
     Drop,
+    FeeSchedule,
+    InventoryLot,
     MarketObservation,
     Opportunity,
     Product,
+    Purchase,
+    Sale,
     Source,
     TaskRun,
     Variant,
@@ -1205,3 +1209,125 @@ def test_new_drop_is_saved_in_utc_with_its_verification(panel: AppTest, session:
 def test_drop_group_uses_the_local_day(status: str, release_at, group: Group) -> None:
     drop = Drop(release_status=status, release_at=release_at)
     assert group_of(drop, date(2026, 12, 23), ZoneInfo("Europe/Madrid")) is group
+
+
+def _add_fees(session: Session) -> None:
+    """Tarifas ficticias: dos regiones, una antigua, una sin comprobar y otra moneda."""
+    now = datetime.now(UTC)
+    for marketplace, region, rate, fixed, verified_at, url in (
+        ("Mercado", "ES", 2000, 0, now, None),  # sustituida por la siguiente
+        ("Mercado", "ES", 900, 50, now - timedelta(days=179), "https://example.com/tarifa"),
+        ("Mercado", "FR", 1200, 0, now - timedelta(days=181), "http://localhost/x"),
+        ("Tienda", "PT", 800, 0, None, None),
+    ):
+        fees.create_fee_schedule(
+            session,
+            marketplace=marketplace,
+            region=region,
+            fee_basis_points=rate,
+            fixed_fee_minor=fixed,
+            verified_at=verified_at,
+            source_url=url,
+        )
+    # El formulario solo guarda euros; la tabla admite otras monedas.
+    session.add(
+        FeeSchedule(
+            marketplace="Zoco", region="US", fee_basis_points=1000, currency="USD", verified_at=now
+        )
+    )
+    session.commit()
+
+
+def _fee_table(panel: AppTest):
+    return next(t for t in panel.dataframe if "Comisión fija" in t.value)
+
+
+def test_old_and_unverified_fees_stand_out(panel: AppTest, session: Session) -> None:
+    _add_fees(session)
+    panel.run()
+    _go(panel, "Tarifas")
+    table = _fee_table(panel).value
+    assert [state for (state,) in table["Estado"]] == [
+        "Al día",
+        "Antigua",
+        "Sin verificar",
+        "Al día",
+    ]
+    assert list(table["Verificada"])[2] == "Nunca"
+    # Una dirección local no se ofrece como enlace.
+    assert list(table["Fuente"]) == ["https://example.com/tarifa", "", "", ""]
+    warning = next(t.value for t in panel.text if "Sin fecha de comprobación" in t.value)
+    assert "más de 180 días: Mercado (FR)." in warning
+    assert "Sin fecha de comprobación: Tienda (PT)." in warning
+
+
+def test_fee_filters(panel: AppTest, session: Session) -> None:
+    _add_fees(session)
+    panel.run()
+    _go(panel, "Tarifas")
+    panel.multiselect(key="fees_marketplace").select("Mercado").run()
+    assert list(_fee_table(panel).value["Región"]) == ["ES", "FR"]
+    panel.multiselect(key="fees_region").select("FR").run()
+    assert list(_fee_table(panel).value["Comisión"]) == ["12,00 %"]
+    _click(panel, "Limpiar filtros")
+    panel.multiselect(key="fees_currency").select("USD").run()
+    assert list(_fee_table(panel).value["Marketplace"]) == ["Zoco"]
+
+
+def test_fee_preview_uses_the_saved_fee_and_saves_nothing(panel: AppTest, session: Session) -> None:
+    _add_fees(session)
+    tables = (FeeSchedule, Opportunity, Purchase, Sale, InventoryLot)
+
+    def counts() -> list[int]:
+        session.rollback()
+        return [session.scalar(select(func.count()).select_from(t)) for t in tables]
+
+    before = counts()
+    panel.run()
+    _go(panel, "Tarifas")
+
+    def shown() -> list[str]:
+        return [m.value for m in panel.metric]
+
+    # La vigente de ES (9 % y 0,50), no la sustituida ni la de FR.
+    assert shown() == ["100.00 EUR", "9.50 EUR", "90.50 EUR"]
+    panel.text_input(key="preview_price_EUR").input("200,10").run()
+    assert shown() == ["200.10 EUR", "18.51 EUR", "181.59 EUR"]
+    select_fee = panel.selectbox(key="preview_fee")
+    select_fee.select(next(f.id for f in fees.list_fee_schedules(session) if f.region == "FR"))
+    select_fee.run()
+    assert shown()[1] == "24.01 EUR"
+    panel.text_input(key="preview_price_EUR").input("abc").run()
+    assert panel.error and not panel.exception and not shown()
+    assert counts() == before == [5, 0, 0, 0, 0]
+
+
+def test_fee_is_updated_without_inventing_the_date(panel: AppTest, session: Session) -> None:
+    _add_fees(session)
+    panel.run()
+    _go(panel, "Tarifas")
+    _open_row(panel, _fee_table(panel).key)
+    _click(panel, "Actualizar esta tarifa")
+    assert panel.text_input(key="fee_rate").value == "9,00"
+    assert panel.text_input(key="fee_fixed").value == "0.50"
+    assert panel.date_input(key="fee_verified").value is None
+    panel.text_input(key="fee_rate").input("9,5")
+    _click(panel, "Guardar tarifa")
+    session.rollback()
+    fee = fees.list_fee_schedules(session)[0]
+    assert (fee.marketplace, fee.region, fee.fee_basis_points) == ("Mercado", "ES", 950)
+    assert (fee.fixed_fee_minor, fee.verified_at) == (50, None)
+    assert session.scalar(select(func.count(FeeSchedule.id))) == 6
+
+
+def test_fixed_fee_in_another_currency_is_not_copied_as_euros(
+    panel: AppTest, session: Session
+) -> None:
+    _add_fees(session)
+    panel.run()
+    _go(panel, "Tarifas")
+    panel.multiselect(key="fees_currency").select("USD").run()
+    _open_row(panel, _fee_table(panel).key)
+    _click(panel, "Actualizar esta tarifa")
+    assert panel.text_input(key="fee_marketplace").value == "Zoco"
+    assert panel.text_input(key="fee_fixed").value == ""
