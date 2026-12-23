@@ -74,6 +74,9 @@ Páginas: Inicio (Resumen), Mercado (Oportunidades, Producto, Lanzamientos), Car
 Operaciones), Análisis (Backtesting) y Configuración (Tarifas, Fuentes y sistema). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
+«Resumen» separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
+suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
+
 **Programador** (tareas automáticas y comandos de Telegram; opcional):
 
 ```bash

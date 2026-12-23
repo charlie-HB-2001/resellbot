@@ -8,9 +8,10 @@ from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
-from app.application import flags, inventory
+from app.application import drops, flags, inventory
 from app.config import get_settings
 from app.dashboard import access
+from app.domain.models import PurchaseStatus, ReleaseStatus, SaleStatus, SourceType
 from app.infrastructure.database.models import (
     MarketObservation,
     Opportunity,
@@ -56,7 +57,7 @@ def _go(panel: AppTest, page: str) -> None:
     assert not panel.exception
 
 
-def _header(panel: AppTest) -> list[str]:
+def _badges(panel: AppTest) -> list[str]:
     return [m.value for m in panel.main.markdown if "-badge[" in m.value]
 
 
@@ -76,7 +77,7 @@ def test_every_page_opens_without_data(panel: AppTest, page: str) -> None:
 def test_empty_panel_shows_simulation_mode(panel: AppTest) -> None:
     panel.run()
     assert not panel.exception
-    assert _header(panel) == [
+    assert _badges(panel)[:2] == [
         ":yellow-badge[:material/science: **SIMULACIÓN**]",
         ":gray-badge[SIN DATOS]",
     ]
@@ -151,7 +152,7 @@ def test_real_purchase_closes_the_opportunity(
 ) -> None:
     monkeypatch.setenv("SIMULATION_MODE", "false")
     panel.run()
-    assert ":blue-badge[MODO REAL]" in _header(panel) and not panel.sidebar.warning
+    assert ":blue-badge[MODO REAL]" in _badges(panel) and not panel.sidebar.warning
     assert any("nunca compra ni vende" in c.value for c in panel.caption)
     _go(panel, "Producto")
     _click(panel, "Cargar datos de esta fuente")
@@ -331,7 +332,8 @@ def test_header_names_the_origin_of_the_data(panel: AppTest) -> None:
     _go(panel, "Producto")
     _click(panel, "Cargar datos de esta fuente")
     _go(panel, "Resumen")
-    assert ":yellow-badge[DEMO]" in _header(panel)
+    assert ":yellow-badge[DEMO]" in _badges(panel)
+    assert "a una fuente real:** ninguna." in _texts(panel)
     assert any(c.value.startswith("Último precio guardado: ") for c in panel.caption)
 
 
@@ -447,3 +449,112 @@ def test_estimated_and_realized_profit_side_by_side(panel: AppTest) -> None:
     metrics = {m.label: m.value for m in panel.metric}
     assert metrics["Beneficio realizado"] == "10.00 EUR"
     assert metrics["Ventas por debajo de lo estimado"] == "1 de 1"
+
+
+def _texts(panel: AppTest) -> str:
+    main = panel.main
+    return "\n".join(e.value for e in (*main.markdown, *main.caption, *main.info))
+
+
+def test_summary_without_data_offers_only_the_actions_that_work(panel: AppTest) -> None:
+    panel.run()
+    metrics = {m.label: m.value for m in panel.metric}
+    assert metrics["Beneficio realizado"] == "Sin ventas"
+    assert metrics["Unidades en stock"] == "0"
+    assert {b.label: b.disabled for b in panel.main.button} == {
+        "Añadir producto": False,
+        "Importar CSV": False,
+        "Registrar compra": True,
+        "Añadir lanzamiento": True,
+    }
+    shown = _texts(panel)
+    assert "Empieza por añadir un producto" in shown
+    assert "**Precios reales:** ninguno todavía." in shown
+
+
+def test_summary_keeps_currencies_and_unrealized_money_apart(
+    panel: AppTest, session: Session
+) -> None:
+    variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+    session.add(variant)
+    session.flush()
+    day = datetime(2026, 1, 1, tzinfo=UTC)
+    for currency, price, settled in (
+        ("EUR", 15000, day),
+        ("USD", 13000, day),
+        ("EUR", 11200, None),
+    ):
+        inventory.create_purchase(
+            session,
+            variant_id=variant.id,
+            quantity=2,
+            unit_purchase_price_minor=10000,
+            status=PurchaseStatus.RECEIVED,
+            purchase_at=day,
+            currency=currency,
+            simulation=True,
+        )
+        session.flush()
+        inventory.create_sale(
+            session,
+            inventory_lot_id=max(x.id for x in inventory.list_lots(session, simulation=True)),
+            quantity=1,
+            gross_sale_minor=price,
+            status=SaleStatus.COMPLETED,
+            sold_at=day,
+            settled_at=settled,
+            simulation=True,
+        )
+    session.commit()
+    panel.run()
+    metrics = {m.label: m.value for m in panel.metric}
+    assert metrics["Beneficio realizado (EUR)"] == metrics["Beneficio (EUR)"] == "50.00 EUR"
+    assert metrics["Beneficio realizado (USD)"] == metrics["Beneficio (USD)"] == "30.00 USD"
+    assert metrics["Unidades en stock"] == "3"
+    shown = _texts(panel)
+    assert "Beneficio cuando se cobre: 12.00 EUR" in shown
+    assert "No incluye lo comprometido en USD." in shown
+    assert "NO REALIZADO" in shown and "COBRADO (SIMULADO)" in shown
+    assert not any("stimado" in m.label for m in panel.metric)
+
+
+@pytest.mark.parametrize(
+    ("action", "page", "form"),
+    [
+        ("Añadir producto", "Producto", "Añadir un producto"),
+        ("Importar CSV", "Producto", None),
+        ("Registrar compra", "Operaciones", "Registrar una compra"),
+        ("Añadir lanzamiento", "Lanzamientos", "Añadir una fuente"),
+    ],
+)
+def test_quick_actions_open_a_real_form(
+    panel: AppTest, session: Session, action: str, page: str, form: str | None
+) -> None:
+    session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
+    session.commit()
+    panel.run()
+    _click(panel, action)
+    assert [t.value for t in panel.title] == [page]
+    assert [e.label for e in panel.expander if e.proto.expanded] == ([form] if form else [])
+    if page == "Producto":
+        assert "más abajo" in panel.info[0].value
+
+
+def test_summary_lists_only_confirmed_drops(panel: AppTest, session: Session) -> None:
+    product = Product(brand="Marca", name="Modelo")
+    session.add(product)
+    source = drops.create_source(session, name="Tienda", source_type=SourceType.OFFICIAL)
+    session.flush()
+    for name, status in (("rumor", ReleaseStatus.RUMOR), ("bueno", ReleaseStatus.CONFIRMED)):
+        drops.create_drop(
+            session,
+            product_id=product.id,
+            source_id=source.id,
+            release_status=status,
+            release_at=datetime(2099, 1, 1 if name == "rumor" else 2, 12, tzinfo=UTC),
+        )
+    session.commit()
+    panel.run()
+    (table,) = panel.dataframe
+    assert list(table.value["Fecha"]) == ["02/01/2099 13:00"]
+    assert "Con fecha pero sin confirmar: 1." in _texts(panel)

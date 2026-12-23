@@ -55,7 +55,7 @@ class View:
 
 SECTIONS = {
     "Inicio": (
-        View("Resumen", "", "Capital, existencias y resultados de un vistazo.", overview.render),
+        View("Resumen", "", "Tu capital, lo ganado y lo que pide atención.", overview.render),
     ),
     "Mercado": (
         View(
@@ -182,7 +182,9 @@ def main() -> None:
         notice = st.empty()
         if flash := st.session_state.pop("flash", None):
             notice.success(flash)
-        view.render(Page(session, settings, sessions))
+        elif hint := st.session_state.pop("hint", None):
+            notice.info(hint)
+        view.render(Page(session, settings, sessions, pages))
 
 
 main()
