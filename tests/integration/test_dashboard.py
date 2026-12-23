@@ -4,15 +4,22 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, inspect, select, text
+from sqlalchemy import Engine, func, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
-from app.application import drops, flags, inventory, opportunities
+from app.application import drops, flags, inventory, market_data, opportunities
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
 from app.dashboard import access
-from app.domain.models import PurchaseStatus, ReleaseStatus, SaleStatus, SourceType
+from app.domain.models import (
+    Condition,
+    ObservationType,
+    PurchaseStatus,
+    ReleaseStatus,
+    SaleStatus,
+    SourceType,
+)
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import (
     MarketObservation,
@@ -324,6 +331,117 @@ def test_link_opens_the_product_sheet(panel: AppTest, session: Session) -> None:
     assert panel.query_params["producto"] == "1"
 
 
+def test_unknown_product_in_the_link_is_explained(panel: AppTest, session: Session) -> None:
+    session.add(Product(brand="Otra", name="Uno"))
+    session.commit()
+    panel.query_params["producto"] = "99"
+    panel.run()
+    assert not panel.exception
+    assert "no existe" in panel.main.warning[0].value
+    assert "Otra Uno" in panel.main.warning[0].value
+    panel.run()
+    assert not panel.main.warning
+
+
+def _add_price(session: Session, variant: Variant, price: int, **values) -> None:
+    fields = {
+        "source": "Libreta",
+        "observed_at": datetime.now(UTC) - timedelta(days=1),
+        "observation_type": ObservationType.COMPLETED_SALE,
+        "condition": Condition.NEW,
+    }
+    market_data.add_manual_observation(
+        session, variant_id=variant.id, price_minor=price, **(fields | values)
+    )
+
+
+def test_prices_keep_currencies_types_and_variants_apart(panel: AppTest, session: Session) -> None:
+    product = Product(brand="Marca", name="Modelo")
+    small, big = (Variant(product=product, size=size, sku="SKU-9") for size in ("EU 41", "EU 42"))
+    session.add_all([small, big])
+    session.flush()
+    _add_price(session, big, 10000)
+    _add_price(session, big, 15000, observation_type=ObservationType.ASK)
+    _add_price(session, big, 9000, observation_type=ObservationType.BID)
+    _add_price(session, big, 20000, currency="USD")
+    _add_price(session, big, 8000, observed_at=datetime.now(UTC) - timedelta(days=200))
+    session.commit()
+    panel.query_params["producto"] = str(product.id)
+    panel.run()
+    assert panel.selectbox(key="product").options == ["Marca Modelo · SKU-9"]
+    assert "No hay precios de EU 41" in _texts(panel)
+
+    panel.selectbox(key=f"sheet_variant_{product.id}").select(big.id).run()
+    shown = _texts(panel)
+    assert "Puntos en EUR: 3 (Venta completada: 2, Precio pedido: 1)" in shown
+    assert "Pujas sin dibujar: 1" in shown
+    panel.button_group(key="price_period").set_value("90 días").run()
+    assert "Puntos en EUR: 2 (Venta completada: 1, Precio pedido: 1)" in _texts(panel)
+    panel.button_group(key=f"sheet_currency_{big.id}").set_value("USD").run()
+    assert "Puntos en USD: 1 (Venta completada: 1)" in _texts(panel)
+    assert not panel.exception
+
+
+def test_new_product_and_variant_stay_selected(panel: AppTest, session: Session) -> None:
+    session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
+    session.commit()
+    panel.run()
+    _go(panel, "Producto")
+    panel.text_input(key="product_brand").input("Zeta")
+    panel.text_input(key="product_name").input("Dos")
+    _click(panel, "Guardar producto")
+    assert "Zeta Dos" in panel.success[0].value
+    assert "Zeta Dos" in [s.value for s in panel.subheader]
+    assert "no tiene variantes" in _texts(panel)
+    assert "Guardar precio" not in [b.label for b in panel.button]
+    assert panel.session_state["product_tabs"] == "Añadir datos"
+    assert [e.label for e in panel.expander if e.proto.expanded] == ["Añadir una variante"]
+    for size in ("EU 40", "EU 41"):
+        panel.text_input(key="variant_size").input(size)
+        _click(panel, "Guardar variante")
+        assert panel.success[0].value == f"Variante guardada en Zeta Dos: {size}."
+    assert "Se guarda en: Zeta Dos · EU 41" in [t.value for t in panel.text]
+    assert [v.size for v in session.scalars(select(Variant).where(Variant.product_id == 2))] == [
+        "EU 40",
+        "EU 41",
+    ]
+
+
+def test_csv_is_previewed_before_saving(panel: AppTest, session: Session) -> None:
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
+    valid = (fixtures / "observaciones_validas.csv").read_bytes()
+
+    def upload(content: bytes) -> dict[str, str]:
+        panel.file_uploader[0].upload("precios.csv", content, "text/csv").run()
+        assert not panel.exception
+        return {m.label: m.value for m in panel.metric if m.label.startswith("Filas")}
+
+    def saved() -> int:
+        return session.scalar(select(func.count()).select_from(MarketObservation))
+
+    panel.run()
+    _go(panel, "Producto")
+    assert upload(valid) == {"Filas válidas": "3", "Filas rechazadas": "0"}
+    assert "Todavía no se ha guardado nada" in _texts(panel)
+    assert saved() == 0 and session.scalar(select(Product)) is None
+    _click(panel, "Importar filas válidas (3)")
+    assert "Importadas: 3" in panel.success[0].value
+    assert saved() == 3
+
+    # El mismo archivo otra vez: todo son duplicados y no hay nada que importar.
+    assert upload(valid) == {"Filas válidas": "0", "Filas rechazadas": "3"}
+    assert "import_csv" not in [b.key for b in panel.button]
+    rejected = next(t.value for t in panel.dataframe if "Motivo" in t.value)
+    assert "duplicada" in rejected["Motivo"][0]
+
+    upload((fixtures / "observaciones_con_errores.csv").read_bytes())
+    assert "no se guardarán" in panel.main.warning[0].value
+    for content, reason in ((b"a,b\n1,2\n", "faltan columnas"), (b"\xff\xfe", "UTF-8")):
+        assert upload(content) == {}
+        assert reason in panel.error[0].value
+    assert saved() == 3
+
+
 def test_last_product_is_remembered_between_pages(panel: AppTest, session: Session) -> None:
     session.add_all([Product(brand="Otra", name="Uno"), Product(brand="Zeta", name="Dos")])
     session.commit()
@@ -530,22 +648,23 @@ def test_summary_keeps_currencies_and_unrealized_money_apart(
     ("action", "page", "form"),
     [
         ("Añadir producto", "Producto", "Añadir un producto"),
-        ("Importar CSV", "Producto", None),
+        ("Importar CSV", "Producto", "Importar un CSV"),
         ("Registrar compra", "Operaciones", "Registrar una compra"),
         ("Añadir lanzamiento", "Lanzamientos", "Añadir una fuente"),
     ],
 )
 def test_quick_actions_open_a_real_form(
-    panel: AppTest, session: Session, action: str, page: str, form: str | None
+    panel: AppTest, session: Session, action: str, page: str, form: str
 ) -> None:
     session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
     session.commit()
     panel.run()
     _click(panel, action)
     assert [t.value for t in panel.title] == [page]
-    assert [e.label for e in panel.expander if e.proto.expanded] == ([form] if form else [])
+    assert [e.label for e in panel.expander if e.proto.expanded] == [form]
     if page == "Producto":
-        assert "más abajo" in panel.info[0].value
+        assert "«Añadir datos»" in panel.info[0].value
+        assert panel.session_state["product_tabs"] == "Añadir datos"
 
 
 def test_summary_lists_only_confirmed_drops(panel: AppTest, session: Session) -> None:

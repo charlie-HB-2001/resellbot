@@ -182,6 +182,8 @@ def main() -> None:
         notice = st.empty()
         if flash := st.session_state.pop("flash", None):
             notice.success(flash)
+            # El aviso de arriba no se ve si el formulario estaba más abajo.
+            st.toast(flash.splitlines()[0], icon=":material/check:")
         elif hint := st.session_state.pop("hint", None):
             notice.info(hint)
         view.render(Page(session, settings, sessions, pages))

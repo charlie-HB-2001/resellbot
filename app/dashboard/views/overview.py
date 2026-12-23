@@ -17,6 +17,7 @@ from app.application.summary import (
 )
 from app.dashboard.common import Page, open_form
 from app.dashboard.formatting import local_time, money
+from app.dashboard.views import product
 from app.domain.models import OpportunityStatus, ReleaseStatus, SourceType, is_confirmed_release
 from app.domain.money import BASE_CURRENCY
 
@@ -88,21 +89,24 @@ def _account(page: Page, totals: list[CurrencySummary]) -> None:
 
 def _quick_actions(page: Page) -> None:
     catalog = products.list_products(page.session)
-    has_variants = any(product.variants for product in catalog)
+    has_variants = any(p.variants for p in catalog)
     st.subheader("Acciones rápidas")
     row = st.container(horizontal=True)
     if row.button("Añadir producto", icon=":material/add:", key="go_product"):
+        st.session_state[product.TABS] = product.ADD_DATA
         open_form(
             page,
             "Producto",
             "product_expander",
-            "El formulario está abierto más abajo, en «Añadir un producto».",
+            "El formulario ya está abierto en la pestaña «Añadir datos».",
         )
     if row.button("Importar CSV", icon=":material/upload_file:", key="go_csv"):
+        st.session_state[product.TABS] = product.ADD_DATA
         open_form(
             page,
             "Producto",
-            hint="Sube el archivo más abajo, en «Importar observaciones desde CSV».",
+            "csv_expander",
+            "Sube el archivo en la pestaña «Añadir datos», en «Importar un CSV».",
         )
     if row.button(
         "Registrar compra",

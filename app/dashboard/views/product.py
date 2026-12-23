@@ -1,29 +1,47 @@
-"""Ficha de producto, histórico de precios y entrada de datos."""
+"""Ficha de producto: resumen, precios, lanzamientos, procedencia y entrada de datos."""
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+import csv
+import io
+import logging
+from collections import Counter
+from datetime import UTC, datetime, time, timedelta
 
 import altair as alt
 import streamlit as st
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.application import connectors, drops, products
 from app.application.alerts import is_web_url
+from app.application.errors import PERSISTENCE_MESSAGE
 from app.application.market_data import (
+    ImportReport,
     add_manual_observation,
     import_observations,
     list_observations,
 )
+from app.application.summary import upcoming_drops
 from app.config import Settings
-from app.dashboard.common import Page, form_expander, load_variants, submit, texts, variant_select
+from app.dashboard.common import Page, form_expander, submit, texts
 from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
 from app.domain.models import Category, Condition, ObservationType, SourceType
 from app.domain.money import CURRENCY_EXPONENTS, Money
-from app.infrastructure.connectors.base import FetchScope
-from app.infrastructure.connectors.manual_csv import ManualCsvConnector
+from app.infrastructure.connectors.base import ConnectorError, FetchResult, FetchScope
+from app.infrastructure.connectors.manual_csv import (
+    EXPECTED_COLUMNS,
+    OPTIONAL_COLUMNS,
+    ManualCsvConnector,
+)
 from app.infrastructure.connectors.registry import build_connectors
-from app.infrastructure.database.models import MarketObservation, Product, Variant
+from app.infrastructure.database.models import Drop, MarketObservation, Product, Variant
+
+logger = logging.getLogger(__name__)
+
+# Con esta clave, otra página puede abrir la ficha por una pestaña concreta.
+TABS = "product_tabs"
+ADD_DATA = "Añadir datos"
 
 # Un color fijo por tipo de precio, en claro y en oscuro.
 SERIES = ("Venta completada", "Precio pedido", "Precio oficial")
@@ -36,47 +54,149 @@ SERIES_BY_TYPE = {
 }
 
 
+PERIODS = {
+    "30 días": timedelta(days=30),
+    "90 días": timedelta(days=90),
+    "1 año": timedelta(days=365),
+    "Todo": None,
+}
+
+
 def render(page: Page) -> None:
-    session, settings = page.session, page.settings
-    catalog = products.list_products(session)
-    if catalog:
-        _product_sheet(page, catalog)
-    else:
-        st.info("No hay productos. Añade uno o carga los datos de demostración.")
-    st.subheader("Añadir productos y datos")
-    _data_entry(session, settings, catalog)
+    catalog = products.list_products(page.session)
+    if not catalog:
+        st.info(
+            "Todavía no hay productos. Añade uno, importa un CSV con precios o carga los datos "
+            "de demostración."
+        )
+        _data_entry(page, None, None)
+        return
+    left, right = st.columns([3, 2])
+    with left:
+        product = _choose_product(catalog)
+    with right:
+        variant = _choose_variant(product.variants, product.id)
+    linked_drops = [d for d in drops.list_drops(page.session) if d.product_id == product.id]
+    observations = list_observations(page.session, variant.id) if variant else []
+    _heading(page, product, linked_drops)
+    summary, prices, releases, data, add = st.tabs(
+        ["Resumen", "Precios", "Lanzamientos", "Datos", ADD_DATA], key=TABS, on_change="rerun"
+    )
+    with summary:
+        _summary(page, product)
+    with prices:
+        if _has_prices(variant, observations):
+            _prices(page, variant, observations)
+    with releases:
+        _drops_table(page, linked_drops)
+    with data:
+        if _has_prices(variant, observations):
+            _observations(page, variant, observations)
+    with add:
+        _data_entry(page, product, variant)
 
 
-def _product_sheet(page: Page, catalog: list[Product]) -> None:
+def _choose_product(catalog: list[Product]) -> Product:
     by_id = {p.id: p for p in catalog}
-    # Al cambiar de página se borra el parámetro: se recuerda aparte el último producto visto.
-    wanted = st.query_params.get("producto") or st.session_state.get("last_product", "")
-    if "product" not in st.session_state and wanted.isdigit() and int(wanted) in by_id:
-        st.session_state["product"] = int(wanted)
+    if (created := st.session_state.pop("created_product", None)) in by_id:
+        # Lo siguiente siempre es su primera variante: se deja el formulario abierto.
+        st.session_state.update(
+            {
+                "product": created,
+                TABS: ADD_DATA,
+                "product_expander": False,
+                "variant_expander": True,
+            }
+        )
+    linked = st.query_params.get("producto")
+    unknown = False
+    if "product" not in st.session_state:
+        # Al cambiar de página se borra el parámetro: se recuerda aparte el último producto visto.
+        for wanted in filter(None, (linked, st.session_state.get("last_product"))):
+            if wanted.isdecimal() and int(wanted) in by_id:
+                st.session_state["product"] = int(wanted)
+                break
+            unknown = unknown or wanted == linked
+
+    def option(product_id: int) -> str:
+        product = by_id[product_id]
+        # Con el SKU en el texto, el buscador de la lista también lo encuentra.
+        skus = sorted({v.sku for v in product.variants if v.sku})
+        return " · ".join([f"{product.brand} {product.name}", *skus])
+
     product = by_id[
         st.selectbox(
             "Producto",
             list(by_id),
-            format_func=texts(by_id, lambda i: f"{by_id[i].brand} {by_id[i].name}"),
+            format_func=texts(by_id, option),
             key="product",
+            help="Escribe parte de la marca, del nombre o del SKU para buscarlo.",
         )
     ]
+    if unknown:
+        st.warning(
+            "El enlace apunta a un producto que no existe en esta base de datos. "
+            f"Se muestra {product.brand} {product.name}."
+        )
     st.query_params["producto"] = st.session_state["last_product"] = str(product.id)
-    st.subheader(f"{product.brand} {product.name}")
-    st.write(f"Categoría: {label(product.category)}")
-    if product.description:
-        st.write(product.description)
-    _variants_table(product.variants)
-    _drops_table(page, product)
-    if product.variants:
-        _market_data(page, product.variants)
+    return product
 
 
-def _variants_table(variants: list[Variant]) -> None:
-    st.markdown("**Variantes**")
+def _choose_variant(variants: list[Variant], product_id: int) -> Variant | None:
+    """La variante elegida vale para todas las pestañas."""
     if not variants:
-        st.write("Sin variantes.")
+        return None
+    by_id = {v.id: v for v in variants}
+    key = f"sheet_variant_{product_id}"
+    if (created := st.session_state.pop("created_variant", None)) in by_id:
+        st.session_state[key] = created
+    variant_id = st.selectbox(
+        "Variante",
+        list(by_id),
+        format_func=texts(by_id, lambda i: _variant_text(by_id[i])),
+        key=key,
+        help="Vale para «Precios», «Datos» y «Añadir un precio a mano».",
+    )
+    return by_id[variant_id]
+
+
+def _variant_text(variant: Variant) -> str:
+    return " · ".join(filter(None, (variant.size, variant.colorway, variant.sku, variant.region)))
+
+
+def _heading(page: Page, product: Product, linked_drops: list[Drop]) -> None:
+    st.subheader(f"{product.brand} {product.name}")
+    coming = [d for d in upcoming_drops(page.session) if d.product_id == product.id]
+    skus = sorted({v.sku for v in product.variants if v.sku})
+    facts = {
+        "Categoría": label(product.category) if product.category else "sin indicar",
+        "SKU": ", ".join(skus) or "sin indicar",
+        "Variantes": str(len(product.variants)),
+        "Próximo lanzamiento": (
+            f"{local_time(coming[0].release_at, page.settings.timezone)} "
+            f"({label(coming[0].release_status).lower()})"
+            if coming
+            else "ninguno con fecha"
+        ),
+    }
+    st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
+    urls = [d.official_url for d in (*coming, *linked_drops) if is_web_url(d.official_url)]
+    if urls:
+        st.link_button("Abrir la página oficial", urls[0], icon=":material/open_in_new:")
+
+
+def _summary(page: Page, product: Product) -> None:
+    st.text(product.description or "Sin descripción.")
+    if not product.variants:
+        st.info(f"Este producto no tiene variantes. Añade la primera en «{ADD_DATA}».")
         return
+    observations = [o for v in product.variants for o in v.observations]
+    sales = [o for o in observations if o.observation_type == ObservationType.COMPLETED_SALE]
+    row = st.container(horizontal=True, gap="medium")
+    row.metric("Precios guardados", len(observations), width="content")
+    row.metric("De ellos, ventas completadas", len(sales), width="content")
+    row.metric("Precio más reciente", _last_date(page, observations), width="content")
+    st.markdown("**Variantes**")
     st.dataframe(
         [
             {
@@ -84,18 +204,27 @@ def _variants_table(variants: list[Variant]) -> None:
                 "SKU": v.sku or "—",
                 "Color": v.colorway or "Desconocido",
                 "Región": v.region or "Desconocida",
+                "Precios": len(v.observations),
+                "Precio más reciente": _last_date(page, v.observations),
             }
-            for v in variants
+            for v in product.variants
         ],
         hide_index=True,
     )
 
 
-def _drops_table(page: Page, product: Product) -> None:
-    st.markdown("**Lanzamientos**")
-    found = [d for d in drops.list_drops(page.session) if d.product_id == product.id]
-    if not found:
-        st.write("Sin lanzamientos.")
+def _last_date(page: Page, observations: list[MarketObservation]) -> str:
+    if not observations:
+        return "Ninguno"
+    last = max(o.observed_at for o in observations)
+    return f"{last.astimezone(page.settings.timezone):%d/%m/%Y}"
+
+
+def _drops_table(page: Page, linked_drops: list[Drop]) -> None:
+    if not linked_drops:
+        st.info("Este producto no tiene lanzamientos. Se registran en «Lanzamientos».")
+        if st.button("Ir a Lanzamientos", key="go_drops"):
+            st.switch_page(page.pages["Lanzamientos"])
         return
     st.dataframe(
         [
@@ -104,35 +233,91 @@ def _drops_table(page: Page, product: Product) -> None:
                 "Estado": label(d.release_status),
                 "Precio oficial": money(d.retail_price_minor, d.currency),
                 "Fuente": d.source.name,
-                "Tienda oficial": d.official_url,
+                "Tienda oficial": d.official_url if is_web_url(d.official_url) else None,
             }
-            for d in found
+            for d in linked_drops
         ],
         hide_index=True,
         column_config={"Tienda oficial": st.column_config.LinkColumn()},
     )
 
 
-def _market_data(page: Page, variants: list[Variant]) -> None:
-    by_id = {v.id: v for v in variants}
-    variant_id = st.selectbox(
-        "Talla",
-        list(by_id),
-        format_func=texts(by_id, lambda i: " · ".join(filter(None, (by_id[i].size, by_id[i].sku)))),
-        key=f"sheet_variant_{variants[0].product_id}",
-    )
-    observations = list_observations(page.session, variant_id)
-    st.markdown("**Histórico de precios**")
-    if not observations:
-        st.write("Sin observaciones de esta variante.")
-        return
-    if any(o.source.source_type == SourceType.DEMO.value for o in observations):
+def _has_prices(variant: Variant | None, observations: list[MarketObservation]) -> bool:
+    """Explica qué falta cuando todavía no hay precios que enseñar."""
+    if variant is None:
+        st.info(f"Los precios se guardan por variante. Añade la primera en «{ADD_DATA}».")
+    elif not observations:
+        st.info(
+            f"No hay precios de {_variant_text(variant)}. Anota uno a mano o importa un CSV "
+            f"en «{ADD_DATA}»."
+        )
+    elif any(o.source.source_type == SourceType.DEMO for o in observations):
         st.warning("Incluye DATOS FICTICIOS de demostración.")
+    return bool(observations)
+
+
+def _prices(page: Page, variant: Variant, observations: list[MarketObservation]) -> None:
+    st.markdown(f"**Histórico de precios de {_variant_text(variant)}**")
+    controls = st.container(horizontal=True, gap="medium")
+    period = controls.segmented_control(
+        "Periodo", list(PERIODS), default="Todo", required=True, key="price_period"
+    )
     currencies = sorted({o.currency for o in observations})
     currency = currencies[0]
     if len(currencies) > 1:
-        currency = st.selectbox("Moneda", currencies, key=f"sheet_currency_{variant_id}")
-    _price_chart(page, [o for o in observations if o.currency == currency], currency)
+        currency = controls.segmented_control(
+            "Moneda",
+            currencies,
+            default=currency,
+            required=True,
+            key=f"sheet_currency_{variant.id}",
+            help="Cada moneda se muestra por separado. No se convierten.",
+        )
+    since = datetime.now(UTC) - PERIODS[period] if PERIODS[period] else None
+    shown = [
+        o
+        for o in observations
+        if o.currency == currency and (since is None or o.observed_at >= since)
+    ]
+    drawn = [o for o in shown if o.observation_type in SERIES_BY_TYPE]
+    if drawn:
+        counts = Counter(SERIES_BY_TYPE[o.observation_type] for o in drawn)
+        detail = ", ".join(f"{kind}: {counts[kind]}" for kind in SERIES if counts[kind])
+        last = drawn[0]  # vienen de la más reciente a la más antigua
+        st.caption(
+            f"Puntos en {currency}: {len(drawn)} ({detail}). Último: "
+            f"{local_time(last.observed_at, page.settings.timezone)}, "
+            f"{money(last.price_minor, last.currency)}, "
+            f"{SERIES_BY_TYPE[last.observation_type].lower()}."
+        )
+        _price_chart(page, drawn, currency)
+        st.caption(
+            "Solo «Venta completada» es un precio al que se vendió. Un precio pedido no lo es. "
+            "Los puntos no se unen porque pueden ser de fuentes o condiciones distintas."
+        )
+    else:
+        st.info(f"No hay precios en {currency} que dibujar en este periodo. Prueba con «Todo».")
+    if bids := len(shown) - len(drawn):
+        st.caption(f"Pujas sin dibujar: {bids}. Están en «Datos».")
+
+
+def _observations(page: Page, variant: Variant, observations: list[MarketObservation]) -> None:
+    st.markdown(f"**De dónde salen los precios de {_variant_text(variant)}**")
+    by_source: dict[str, list[MarketObservation]] = {}
+    for o in observations:
+        by_source.setdefault(o.source.name, []).append(o)
+    st.dataframe(
+        [
+            {
+                "Fuente": name,
+                "Origen": _origin(found[0]),
+                "Precios": len(found),
+                "Más reciente": _last_date(page, found),
+            }
+            for name, found in by_source.items()
+        ],
+        hide_index=True,
+    )
     st.markdown("**Observaciones**")
     st.dataframe(
         [
@@ -143,6 +328,8 @@ def _market_data(page: Page, variants: list[Variant]) -> None:
                 "Condición": label(o.condition),
                 "Región": o.region or "Desconocida",
                 "Fuente": o.source.name,
+                "Origen": _origin(o),
+                "Verificado": "Sí" if o.is_verified else "No",
                 "Enlace original": o.source_reference if is_web_url(o.source_reference) else None,
                 "Referencia": o.source_reference or "—",
             }
@@ -153,48 +340,56 @@ def _market_data(page: Page, variants: list[Variant]) -> None:
     )
 
 
+def _origin(observation: MarketObservation) -> str:
+    kind = observation.source.source_type
+    return "DEMO (ficticio)" if kind == SourceType.DEMO else label(kind)
+
+
 def _price_chart(page: Page, observations: list[MarketObservation], currency: str) -> None:
     points = [
         {
             "Fecha": o.observed_at.astimezone(page.settings.timezone).isoformat(),
             "Precio": float(Money(o.price_minor, o.currency).to_decimal()),
             "Tipo": SERIES_BY_TYPE[o.observation_type],
+            "Condición": label(o.condition),
+            "Región": o.region or "Desconocida",
             "Fuente": o.source.name,
         }
         for o in observations
-        if o.observation_type in SERIES_BY_TYPE
     ]
-    if not points:
-        return
     theme = "dark" if st.context.theme.type == "dark" else "light"
     chart = (
         alt.Chart(alt.Data(values=points))
         .mark_point(filled=True, size=90, opacity=0.9)
         .encode(
-            x=alt.X("Fecha:T", title=None, axis=alt.Axis(format="%d/%m/%y", grid=False)),
+            x=alt.X(
+                "Fecha:T", title=None, axis=alt.Axis(format="%d/%m/%y", grid=False, labelBound=True)
+            ),
             y=alt.Y("Precio:Q", title=f"Precio ({currency})", scale=alt.Scale(zero=False)),
             color=alt.Color(
                 "Tipo:N",
                 scale=alt.Scale(domain=SERIES, range=COLORS[theme]),
-                legend=alt.Legend(orient="top", title=None),
+                legend=alt.Legend(orient="top", title=None, columns=2),
             ),
             shape=alt.Shape(
                 "Tipo:N", scale=alt.Scale(domain=SERIES, range=["circle", "triangle-up", "square"])
             ),
             tooltip=[
                 alt.Tooltip("Fecha:T", format="%d/%m/%Y"),
-                alt.Tooltip("Precio:Q", format=".2f"),
+                alt.Tooltip("Precio:Q", title=f"Precio ({currency})", format=".2f"),
                 "Tipo:N",
+                "Condición:N",
+                "Región:N",
                 "Fuente:N",
             ],
         )
         .properties(height=280)
     )
     st.altair_chart(chart)
-    st.caption("Solo «Venta completada» es un precio al que se vendió. Un precio pedido no lo es.")
 
 
-def _data_entry(session: Session, settings: Settings, catalog: list[Product]) -> None:
+def _data_entry(page: Page, product: Product | None, variant: Variant | None) -> None:
+    session = page.session
     with form_expander("Añadir un producto", "product_expander"), st.form("product_form"):
         brand = st.text_input("Marca", key="product_brand")
         name = st.text_input("Nombre", key="product_name")
@@ -204,40 +399,147 @@ def _data_entry(session: Session, settings: Settings, catalog: list[Product]) ->
         if st.form_submit_button("Guardar producto"):
 
             def save_product() -> str:
-                products.create_product(session, brand=brand, name=name, category=category)
-                return "Producto guardado."
+                new = products.create_product(session, brand=brand, name=name, category=category)
+                st.session_state["created_product"] = new.id
+                return (
+                    f"Producto guardado: {new.brand} {new.name}. Ahora añade su primera variante."
+                )
 
             submit(session, save_product)
-    if catalog:
-        by_id = {p.id: p for p in catalog}
-        with st.expander("Añadir una variante"), st.form("variant"):
-            product_id = st.selectbox(
-                "Producto",
-                list(by_id),
-                format_func=texts(by_id, lambda i: f"{by_id[i].brand} {by_id[i].name}"),
-                key="variant_product",
-            )
-            size = st.text_input("Talla con su sistema (p. ej. EU 42)", key="variant_size")
-            sku = st.text_input("SKU", key="variant_sku")
-            color = st.text_input("Color", key="variant_color")
-            if st.form_submit_button("Guardar variante"):
+    if product:
+        _variant_form(session, product)
+    if variant:
+        _observation_form(session, page.settings, variant)
+    _csv_import(session)
+    _connector_data(session, page.settings)
 
-                def save_variant() -> str:
-                    products.create_variant(session, product_id, size=size, sku=sku, colorway=color)
-                    return "Variante guardada."
 
-                submit(session, save_variant)
+def _variant_form(session: Session, product: Product) -> None:
+    title = f"{product.brand} {product.name}"
+    with form_expander("Añadir una variante", "variant_expander"), st.form("variant"):
+        st.text(f"Se añade a: {title}")
+        size = st.text_input("Talla con su sistema (p. ej. EU 42)", key="variant_size")
+        sku = st.text_input("SKU", key="variant_sku")
+        color = st.text_input("Color", key="variant_color")
+        if st.form_submit_button("Guardar variante"):
 
-    st.markdown("**Datos de mercado**")
-    _observation_form(session, settings)
-    uploaded = st.file_uploader("Importar observaciones desde CSV", type="csv", key="csv")
-    if uploaded is not None and st.button("Importar", key="import_csv"):
+            def save_variant() -> str:
+                new = products.create_variant(
+                    session, product.id, size=size, sku=sku, colorway=color
+                )
+                st.session_state["created_variant"] = new.id
+                return f"Variante guardada en {title}: {_variant_text(new)}."
 
-        def import_csv() -> str:
-            connector = ManualCsvConnector(uploaded.getvalue().decode("utf-8"))
-            return import_observations(session, connector.fetch(FetchScope())).summary()
+            submit(session, save_variant)
 
-        submit(session, import_csv)
+
+def _csv_import(session: Session) -> None:
+    with form_expander("Importar un CSV", "csv_expander"):
+        st.caption(
+            "Sirve para muchos precios a la vez, de cualquier producto. Primero verás qué filas "
+            "son válidas. Lo ya guardado no se borra ni se cambia."
+        )
+        template = io.StringIO()
+        csv.writer(template).writerow((*EXPECTED_COLUMNS, *OPTIONAL_COLUMNS))
+        st.download_button(
+            "Descargar plantilla vacía",
+            template.getvalue(),
+            "plantilla_observaciones.csv",
+            "text/csv",
+            icon=":material/download:",
+            on_click="ignore",
+        )
+        # Tras importar cambia la clave, y con ella se vacía el selector de archivos.
+        attempt = st.session_state.get("csv_imports", 0)
+        uploaded = st.file_uploader(
+            "Importar observaciones desde CSV", type="csv", key=f"csv_{attempt}"
+        )
+        if uploaded is None:
+            return
+        try:
+            parsed = _parse_csv(uploaded.getvalue())
+        except (ConnectorError, ValueError) as exc:
+            st.error(f"No se puede importar el archivo. {exc}")
+            return
+        try:
+            preview = _preview_import(session, parsed)
+        except SQLAlchemyError:
+            logger.exception("No se pudo previsualizar el CSV")
+            st.error(PERSISTENCE_MESSAGE)
+            return
+        _show_preview(parsed, preview)
+        if preview.imported and st.button(
+            f"Importar filas válidas ({preview.imported})", key="import_csv", type="primary"
+        ):
+
+            def import_csv() -> str:
+                report = import_observations(session, parsed)
+                st.session_state["csv_imports"] = attempt + 1
+                result = f"Guardadas: {report.imported}. Rechazadas: {len(report.rejected)}."
+                return f"CSV importado. {result}\n{report.summary()}".replace("\n", "  \n")
+
+            submit(session, import_csv)
+
+
+def _parse_csv(content: bytes) -> FetchResult:
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("No está en UTF-8. En Excel, guárdalo como «CSV UTF-8».") from exc
+    return ManualCsvConnector(text).fetch(FetchScope())
+
+
+def _preview_import(session: Session, parsed: FetchResult) -> ImportReport:
+    """Hace la importación de verdad y la deshace: así avisa también de los duplicados."""
+    try:
+        return import_observations(session, parsed)
+    finally:
+        session.rollback()
+
+
+def _show_preview(parsed: FetchResult, preview: ImportReport) -> None:
+    st.markdown("**Previsualización. Todavía no se ha guardado nada.**")
+    row = st.container(horizontal=True, gap="medium")
+    row.metric("Filas válidas", preview.imported, width="content")
+    row.metric("Filas rechazadas", len(preview.rejected), width="content")
+    rejected = {error.row_number for error in preview.rejected}
+    if preview.imported:
+        created = {
+            "Productos nuevos": preview.created_products,
+            "Variantes nuevas": preview.created_variants,
+            "Fuentes nuevas": ", ".join(preview.created_sources),
+        }
+        if new := " · ".join(f"{name}: {value}" for name, value in created.items() if value):
+            st.text(new)
+        st.dataframe(
+            [
+                {
+                    "Fila": number,
+                    "Producto": f"{o.brand} {o.product_name}",
+                    "Talla": o.size,
+                    "Tipo": label(o.observation_type),
+                    "Precio": money(o.price_minor, o.currency),
+                    "Fuente": o.source,
+                }
+                for number, o in parsed.rows
+                if number not in rejected
+            ],
+            hide_index=True,
+        )
+    if rejected:
+        st.warning("Las filas rechazadas no se guardarán. Corrígelas y vuelve a subir el archivo.")
+        st.dataframe(
+            [
+                {"Fila": error.row_number, "Motivo": "; ".join(error.reasons)}
+                for error in sorted(preview.rejected, key=lambda e: e.row_number)
+            ],
+            hide_index=True,
+        )
+    elif not preview.imported:
+        st.info("El archivo no tiene filas con datos.")
+
+
+def _connector_data(session: Session, settings: Settings) -> None:
     for key, connector in build_connectors().items():
         info = connector.info
         st.markdown(f"**{info.source_name}**: {info.permission_note}.")
@@ -251,13 +553,11 @@ def _data_entry(session: Session, settings: Settings, catalog: list[Product]) ->
             submit(session, run)
 
 
-def _observation_form(session: Session, settings: Settings) -> None:
-    variants = load_variants(session)
-    if not variants:
-        return
-    with st.expander("Añadir un precio a mano"), st.form("observation"):
+def _observation_form(session: Session, settings: Settings, variant: Variant) -> None:
+    title = products.variant_label(variant)
+    with form_expander("Añadir un precio a mano", "price_expander"), st.form("observation"):
+        st.text(f"Se guarda en: {title}")
         st.caption("Un anuncio es un precio pedido. Usa «Venta completada» solo si se vendió.")
-        variant_id = variant_select(variants, "obs_variant")
         left, right = st.columns(2)
         source = left.text_input("Fuente", key="obs_source")
         kind = left.selectbox("Tipo", list(ObservationType), format_func=label, key="obs_type")
@@ -277,9 +577,9 @@ def _observation_form(session: Session, settings: Settings) -> None:
         if st.form_submit_button("Guardar precio"):
 
             def save_observation() -> str:
-                add_manual_observation(
+                saved = add_manual_observation(
                     session,
-                    variant_id=variant_id,
+                    variant_id=variant.id,
                     source=source,
                     observed_at=local_to_utc(day, hour, settings.timezone),
                     price_minor=amount(price, "Precio", currency),
@@ -289,6 +589,7 @@ def _observation_form(session: Session, settings: Settings) -> None:
                     region=region,
                     source_reference=reference,
                 )
-                return "Precio guardado."
+                price_text = money(saved.price_minor, saved.currency)
+                return f"Precio guardado en {title}: {price_text}, {label(kind).lower()}."
 
             submit(session, save_observation)
