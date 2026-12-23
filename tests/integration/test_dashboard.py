@@ -1,6 +1,7 @@
 import csv
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from alembic import command
@@ -13,6 +14,7 @@ from app.application import drops, flags, inventory, market_data, opportunities
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
 from app.dashboard import access
+from app.dashboard.views.drops import Group, group_of
 from app.domain.models import (
     Condition,
     ObservationType,
@@ -23,6 +25,7 @@ from app.domain.models import (
 )
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import (
+    Drop,
     MarketObservation,
     Opportunity,
     Product,
@@ -1072,3 +1075,133 @@ def test_listing_does_not_take_stock_nor_accept_a_sale_date(
     lots = {lot.id: lot for lot in inventory.list_lots(session, simulation=True)}
     assert lots[stock["nuevo"]].quantity_available == 1
     assert inventory.listed_units(lots[stock["nuevo"]]) == 1
+
+
+def _add_drops(session: Session) -> dict[str, int]:
+    """Un lanzamiento por estado o fecha dudosa, todos con datos ficticios."""
+    source = drops.create_source(session, name="Tienda", source_type=SourceType.OFFICIAL)
+    now = datetime.now(UTC)
+    cases = {
+        "Hoy": (ReleaseStatus.CONFIRMED, now, "https://example.com/hoy"),
+        "Luego": (ReleaseStatus.CONFIRMED, now + timedelta(days=20), "http://localhost/x"),
+        "Lejos": (ReleaseStatus.CONFIRMED, now + timedelta(days=90), None),
+        "Rumor": (ReleaseStatus.RUMOR, now + timedelta(days=1), None),
+        "Nada": (ReleaseStatus.EXPECTED, None, None),
+        "Viejo": (ReleaseStatus.CONFIRMED, now - timedelta(days=9), None),
+        "Anulado": (ReleaseStatus.CANCELLED, now + timedelta(days=2), None),
+    }
+    ids = {}
+    for name, (status, release_at, url) in cases.items():
+        product = Product(brand="Rara" if name == "Lejos" else "Marca", name=name)
+        session.add(product)
+        session.flush()
+        drops.create_drop(
+            session,
+            product_id=product.id,
+            source_id=source.id,
+            release_status=status,
+            release_at=release_at,
+            official_url=url,
+        )
+        ids[name] = product.id
+    session.commit()
+    return ids
+
+
+def _headings(panel: AppTest) -> list[str]:
+    return [s.value for s in panel.subheader]
+
+
+def test_drops_agenda_keeps_rumors_and_unknown_dates_apart(
+    panel: AppTest, session: Session
+) -> None:
+    ids = _add_drops(session)
+    panel.run()
+    _go(panel, "Lanzamientos")
+    assert _headings(panel) == [
+        "Esta semana (1)",
+        "Próximos 30 días (1)",
+        "Más adelante (1)",
+        "Sin fecha confirmada (2)",
+    ]
+    assert set(panel.dataframe[0].value["Producto"]) == {"Marca Viejo", "Marca Anulado"}
+    names = [m.value for m in panel.main.markdown if m.value.startswith(("**Marca", "**Rara"))]
+    assert names == [
+        "**Marca Hoy**",
+        "**Marca Luego**",
+        "**Rara Lejos**",
+        "**Marca Rumor**",
+        "**Marca Nada**",
+    ]
+    assert sum("Confirmado" in b for b in _badges(panel)) == 3
+    assert "**Fecha desconocida**" in [m.value for m in panel.main.markdown]
+    captions = [c.value for c in panel.caption]
+    assert captions.count("Fecha sin confirmar") == 1
+    # Una dirección local no se ofrece como enlace.
+    assert [link.proto.url for link in panel.get("link_button")] == ["https://example.com/hoy"]
+    assert "El enlace guardado no es una dirección web válida." in captions
+    panel.button(key="sheet_4").click().run()
+    assert [t.value for t in panel.title] == ["Producto"]
+    assert panel.selectbox(key="product").value == ids["Rumor"]
+
+
+def test_drops_filters(panel: AppTest, session: Session) -> None:
+    _add_drops(session)
+    panel.run()
+    _go(panel, "Lanzamientos")
+    panel.multiselect(key="d_brand").select("Rara").run()
+    assert "Más adelante (1)" in _headings(panel) and "Esta semana (0)" in _headings(panel)
+    panel.button(key="clear_drop_filters").click().run()
+    panel.multiselect(key="d_status").select("rumor").run()
+    assert any("Se muestran 1 de 7." in c.value for c in panel.caption)
+    panel.button(key="clear_drop_filters").click().run()
+    today = datetime.now(get_settings().timezone).date()
+    panel.date_input(key="d_range").set_value((today, today + timedelta(days=30))).run()
+    assert not panel.exception
+    # Quedan fuera lo lejano, lo pasado y lo que no tiene fecha.
+    assert any("Se muestran 4 de 7." in c.value for c in panel.caption)
+
+
+def test_new_drop_is_saved_in_utc_with_its_verification(panel: AppTest, session: Session) -> None:
+    session.add(Product(brand="Marca", name="Modelo"))
+    drops.create_source(session, name="Tienda", source_type=SourceType.OFFICIAL)
+    session.commit()
+    panel.run()
+    _go(panel, "Lanzamientos")
+    panel.selectbox(key="drop_status").select(ReleaseStatus.CONFIRMED)
+    panel.time_input(key="drop_hour").set_value(time(9, 30))
+    save = next(b for b in panel.button if b.label == "Guardar lanzamiento")
+    save.click().run()
+    assert "indica también el día" in panel.error[0].value
+    assert drops.list_drops(session) == []
+    year = datetime.now(UTC).year + 2
+    panel.date_input(key="drop_day").set_value(date(year, 7, 1))
+    panel.checkbox(key="drop_verified").check()
+    _click(panel, "Guardar lanzamiento")
+    (drop,) = drops.list_drops(session)
+    assert drop.release_at == datetime(year, 7, 1, 7, 30, tzinfo=UTC)
+    assert drop.last_verified_at is not None
+    assert any(f", 01/07/{year} 09:30**" in m.value for m in panel.main.markdown)
+
+
+@pytest.mark.parametrize(
+    ("status", "release_at", "group"),
+    [
+        # En Madrid ya es lunes 28, aunque en UTC siga siendo domingo 27.
+        ("confirmed", datetime(2026, 12, 27, 23, 30, tzinfo=UTC), Group.NEXT_DAYS),
+        ("confirmed", datetime(2026, 12, 27, 22, 30, tzinfo=UTC), Group.THIS_WEEK),
+        ("confirmed", datetime(2026, 12, 22, 23, 30, tzinfo=UTC), Group.THIS_WEEK),
+        ("confirmed", datetime(2026, 12, 22, 22, 30, tzinfo=UTC), Group.PAST),
+        ("confirmed", datetime(2027, 1, 22, 12, tzinfo=UTC), Group.NEXT_DAYS),
+        ("confirmed", datetime(2027, 1, 23, 12, tzinfo=UTC), Group.LATER),
+        ("confirmed", None, Group.UNCONFIRMED),
+        ("rumor", datetime(2026, 12, 24, 12, tzinfo=UTC), Group.UNCONFIRMED),
+        ("expected", datetime(2026, 12, 24, 12, tzinfo=UTC), Group.UNCONFIRMED),
+        ("rumor", datetime(2026, 12, 1, 12, tzinfo=UTC), Group.PAST),
+        ("released", None, Group.PAST),
+        ("cancelled", datetime(2026, 12, 24, 12, tzinfo=UTC), Group.PAST),
+    ],
+)
+def test_drop_group_uses_the_local_day(status: str, release_at, group: Group) -> None:
+    drop = Drop(release_status=status, release_at=release_at)
+    assert group_of(drop, date(2026, 12, 23), ZoneInfo("Europe/Madrid")) is group
