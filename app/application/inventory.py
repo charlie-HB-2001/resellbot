@@ -544,6 +544,18 @@ def listed_units(lot: InventoryLot) -> int:
     return sum(sale.quantity for sale in lot.sales if sale.status == S.LISTED.value)
 
 
+def stock_cost(lots: Iterable[InventoryLot], currency: str) -> int:
+    """Coste de las unidades disponibles de los lotes de esa moneda; los demás no cuentan."""
+    return sum_money(
+        (
+            Money(lot.unit_cost_basis_minor * lot.quantity_available, currency)
+            for lot in lots
+            if lot.currency == currency
+        ),
+        currency,
+    ).amount_minor
+
+
 def _take_stock(session: Session, lot: InventoryLot, quantity: int) -> None:
     taken = session.execute(
         update(InventoryLot)
@@ -860,9 +872,7 @@ def inventory_summary(session: Session, *, simulation: bool) -> list[CurrencySum
             CurrencySummary(
                 currency=currency,
                 units_in_stock=sum(lot.quantity_available for lot in own_lots),
-                stock_cost_minor=total(
-                    (x.unit_cost_basis_minor * x.quantity_available for x in own_lots), currency
-                ),
+                stock_cost_minor=stock_cost(own_lots, currency),
                 realized_revenue_minor=total((sale_net_revenue(s) for s in realized), currency),
                 realized_profit_minor=total((sale_realized_profit(s) for s in realized), currency),
                 unsettled_sales=sum(

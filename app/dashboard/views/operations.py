@@ -23,6 +23,9 @@ from app.dashboard.formatting import amount, label, local_time, local_to_utc, mo
 from app.domain.models import ChangeKind, PurchaseStatus, RecordType, SaleStatus
 from app.infrastructure.database.models import InventoryLot, Purchase, Sale
 
+# Con esta clave, «Inventario» puede abrir la pestaña de ventas.
+TABS = "operations_tabs"
+SALES = "Ventas"
 IGNORE_LIMITS = "Registrar aunque supere un límite de capital"
 FIELD_LABELS = {
     "status": "Estado",
@@ -57,7 +60,9 @@ def render(page: Page) -> None:
     purchases = inventory.list_purchases(session, simulation=simulation)
     sales = inventory.list_sales(session, simulation=simulation)
     buying, selling, compared, returns, costs, corrections = st.tabs(
-        ["Compras", "Ventas", "Estimado y real", "Devoluciones", "Costes", "Corregir"]
+        ["Compras", SALES, "Estimado y real", "Devoluciones", "Costes", "Corregir"],
+        key=TABS,
+        on_change="rerun",
     )
     with buying:
         _purchases_table(purchases, settings)
@@ -331,7 +336,7 @@ def _sale_form(session: Session, lots: list[InventoryLot], simulation: bool) -> 
     if not lots:
         return
     by_id = {lot.id: lot for lot in lots}
-    with st.expander("Registrar un anuncio o una venta"), st.form("sale"):
+    with form_expander("Registrar un anuncio o una venta", "sale_expander"), st.form("sale"):
         st.caption("Los importes son el total de la venta. ResellBot no publica ni vende.")
         lot_id = st.selectbox(
             "Lote",
@@ -385,7 +390,7 @@ def _sale_status_form(session: Session, sales: list[Sale], simulation: bool) -> 
     movable = {s.id: s for s in sales if inventory.SALE_TRANSITIONS[SaleStatus(s.status)]}
     if not movable:
         return
-    with st.expander("Actualizar una venta"):
+    with form_expander("Actualizar una venta", "sale_update_expander"):
         sale_id = st.selectbox(
             "Venta",
             list(movable),
