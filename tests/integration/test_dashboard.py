@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -8,10 +8,12 @@ from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
-from app.application import drops, flags, inventory
+from app.application import drops, flags, inventory, opportunities
+from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
 from app.dashboard import access
 from app.domain.models import PurchaseStatus, ReleaseStatus, SaleStatus, SourceType
+from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import (
     MarketObservation,
     Opportunity,
@@ -59,6 +61,11 @@ def _go(panel: AppTest, page: str) -> None:
 
 def _badges(panel: AppTest) -> list[str]:
     return [m.value for m in panel.main.markdown if "-badge[" in m.value]
+
+
+def _listed(panel: AppTest) -> list[str]:
+    tables = (t.value for t in panel.dataframe)
+    return [name for t in tables if "Ventas comparables" in t for name in t["Producto"]]
 
 
 def test_menu_has_every_page(panel: AppTest) -> None:
@@ -128,7 +135,8 @@ def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> Non
     metrics = [m.label for m in panel.metric]
     assert "Beneficio estimado, conservador" in metrics and "Beneficio estimado, base" in metrics
     assert not any("ptimista" in label for label in metrics if label.startswith("Beneficio"))
-    assert any("Escenario optimista, no usar" in c.value for c in panel.caption)
+    scenarios = next(t.value for t in panel.dataframe if "Escenario" in t.value)
+    assert list(scenarios["Escenario"])[-1] == "Optimista (no usar para decidir)"
 
     _go(panel, "Operaciones")
     panel.selectbox(key="purchase_variant").select(demo)
@@ -294,7 +302,7 @@ def test_filters_and_simulated_decision(panel: AppTest) -> None:
     panel.number_input(key="f_roi").set_value(9000).run()
     assert "Ninguna oportunidad cumple los filtros." in [i.value for i in panel.info]
     panel.number_input(key="f_roi").set_value(1).run()
-    assert "opportunity" in {s.key for s in panel.selectbox}
+    assert _listed(panel) == ["DEMO Marca Ficticia Zapatilla Ficticia Uno · EU 42 · DEMO-001"]
     _go(panel, "Backtesting")
     assert "Sin comprobar" in {m.value for m in panel.metric}
 
@@ -558,3 +566,111 @@ def test_summary_lists_only_confirmed_drops(panel: AppTest, session: Session) ->
     (table,) = panel.dataframe
     assert list(table.value["Fecha"]) == ["02/01/2099 13:00"]
     assert "Con fecha pero sin confirmar: 1." in _texts(panel)
+
+
+def _mark(panel: AppTest, row: int) -> None:
+    """Marca una fila de la tabla de oportunidades, como un clic en el navegador."""
+    key = next(k for t in panel.dataframe if (k := t.key) and k.startswith("opportunities_"))
+    panel.session_state[key] = {"selection": {"rows": [row], "columns": [], "cells": []}}
+    panel.run()
+    assert not panel.exception
+
+
+def _opened(panel: AppTest) -> list[str]:
+    """Nombre del producto del detalle abierto."""
+    return [s.value for s in panel.subheader if s.value != "Calcular oportunidad"]
+
+
+def _add_opportunities(session: Session) -> None:
+    now = datetime.now(UTC)
+    for brand, sale, days in (("Alfa", 20000, 2), ("Beta", 30000, 40), ("Gamma", 15000, 5)):
+        variant = Variant(product=Product(brand=brand, name="Modelo"), size=f"EU {sale // 1000}")
+        source = Source(name=f"Fuente {brand}", source_type="manual_import")
+        session.add_all([variant, source])
+        session.flush()
+        for extra in range(4):
+            session.add(
+                MarketObservation(
+                    variant=variant,
+                    source=source,
+                    observed_at=now - timedelta(days=days + extra),
+                    price_minor=sale,
+                    currency="EUR",
+                    observation_type="completed_sale",
+                    condition="new",
+                )
+            )
+        session.flush()
+        opportunities.calculate_opportunity(
+            session, variant.id, AcquisitionCosts(10000, 0, 0, 0), SellingCosts(1000, 0, 500, 0)
+        )
+    session.commit()
+
+
+def test_opportunities_are_sorted_filtered_and_cleared(panel: AppTest, session: Session) -> None:
+    _add_opportunities(session)
+    panel.run()
+    _go(panel, "Oportunidades")
+    panel.checkbox(key="include_closed").check().run()
+
+    def brands() -> list[str]:
+        return [name.split()[0] for name in _listed(panel)]
+
+    panel.selectbox(key="order").select(OpportunityOrder.CONSERVATIVE_PROFIT).run()
+    assert brands() == ["Beta", "Alfa", "Gamma"]
+    panel.selectbox(key="order").select(OpportunityOrder.DATA_AGE).run()
+    assert brands() == ["Alfa", "Gamma", "Beta"]
+
+    panel.multiselect(key="f_brand").set_value(["Alfa", "Beta"]).run()
+    assert brands() == ["Alfa", "Beta"]
+    panel.selectbox(key="f_age").select(30).run()
+    assert brands() == ["Alfa"]
+    assert "Filtros activos: Marca: Alfa, Beta · Datos de hasta 30 días" in [
+        t.value for t in panel.text
+    ]
+    panel.selectbox(key="f_data").select(True).run()
+    assert "Ninguna oportunidad cumple los filtros." in [i.value for i in panel.info]
+
+    _click(panel, "Limpiar filtros")
+    assert brands() == ["Alfa", "Gamma", "Beta"]
+    assert next(b for b in panel.button if b.label == "Limpiar filtros").disabled
+    assert not any(t.value.startswith("Filtros activos") for t in panel.text)
+
+
+def test_detail_stays_on_the_same_opportunity(panel: AppTest, session: Session) -> None:
+    _add_opportunities(session)
+    panel.run()
+    _go(panel, "Oportunidades")
+    panel.checkbox(key="include_closed").check().run()
+    panel.selectbox(key="order").select(OpportunityOrder.CONSERVATIVE_PROFIT).run()
+    assert _opened(panel) == []
+    _mark(panel, 1)
+    assert _opened(panel) == ["Alfa Modelo"]
+    # Al ordenar y filtrar, Alfa cambia de fila, pero el detalle sigue siendo el suyo.
+    panel.selectbox(key="order").select(OpportunityOrder.DATA_AGE).run()
+    assert _opened(panel) == ["Alfa Modelo"]
+    panel.multiselect(key="f_brand").set_value(["Alfa"]).run()
+    assert _opened(panel) == ["Alfa Modelo"]
+    _click(panel, "Cerrar detalle")
+    assert _opened(panel) == [] and panel.multiselect(key="f_brand").value == ["Alfa"]
+
+
+def test_status_can_be_changed_and_recovered(panel: AppTest, session: Session) -> None:
+    _add_opportunities(session)
+    panel.run()
+    _go(panel, "Oportunidades")
+    panel.multiselect(key="f_brand").set_value(["Beta"]).run()
+    _mark(panel, 0)
+    # Beta tiene pocas ventas y las últimas son de hace más de 30 días.
+    (warning,) = [w.value for w in panel.main.warning]
+    assert "Pocas ventas comparables: 4." in warning and "de hace 40 días" in warning
+    beta = session.scalar(select(Opportunity).join(Variant).join(Product).filter_by(brand="Beta"))
+    _click(panel, "Descartar")
+    session.refresh(beta)
+    assert beta.status == "dismissed" and _listed(panel) == []
+    panel.checkbox(key="include_closed").check().run()
+    _mark(panel, 0)
+    _click(panel, "Recuperar en seguimiento")
+    session.refresh(beta)
+    assert beta.status == "watch"
+    assert not inventory.list_purchases(session, simulation=True)
