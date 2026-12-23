@@ -177,13 +177,14 @@ def _toolbar(stock: list[Stock]) -> list[Stock]:
         key="lot_filters",
     ):
         found, applied = _filtered(stock)
-    row.button(
-        "Limpiar filtros",
-        icon=":material/filter_list_off:",
-        key="clear_lot_filters",
-        on_click=lambda: st.session_state.update(NO_FILTERS),
-        disabled=not active,
-    )
+        # Dentro del panel: con él cerrado, Streamlit no entera al navegador y el filtro vuelve.
+        st.button(
+            "Limpiar filtros",
+            icon=":material/filter_list_off:",
+            key="clear_lot_filters",
+            on_click=lambda: st.session_state.update(NO_FILTERS),
+            disabled=not active,
+        )
     order = row.selectbox("Ordenar por", list(LotOrder), key="lot_order", width=250)
     if applied:
         st.text(f"Filtros activos: {' · '.join(applied)}")

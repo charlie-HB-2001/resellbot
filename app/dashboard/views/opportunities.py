@@ -99,13 +99,14 @@ def _toolbar(
         f"Filtros ({active})" if active else "Filtros", icon=":material/filter_list:", key="filters"
     ):
         chosen_filter = _filters(everything)
-    row.button(
-        "Limpiar filtros",
-        icon=":material/filter_list_off:",
-        key="clear_filters",
-        on_click=_clear_filters,
-        disabled=not active,
-    )
+        # Dentro del panel: con él cerrado, Streamlit no entera al navegador y el filtro vuelve.
+        st.button(
+            "Limpiar filtros",
+            icon=":material/filter_list_off:",
+            key="clear_filters",
+            on_click=_clear_filters,
+            disabled=not active,
+        )
     order = row.selectbox(
         "Ordenar por", list(ORDERS), format_func=ORDERS.get, key="order", width=220
     )
