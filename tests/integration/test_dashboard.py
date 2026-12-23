@@ -150,8 +150,10 @@ def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> Non
     panel.selectbox(key="purchase_variant").select(demo)
     panel.text_input(key="purchase_price").input("120")
     panel.selectbox(key="purchase_status").select("Recibida")
+    _click(panel, "Revisar compra")
     _click(panel, "Guardar compra")
     panel.text_input(key="sale_gross").input("180")
+    _click(panel, "Revisar venta")
     _click(panel, "Guardar venta")
     panel.selectbox(key="sale_action_1").select("Completada").run()
     panel.text_input(key="gross_sale_minor_1").input("175,50")
@@ -183,6 +185,7 @@ def test_real_purchase_closes_the_opportunity(
     panel.selectbox(key="purchase_variant").select(demo)
     panel.text_input(key="purchase_price").input("120")
     panel.selectbox(key="purchase_status").select("Pedida")
+    _click(panel, "Revisar compra")
     _click(panel, "Guardar compra")
     assert session.scalar(select(Opportunity)).status == "purchased"
     assert len(inventory.list_purchases(session, simulation=False)) == 1
@@ -276,6 +279,8 @@ def test_limits_correction_and_history(
     _go(panel, "Operaciones")
     panel.text_input(key="purchase_price").input("120")
     panel.selectbox(key="purchase_status").select("Recibida")
+    _click(panel, "Revisar compra")
+    assert "capital disponible" in panel.main.warning[0].value
     next(b for b in panel.button if b.label == "Guardar compra").click().run()
     assert "capital disponible" in panel.error[0].value
     panel.checkbox(key="purchase_ignore_limits").check()
@@ -286,9 +291,11 @@ def test_limits_correction_and_history(
     _go(panel, "Operaciones")
     prefix = f"fix_purchase_{purchase.id}"
     panel.text_input(key=f"{prefix}_unit_purchase_price_minor").input("90")
-    next(b for b in panel.button if b.label == "Guardar corrección").click().run()
+    next(b for b in panel.button if b.label == "Revisar corrección").click().run()
     assert "motivo" in panel.error[0].value
     panel.text_input(key=f"{prefix}_reason").input("Precio mal copiado")
+    _click(panel, "Revisar corrección")
+    assert _reviewed(panel)["Precio por unidad"] == "120.00 EUR → 90.00 EUR"
     _click(panel, "Guardar corrección")
     tables = " ".join(frame.value.to_string() for frame in panel.dataframe)
     assert "120.00 EUR → 90.00 EUR" in tables and "Precio mal copiado" in tables
@@ -568,9 +575,11 @@ def test_estimated_and_realized_profit_side_by_side(panel: AppTest) -> None:
     panel.selectbox(key="purchase_variant").select(demo)
     panel.text_input(key="purchase_price").input("120")
     panel.selectbox(key="purchase_status").select("Recibida")
+    _click(panel, "Revisar compra")
     _click(panel, "Guardar compra")
     panel.text_input(key="sale_gross").input("130")
     panel.selectbox(key="sale_status").select("Completada")
+    _click(panel, "Revisar venta")
     _click(panel, "Guardar venta")
     _click(panel, "Guardar cambio")  # marcarla como cobrada
     metrics = {m.label: m.value for m in panel.metric}
@@ -796,6 +805,45 @@ def test_status_can_be_changed_and_recovered(panel: AppTest, session: Session) -
     assert not inventory.list_purchases(session, simulation=True)
 
 
+def _reviewed(panel: AppTest) -> dict[str, str]:
+    (summary,) = (t.value for t in panel.table)
+    return dict(zip(summary["Dato"], summary["Valor"], strict=True))
+
+
+def test_purchase_is_reviewed_before_saving(panel: AppTest, session: Session) -> None:
+    session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
+    session.commit()
+    panel.run()
+    _go(panel, "Operaciones")
+    panel.number_input(key="purchase_quantity").set_value(3)
+    panel.text_input(key="purchase_price").input("33")
+    panel.text_input(key="purchase_inbound").input("1")
+    panel.text_input(key="purchase_retailer").input("Tienda X")
+    panel.date_input(key="purchase_day").set_value(date(2026, 1, 15))
+    panel.selectbox(key="purchase_status").select("Recibida")
+    _click(panel, "Revisar compra")
+    facts = _reviewed(panel)
+    assert (facts["Coste total"], facts["Modo"]) == ("100.00 EUR", "SIMULADA")
+    assert facts["Coste real por unidad"] == "1 a 33.34 EUR y 2 a 33.33 EUR"
+    assert facts["Fecha"] == "15/01/2026 12:00"
+    assert not inventory.list_purchases(session, simulation=True)
+
+    # Volver conserva lo escrito.
+    _click(panel, "Volver a editar")
+    assert panel.text_input(key="purchase_price").value == "33"
+    assert panel.text_input(key="purchase_retailer").value == "Tienda X"
+    _click(panel, "Revisar compra")
+    _click(panel, "Guardar compra")
+    (purchase,) = inventory.list_purchases(session, simulation=True)
+    assert inventory.purchase_total_cost(purchase) == 10000
+    assert sorted((x.quantity_available, x.unit_cost_basis_minor) for x in purchase.lots) == [
+        (1, 3334),
+        (2, 3333),
+    ]
+    # Después de guardar, el formulario queda vacío y otra compra igual es otra compra.
+    assert panel.text_input(key="purchase_price").value == ""
+
+
 def _add_lot(session: Session, size: str, days: int, quantity: int, price: int, **values) -> int:
     variant = Variant(product=Product(brand=f"Marca {size[-2:]}", name="Modelo"), size=size)
     session.add(variant)
@@ -949,3 +997,78 @@ def test_empty_inventory_leads_to_what_is_missing(panel: AppTest, session: Sessi
     _go(panel, "Inventario")
     _click(panel, "Registrar compra")
     assert [e.label for e in panel.expander if e.proto.expanded] == ["Registrar una compra"]
+
+
+def test_closing_an_operation_needs_confirmation(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    panel.run()
+    _go(panel, "Operaciones")
+    purchase = inventory.list_purchases(session, simulation=True)[-1]
+    panel.selectbox(key="move_purchase").select(purchase.id).run()
+    assert "Recibida → Devuelta" in _texts(panel)
+    assert panel.button(key="move_purchase_button").disabled
+    panel.checkbox(key=f"confirm_purchase_{purchase.id}_returned").check().run()
+    _click(panel, "Cambiar estado")
+    session.expire_all()
+    assert purchase.status == PurchaseStatus.RETURNED
+
+    # Cancelar una venta pendiente devuelve su unidad al stock.
+    panel.selectbox(key="move_sale").select(2).run()
+    panel.selectbox(key="sale_action_2").select("Cancelada").run()
+    assert panel.button(key="move_sale_button").disabled
+    panel.checkbox(key="confirm_sale_2_cancelled").check().run()
+    _click(panel, "Guardar cambio")
+    session.expire_all()
+    lots = {lot.id: lot for lot in inventory.list_lots(session, simulation=True)}
+    assert lots[stock["viejo"]].quantity_available == 5
+
+
+def _open_row(panel: AppTest, key: str) -> None:
+    panel.session_state[key] = {"selection": {"rows": [0], "columns": [], "cells": []}}
+    panel.run()
+    assert not panel.exception
+
+
+def test_unsettled_sales_are_apart_and_open_with_their_history(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    panel.run()
+    _go(panel, "Operaciones")
+    metrics = {m.label: m.value for m in panel.metric}
+    assert metrics["Ventas pendientes de cobro"] == "1"
+    assert metrics["Resultado si se cobran (EUR)"] == "70.00 EUR"
+    table = next(t.value for t in panel.dataframe if "Cobro" in t.value)
+    assert list(table["Cobro"]) == ["Pendiente de cobro", "—"]
+    assert list(table["Beneficio realizado"]) == ["—", "—"]
+
+    panel.toggle(key="only_waiting").set_value(True).run()
+    _open_row(panel, "sales_2")
+    assert {m.label: m.value for m in panel.metric}["Beneficio realizado"] == "Todavía no"
+    _click(panel, "Actualizar esta venta")
+    assert panel.selectbox(key="move_sale").value == 2
+    _click(panel, "Guardar cambio")  # la primera opción es completarla
+    assert any("sin completar → Completada" in t.value.to_string() for t in panel.dataframe)
+    _click(panel, "Corregir un dato")
+    assert panel.session_state["operations_tabs"] == "Corregir"
+    assert panel.selectbox(key="correct_record").value == ("sale", 2)
+
+
+def test_listing_does_not_take_stock_nor_accept_a_sale_date(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    panel.run()
+    _go(panel, "Operaciones")
+    panel.selectbox(key="sale_lot").select(stock["nuevo"])
+    panel.text_input(key="sale_gross").input("120")
+    panel.date_input(key="sale_day").set_value(date(2026, 1, 15))
+    next(b for b in panel.button if b.label == "Revisar venta").click().run()
+    assert "no lleva fecha de venta" in panel.error[0].value
+    panel.date_input(key="sale_day").set_value(None)
+    _click(panel, "Revisar venta")
+    assert _reviewed(panel)["Fecha de venta"] == "no se ha vendido"
+    _click(panel, "Guardar venta")
+    session.expire_all()
+    lots = {lot.id: lot for lot in inventory.list_lots(session, simulation=True)}
+    assert lots[stock["nuevo"]].quantity_available == 1
+    assert inventory.listed_units(lots[stock["nuevo"]]) == 1
