@@ -10,6 +10,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import select, update
@@ -28,7 +29,14 @@ from app.domain.models import (
     SourceType,
 )
 from app.domain.money import BASE_CURRENCY, Money
-from app.domain.pricing import PRICE_TYPES, PriceBasis, PricePoint, normalize_region
+from app.domain.pricing import (
+    LISTING_TYPES,
+    PRICE_TYPES,
+    PriceBasis,
+    PricePoint,
+    normalize_region,
+    select_comparables,
+)
 from app.domain.profitability import (
     AcquisitionCosts,
     ProfitEstimate,
@@ -79,22 +87,23 @@ def _optional_date(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
+def _saved_point(observation: dict[str, Any]) -> PricePoint:
+    return PricePoint(
+        price_minor=observation["price_minor"],
+        observed_at=datetime.fromisoformat(observation["observed_at"]),
+        observation_type=ObservationType(observation["type"]),
+        currency=observation["currency"],
+        condition=Condition(observation["condition"]),
+        region=observation["region"],
+        source=observation["source"],
+    )
+
+
 def evaluate_inputs(inputs: dict[str, Any]) -> Analysis:
     """Calcula solo a partir de las entradas guardadas; mismo dato, mismo resultado."""
     if inputs["version"] != CALCULATION_VERSION:
         raise RuleViolation(f"Cálculo hecho con otra versión de fórmula: {inputs['version']}")
-    points = [
-        PricePoint(
-            price_minor=o["price_minor"],
-            observed_at=datetime.fromisoformat(o["observed_at"]),
-            observation_type=ObservationType(o["type"]),
-            currency=o["currency"],
-            condition=Condition(o["condition"]),
-            region=o["region"],
-            source=o["source"],
-        )
-        for o in inputs["observations"]
-    ]
+    points = [_saved_point(o) for o in inputs["observations"]]
     request = AnalysisRequest(
         acquisition=AcquisitionCosts(**inputs["acquisition"]),
         selling=SellingCosts(**inputs["selling"]),
@@ -533,6 +542,7 @@ class OpportunityFilter:
     min_score: int | None = None
     min_roi_basis_points: int | None = None
     max_data_age_days: int | None = None
+    uses_demo_data: bool | None = None
 
     def matches(self, opportunity: Opportunity, now: datetime) -> bool:
         product = opportunity.variant.product
@@ -542,6 +552,7 @@ class OpportunityFilter:
             and (not self.categories or product.category in self.categories)
             and (not self.sizes or opportunity.variant.size in self.sizes)
             and (not self.confidences or opportunity.confidence in self.confidences)
+            and self.uses_demo_data in (None, opportunity.uses_demo_data)
             and _at_least(opportunity.score, self.min_score)
             and _at_least(opportunity.estimated_roi_basis_points, self.min_roi_basis_points)
             and (self.max_data_age_days is None or (age or 0) <= self.max_data_age_days)
@@ -559,3 +570,96 @@ def data_age_days(opportunity: Opportunity, now: datetime) -> int | None:
     if not analysis or not analysis["price"]:
         return None
     return analysis["price"]["latest_age_days"] + max((now - opportunity.calculated_at).days, 0)
+
+
+# --- Lectura de un cálculo guardado ------------------------------------------
+
+
+def conservative_profit(opportunity: Opportunity) -> int | None:
+    analysis = opportunity.analysis
+    if not analysis or not analysis["scenarios"]:
+        return None
+    return analysis["scenarios"][Scenario.CONSERVATIVE]["profit_minor"]
+
+
+def comparable_sales(opportunity: Opportunity) -> int:
+    """Ventas completadas que fijan el precio. Un anuncio no es una venta: cuenta 0."""
+    analysis = opportunity.analysis
+    price = analysis["price"] if analysis else None
+    return price["sample_size"] if price and price["basis"] == PriceBasis.COMPLETED_SALES else 0
+
+
+def split_observations(
+    opportunity: Opportunity,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Observaciones guardadas en el cálculo: las que fijan el precio y las demás.
+
+    Repite la selección del motor con las entradas guardadas, no con los datos de hoy.
+    """
+    inputs = json.loads(opportunity.calculation_inputs or "{}")
+    observations = inputs.get("observations", [])
+    analysis = opportunity.analysis
+    price = analysis["price"] if analysis else None
+    if price is None:
+        return [], observations
+    is_sale = price["basis"] == PriceBasis.COMPLETED_SALES
+    types = {ObservationType.COMPLETED_SALE} if is_sale else LISTING_TYPES
+    until = datetime.fromisoformat(inputs["as_of"])
+    since = until - timedelta(days=price["window_days"])
+    used, others = [], []
+    for observation in observations:
+        point = _saved_point(observation)
+        comparable = select_comparables(
+            [point], Condition(inputs["condition"]), inputs["region"]
+        ).points
+        fits = (
+            comparable and point.observation_type in types and since <= point.observed_at <= until
+        )
+        (used if fits else others).append(observation)
+    return used, others
+
+
+def data_warnings(opportunity: Opportunity, now: datetime) -> list[str]:
+    """Avisos de pocas ventas o datos anticuados, con los umbrales de ese cálculo."""
+    analysis = opportunity.analysis
+    if analysis is None:
+        return []
+    warnings = [r["message"] for r in analysis["risks"] if r["code"] == "few_sales"]
+    config = AnalysisConfig(**json.loads(opportunity.calculation_inputs or "{}")["config"])
+    age = data_age_days(opportunity, now)
+    if age is not None and age > config.medium_confidence_days:
+        warnings.append(f"Datos anticuados: el más reciente es de hace {age} días.")
+    return warnings
+
+
+class OpportunityOrder(StrEnum):
+    SCORE = "score"
+    CONSERVATIVE_PROFIT = "conservative_profit"
+    ROI = "roi"
+    COMPARABLE_SALES = "comparable_sales"
+    DATA_AGE = "data_age"
+
+
+def sort_opportunities(
+    found: Sequence[Opportunity], order: OpportunityOrder, now: datetime
+) -> list[Opportunity]:
+    """De mejor a peor en el criterio elegido; las que no tienen el dato, al final."""
+
+    def value(opportunity: Opportunity) -> int | None:
+        match order:
+            case OpportunityOrder.SCORE:
+                return opportunity.score
+            case OpportunityOrder.CONSERVATIVE_PROFIT:
+                return conservative_profit(opportunity)
+            case OpportunityOrder.ROI:
+                return opportunity.estimated_roi_basis_points
+            case OpportunityOrder.COMPARABLE_SALES:
+                return comparable_sales(opportunity)
+            case OpportunityOrder.DATA_AGE:
+                age = data_age_days(opportunity, now)
+                return None if age is None else -age  # primero, los datos más recientes
+
+    values = {o.id: value(o) for o in found}
+    known = [o for o in found if values[o.id] is not None]
+    unknown = [o for o in found if values[o.id] is None]
+    return sorted(known, key=lambda o: values[o.id], reverse=True) + unknown

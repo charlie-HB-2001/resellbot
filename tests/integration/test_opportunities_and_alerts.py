@@ -22,7 +22,7 @@ from app.domain.models import (
 )
 from app.domain.profitability import AcquisitionCosts, Scenario, SellingCosts
 from app.infrastructure.connectors.example_source import DemoConnector
-from app.infrastructure.database.models import Opportunity, Variant
+from app.infrastructure.database.models import Opportunity, Product, Variant
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 BUY, SELL = AcquisitionCosts(10000), SellingCosts(1000, 500)
@@ -289,3 +289,46 @@ def test_demo_data_is_labelled_never_alerted_and_never_mixed(session: Session) -
     )
     real = opportunities.calculate_opportunity(session, variant.id, BUY, SELL, now=NOW)
     assert not real.uses_demo_data and real.estimated_sale_price_minor == 20000
+
+
+def test_saved_prices_are_split_as_the_engine_used_them(session: Session) -> None:
+    variant_id = _observe(session, days=1, price=18000, region="ES")
+    _observe(session, days=2, price=18100, region="ES")
+    _observe(session, days=3, price=18200)
+    _observe(session, days=45, price=9000, region="ES")  # fuera de la ventana usada
+    _observe(session, days=4, price=9100, region="US")
+    _observe(session, days=5, price=9200, currency="USD")
+    _observe(session, days=6, price=9300, condition=Condition.USED)
+    _observe(session, days=7, price=9400, observation_type=ObservationType.ASK)
+    opportunity = opportunities.calculate_opportunity(
+        session, variant_id, BUY, SELL, now=NOW, region="es"
+    )
+    used, others = opportunities.split_observations(opportunity)
+    assert [o["price_minor"] for o in used] == [18200, 18100, 18000]
+    assert len(used) == opportunity.analysis["price"]["sample_size"]
+    assert len(others) == 5 and opportunities.comparable_sales(opportunity) == 3
+    # Un dato guardado después no cambia lo que usó este cálculo.
+    _observe(session, days=1, price=18300, region="ES")
+    assert opportunities.split_observations(opportunity) == (used, others)
+
+
+def test_listings_never_count_as_sales(session: Session) -> None:
+    variant_id = _observe(session, days=1, observation_type=ObservationType.ACTIVE_LISTING)
+    opportunity = opportunities.calculate_opportunity(session, variant_id, BUY, SELL, now=NOW)
+    used, others = opportunities.split_observations(opportunity)
+    assert (len(used), others) == (1, [])
+    assert opportunities.comparable_sales(opportunity) == 0
+    assert opportunities.data_warnings(opportunity, NOW) == ["Pocas ventas comparables: 0."]
+    late = opportunities.data_warnings(opportunity, NOW + timedelta(days=60))
+    assert late[-1] == "Datos anticuados: el más reciente es de hace 61 días."
+
+
+@pytest.mark.parametrize("order", list(opportunities.OpportunityOrder))
+def test_unknown_values_are_sorted_last(session: Session, order) -> None:
+    good = _good_opportunity(session)
+    product = Product(brand="Otra", name="Sin precios")
+    empty_variant = Variant(product=product, size="EU 40")
+    session.add(empty_variant)
+    session.flush()
+    empty = opportunities.calculate_opportunity(session, empty_variant.id, BUY, SELL, now=NOW)
+    assert opportunities.sort_opportunities([empty, good], order, NOW) == [good, empty]
