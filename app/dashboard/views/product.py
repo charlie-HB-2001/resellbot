@@ -8,6 +8,7 @@ import logging
 from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import altair as alt
 import streamlit as st
@@ -52,6 +53,7 @@ from app.infrastructure.connectors.manual_csv import (
     EXPECTED_COLUMNS,
     OPTIONAL_COLUMNS,
     ManualCsvConnector,
+    decode_csv,
 )
 from app.infrastructure.connectors.registry import build_connectors
 from app.infrastructure.database.models import Drop, MarketObservation, Product, Variant
@@ -499,7 +501,7 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
         _edit_product(session, product)
     if variant:
         _edit_variant(session, variant)
-    _csv_import(session)
+    _csv_import(session, page.settings)
     _connector_data(session, page.settings)
 
 
@@ -579,11 +581,12 @@ def _edit_variant(session: Session, variant: Variant) -> None:
             submit(session, save)
 
 
-def _csv_import(session: Session) -> None:
+def _csv_import(session: Session, settings: Settings) -> None:
     with form_expander("Importar un CSV", "csv_expander"):
         st.caption(
             "Sirve para muchos precios a la vez, de cualquier producto. Primero verás qué filas "
-            "son válidas. Lo ya guardado no se borra ni se cambia."
+            "son válidas. Lo ya guardado no se borra ni se cambia. Las fechas, como 31/12/2026 o "
+            "31/12/2026 18:30."
         )
         template = io.StringIO()
         csv.writer(template, delimiter=";").writerow((*EXPECTED_COLUMNS, *OPTIONAL_COLUMNS))
@@ -603,7 +606,9 @@ def _csv_import(session: Session) -> None:
         if uploaded is None:
             return
         try:
-            parsed = _parse_csv(uploaded.getvalue())
+            text = decode_csv(uploaded.getvalue())
+            connector = ManualCsvConnector(text, timezone=settings.timezone)
+            parsed = connector.fetch(FetchScope())
         except (ConnectorError, ValueError) as exc:
             st.error(f"No se puede importar el archivo. {exc}")
             return
@@ -613,7 +618,7 @@ def _csv_import(session: Session) -> None:
             logger.exception("No se pudo previsualizar el CSV")
             st.error(PERSISTENCE_MESSAGE)
             return
-        _show_preview(parsed, preview)
+        _show_preview(parsed, preview, settings.timezone)
         if preview.imported and st.button(
             f"Importar filas válidas ({preview.imported})", key="import_csv", type="primary"
         ):
@@ -627,14 +632,6 @@ def _csv_import(session: Session) -> None:
             submit(session, import_csv)
 
 
-def _parse_csv(content: bytes) -> FetchResult:
-    try:
-        text = content.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ValueError("No está en UTF-8. En Excel, guárdalo como «CSV UTF-8».") from exc
-    return ManualCsvConnector(text).fetch(FetchScope())
-
-
 def _preview_import(session: Session, parsed: FetchResult) -> ImportReport:
     """Hace la importación de verdad y la deshace: así avisa también de los duplicados."""
     try:
@@ -643,7 +640,7 @@ def _preview_import(session: Session, parsed: FetchResult) -> ImportReport:
         session.rollback()
 
 
-def _show_preview(parsed: FetchResult, preview: ImportReport) -> None:
+def _show_preview(parsed: FetchResult, preview: ImportReport, timezone: ZoneInfo) -> None:
     st.markdown("**Previsualización. Todavía no se ha guardado nada.**")
     row = st.container(horizontal=True, gap="medium")
     row.metric("Filas válidas", preview.imported, width="content")
@@ -663,6 +660,7 @@ def _show_preview(parsed: FetchResult, preview: ImportReport) -> None:
                     "Fila": number,
                     "Producto": f"{o.brand} {o.product_name}",
                     "Talla": o.size,
+                    "Fecha": local_time(o.observed_at, timezone),
                     "Tipo": label(o.observation_type),
                     "Precio": money(o.price_minor, o.currency),
                     "Fuente": o.source,

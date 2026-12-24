@@ -501,7 +501,7 @@ def test_csv_is_previewed_before_saving(panel: AppTest, session: Session) -> Non
 
     upload((fixtures / "observaciones_con_errores.csv").read_bytes())
     assert "no se guardarán" in panel.main.warning[0].value
-    for content, reason in ((b"a,b\n1,2\n", "faltan columnas"), (b"\xff\xfe", "UTF-8")):
+    for content, reason in ((b"a,b\n1,2\n", "faltan columnas"), (b"\x81", "UTF-8")):
         assert upload(content) == {}
         assert reason in panel.error[0].value
     assert saved() == 3
