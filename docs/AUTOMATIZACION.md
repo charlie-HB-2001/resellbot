@@ -70,7 +70,11 @@ conexión antes de confirmarlo, ese aviso puede llegar dos veces.
 4. Pon `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `.env` y arranca el programador.
 
 Comandos: `/start`, `/help`, `/opportunities`, `/drops`, `/inventory`, `/capital`, `/profit`,
-`/pause` y `/resume`.
+`/months`, `/pause` y `/resume`.
+
+`/inventory` añade los días desde la compra y el precio mínimo para no perder en el marketplace más
+barato de tus tarifas, sin contar el envío. `/months` da el beneficio de los últimos seis meses. En modo
+real, `/opportunities` y el resumen diario no cuentan las oportunidades con datos ficticios.
 
 Solo responden a los chats de `TELEGRAM_ALLOWED_CHAT_IDS` (si está vacío, el de
 `TELEGRAM_CHAT_ID`). En un grupo, la persona que escribe también debe estar en la lista. A los

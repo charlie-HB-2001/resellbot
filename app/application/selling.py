@@ -48,3 +48,13 @@ def selling_options(
         )
         options.append(SellingOption(fee, break_even, target))
     return sorted(options, key=lambda o: (o.break_even_minor is None, o.break_even_minor or 0))
+
+
+def cheapest_break_even(
+    session: Session, lot: InventoryLot, *, config: AnalysisConfig
+) -> SellingOption | None:
+    """La tarifa que permite vender más barato sin perder, sin contar el envío de salida."""
+    options = selling_options(
+        session, lot, outbound_shipping_minor=0, roi_basis_points=0, config=config
+    )
+    return next((o for o in options if o.break_even_minor is not None), None)

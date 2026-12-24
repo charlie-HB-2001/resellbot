@@ -23,11 +23,12 @@ from app.application.capital import capital_status
 from app.application.connectors import run_connector
 from app.application.drops import create_drop, create_source
 from app.application.errors import ConflictError
+from app.application.fees import create_fee_schedule
 from app.application.market_data import add_manual_observation
 from app.application.notifications import NotificationError
 from app.application.summary import estimated_stock_profit
 from app.application.task_runner import TaskContext, TaskDefinition, run_task
-from app.application.tasks import TaskServices, build_tasks
+from app.application.tasks import TaskServices, build_tasks, daily_summary_text
 from app.config import Settings
 from app.domain.capital import CapitalLimits
 from app.domain.errors import ErrorKind
@@ -541,6 +542,48 @@ def test_commands(session: Session) -> None:
     assert "51.60" not in realized
     assert "No conozco" in _ask(session, "/comprar")
     assert "/help" in _ask(session, "hola")
+
+
+def test_inventory_and_months_commands(session: Session) -> None:
+    assert "Todavía no hay" in _ask(session, "/months")
+    variant_id = _opportunity(session).variant_id
+    purchase = inventory.create_purchase(
+        session,
+        variant_id=variant_id,
+        quantity=2,
+        unit_purchase_price_minor=9000,
+        status=PurchaseStatus.RECEIVED,
+        purchase_at=NOW - timedelta(days=40),
+        simulation=False,
+    )
+    for settled_at in (NOW - timedelta(days=35), None):
+        inventory.create_sale(
+            session,
+            inventory_lot_id=purchase.lots[0].id,
+            quantity=1,
+            gross_sale_minor=15000,
+            status=SaleStatus.COMPLETED if settled_at else SaleStatus.LISTED,
+            settled_at=settled_at,
+            simulation=False,
+        )
+    session.commit()
+    assert "Mínimo" not in _ask(session, "/inventory")
+    for name, points in (("Caro", 2000), ("Barato", 1000)):
+        create_fee_schedule(session, marketplace=name, region="ES", fee_basis_points=points)
+    reply = _ask(session, "/inventory")
+    assert "40 días" in reply and "en Barato" in reply and "no incluye el envío" in reply
+    months = _ask(session, "/months")
+    assert "60,00 € (1 uds., ingresos 150,00 €)" in months
+
+
+def test_demo_opportunities_do_not_count_in_real_mode(session: Session) -> None:
+    _opportunity(session).uses_demo_data = True
+    session.commit()
+    assert "No hay oportunidades" in _ask(session, "/opportunities")
+    assert "FICTICIOS" in _ask(session, "/opportunities", _settings(simulation_mode=True))
+    for simulation, count in ((False, 0), (True, 1)):
+        settings = _settings(simulation_mode=simulation)
+        assert f"abiertas: {count}" in daily_summary_text(session, settings, NOW)
 
 
 def test_pause_and_resume(session: Session) -> None:

@@ -259,10 +259,12 @@ def daily_summary_text(session: Session, settings: Settings, now: datetime) -> s
     realized = ", ".join(str(Money(t.realized_profit_minor, t.currency)) for t in totals)
     estimated = estimated_stock_profit(session, simulation=simulation)
     available = capital.available_minor
+    # En modo real, los datos ficticios no cuentan como oportunidades.
+    open_opportunities = list_opportunities(session, include_demo=simulation)
     late = stale_orders(session, older_than=settings.stale_order, simulation=simulation, now=now)
     lines = [
         f"Resumen del {now.astimezone(settings.timezone):%d/%m/%Y}",
-        f"Oportunidades abiertas: {len(list_opportunities(session))}",
+        f"Oportunidades abiertas: {len(open_opportunities)}",
         "Lanzamientos en 7 días: "
         f"{len(upcoming_drops(session, within=timedelta(days=7), now=now))}",
         f"Unidades en stock: {sum(t.units_in_stock for t in totals)}",

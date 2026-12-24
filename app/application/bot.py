@@ -21,6 +21,8 @@ from app.application.inventory import inventory_summary, list_lots
 from app.application.notifications import tag_simulation
 from app.application.opportunities import RECOMMENDATION_LABELS, list_opportunities
 from app.application.products import variant_label
+from app.application.results import monthly_results
+from app.application.selling import cheapest_break_even
 from app.application.summary import (
     estimated_stock_profit,
     pending_sales_profit,
@@ -30,18 +32,21 @@ from app.application.tasks import RELEASE_LABELS
 from app.config import Settings
 from app.domain.models import Recommendation, ReleaseStatus
 from app.domain.money import BASE_CURRENCY, Money
+from app.infrastructure.database.models import InventoryLot
 
 logger = logging.getLogger(__name__)
 
 MAX_ITEMS = 5
+MAX_MONTHS = 6
 MAX_LENGTH = 4000  # Telegram admite 4096 caracteres
 
 HELP = """Comandos:
 /opportunities - oportunidades recientes
 /drops - lanzamientos próximos
-/inventory - inventario
+/inventory - inventario, con el precio mínimo para no perder
 /capital - capital comprometido y disponible
 /profit - beneficio realizado y estimado, por separado
+/months - resultado de los últimos meses
 /pause - pausar las tareas no críticas
 /resume - reanudarlas
 /help - esta lista"""
@@ -84,8 +89,10 @@ def parse_update(update: dict[str, Any]) -> IncomingCommand | None:
     )
 
 
-def _opportunities(session: Session, _settings: Settings, _now: datetime) -> str:
-    found = [o for o in list_opportunities(session) if o.estimated_profit_minor is not None]
+def _opportunities(session: Session, settings: Settings, _now: datetime) -> str:
+    # En modo real, los datos ficticios no cuentan como oportunidades.
+    candidates = list_opportunities(session, include_demo=settings.simulation_mode)
+    found = [o for o in candidates if o.estimated_profit_minor is not None]
     found.sort(key=lambda o: o.calculated_at, reverse=True)
     if not found:
         return "No hay oportunidades abiertas con beneficio estimado."
@@ -117,18 +124,31 @@ def _drops(session: Session, settings: Settings, now: datetime) -> str:
     return "\n".join(lines)
 
 
-def _inventory(session: Session, settings: Settings, _now: datetime) -> str:
+def _lot_line(session: Session, settings: Settings, lot: InventoryLot, now: datetime) -> str:
+    line = (
+        f"- {variant_label(lot.variant)}: {lot.quantity_available} uds. a "
+        f"{_money(lot.unit_cost_basis_minor, lot.currency)}"
+    )
+    if lot.purchase.purchase_at:
+        line += f", {(now - lot.purchase.purchase_at).days} días"
+    cheapest = cheapest_break_even(session, lot, config=settings.analysis)
+    if cheapest:
+        price = _money(cheapest.break_even_minor, lot.currency)
+        line += f"\n  Mínimo para no perder: {price} en {cheapest.fee.marketplace}"
+    return line
+
+
+def _inventory(session: Session, settings: Settings, now: datetime) -> str:
     lots = list_lots(session, simulation=settings.simulation_mode)
     if not lots:
         return "No hay existencias."
     lines = [f"Inventario: {sum(lot.quantity_available for lot in lots)} unidades"]
-    lines += [
-        f"- {variant_label(lot.variant)}: {lot.quantity_available} uds. a "
-        f"{_money(lot.unit_cost_basis_minor, lot.currency)}"
-        for lot in lots[:20]
-    ]
+    lots_lines = [_lot_line(session, settings, lot, now) for lot in lots[:20]]
+    lines += lots_lines
     if len(lots) > 20:
         lines.append(f"... y {len(lots) - 20} lotes más en el panel")
+    if any("Mínimo" in line for line in lots_lines):
+        lines += ["", "El mínimo no incluye el envío que pagues tú: calcúlalo en el panel."]
     return "\n".join(lines)
 
 
@@ -172,6 +192,24 @@ def _profit(session: Session, settings: Settings, _now: datetime) -> str:
     return "\n".join([*lines, "", ALERT_WARNING])
 
 
+def _months(session: Session, settings: Settings, _now: datetime) -> str:
+    found = monthly_results(
+        session, simulation=settings.simulation_mode, timezone=settings.timezone
+    )
+    if not found:
+        return "Todavía no hay ventas cobradas."
+    found.sort(key=lambda m: m.month, reverse=True)
+    recent = sorted({m.month for m in found}, reverse=True)[:MAX_MONTHS]
+    lines = ["Beneficio realizado por mes de cobro:"]
+    lines += [
+        f"- {m.month:%m/%Y}: {_money(m.profit_minor, m.currency)}"
+        f" ({m.units} uds., ingresos {_money(m.gross_minor, m.currency)})"
+        for m in found
+        if m.month in recent
+    ]
+    return "\n".join(lines)
+
+
 def _pause(session: Session, _settings: Settings, _now: datetime) -> str:
     flags.set_paused(session, True)
     session.commit()
@@ -195,6 +233,7 @@ COMMANDS: dict[str, Callable[[Session, Settings, datetime], str]] = {
     "/inventory": _inventory,
     "/capital": _capital,
     "/profit": _profit,
+    "/months": _months,
     "/pause": _pause,
     "/resume": _resume,
 }

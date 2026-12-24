@@ -535,12 +535,18 @@ def get_opportunity(session: Session, opportunity_id: int) -> Opportunity:
 
 
 def list_opportunities(
-    session: Session, *, include_closed: bool = False, min_score: int = 0
+    session: Session,
+    *,
+    include_closed: bool = False,
+    include_demo: bool = True,
+    min_score: int = 0,
 ) -> list[Opportunity]:
     """De mayor a menor puntuación (sin puntuar, al final); por defecto, solo las abiertas."""
     query = select(Opportunity).options(joinedload(Opportunity.variant).joinedload(Variant.product))
     if not include_closed:
         query = query.where(Opportunity.status.in_(OPEN_STATUSES))
+    if not include_demo:
+        query = query.where(Opportunity.uses_demo_data.is_(False))
     if min_score:
         query = query.where(Opportunity.score >= min_score)
     return list(
