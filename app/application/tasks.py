@@ -10,11 +10,11 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.application.alerts import AlertPolicy, is_web_url, product_url, send_pending_alerts
-from app.application.capital import IN_TRANSIT, capital_status
+from app.application.attention import attention_items, stale_orders
+from app.application.capital import capital_status
 from app.application.connectors import RunStatus, run_connector
 from app.application.drops import release_text
 from app.application.inventory import inventory_summary
@@ -29,11 +29,11 @@ from app.application.summary import estimated_stock_profit, upcoming_drops
 from app.application.task_runner import TaskContext, TaskDefinition, TaskFailed
 from app.config import Settings
 from app.domain.errors import ErrorKind
-from app.domain.models import PurchaseStatus, RecordType, ReleaseStatus, SourceType
+from app.domain.models import PurchaseStatus, ReleaseStatus, SourceType
 from app.domain.money import BASE_CURRENCY, Money
 from app.infrastructure.connectors.base import MarketConnector
 from app.infrastructure.database.backup import BackupError, daily_backup, sqlite_path_from_url
-from app.infrastructure.database.models import OperationChange, Opportunity, Purchase, Variant
+from app.infrastructure.database.models import Opportunity
 
 RELEASE_LABELS = {
     ReleaseStatus.RUMOR: "rumor",
@@ -202,31 +202,6 @@ def send_alerts(ctx: TaskContext, services: TaskServices) -> str:
     return text
 
 
-def stale_orders(
-    session: Session, *, older_than: timedelta, simulation: bool, now: datetime
-) -> list[tuple[Purchase, datetime]]:
-    """Pedidos sin recibir y sin cambios recientes, con la fecha de su último cambio."""
-    last_change = dict(
-        session.execute(
-            select(OperationChange.record_id, func.max(OperationChange.changed_at))
-            .where(OperationChange.record_type == RecordType.PURCHASE.value)
-            .group_by(OperationChange.record_id)
-        ).all()
-    )
-    purchases = session.scalars(
-        select(Purchase)
-        .options(joinedload(Purchase.variant).joinedload(Variant.product))
-        .where(Purchase.is_simulated == simulation, Purchase.status.in_(IN_TRANSIT))
-        .order_by(Purchase.id)
-    )
-    found = []
-    for purchase in purchases:
-        updated = max(filter(None, (purchase.purchase_at, last_change.get(purchase.id))))
-        if updated <= now - older_than:
-            found.append((purchase, updated))
-    return found
-
-
 def check_stale_orders(ctx: TaskContext, services: TaskServices) -> str:
     settings, now, outcomes = services.settings, services.clock(), []
     for purchase, updated in stale_orders(
@@ -261,14 +236,13 @@ def daily_summary_text(session: Session, settings: Settings, now: datetime) -> s
     available = capital.available_minor
     # En modo real, los datos ficticios no cuentan como oportunidades.
     open_opportunities = list_opportunities(session, include_demo=simulation)
-    late = stale_orders(session, older_than=settings.stale_order, simulation=simulation, now=now)
+    pending = attention_items(session, settings, now)
     lines = [
         f"Resumen del {now.astimezone(settings.timezone):%d/%m/%Y}",
         f"Oportunidades abiertas: {len(open_opportunities)}",
         "Lanzamientos en 7 días: "
         f"{len(upcoming_drops(session, within=timedelta(days=7), now=now))}",
         f"Unidades en stock: {sum(t.units_in_stock for t in totals)}",
-        f"Pedidos sin novedades: {len(late)}",
         f"Capital comprometido: {money(capital.committed_minor)}",
         "Capital disponible: "
         + ("sin presupuesto configurado" if available is None else money(available)),
@@ -279,6 +253,8 @@ def daily_summary_text(session: Session, settings: Settings, now: datetime) -> s
     ]
     if estimated.units_without_estimate:
         lines.append(f"({estimated.units_without_estimate} unidades sin estimación)")
+    if pending:
+        lines += ["", "Pendiente de ti:", *(f"- {item.text}" for item in pending)]
     if capital.integrity_error:
         lines += ["", capital.integrity_error]
     return "\n".join(lines)

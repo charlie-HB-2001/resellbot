@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import streamlit as st
 
 from app.application import drops, flags, inventory, opportunities, products
+from app.application.attention import attention_items
 from app.application.capital import capital_status
 from app.application.inventory import CurrencySummary
 from app.application.market_data import price_ages
@@ -30,6 +31,7 @@ NARROW_PRODUCT = {"Producto": st.column_config.Column(width=180)}
 def render(page: Page) -> None:
     totals = inventory.inventory_summary(page.session, simulation=page.settings.simulation_mode)
     _account(page, totals)
+    _attention(page)
     _quick_actions(page)
     _results(page, totals)
     left, right = st.columns(2, gap="medium")
@@ -82,6 +84,19 @@ def _account(page: Page, totals: list[CurrencySummary]) -> None:
     with cards[3]:
         st.metric("Unidades en stock", sum(t.units_in_stock for t in totals))
         st.caption("Recibidas y sin vender.")
+
+
+def _attention(page: Page) -> None:
+    """Solo aparece si hay algo parado que depende del usuario."""
+    items = attention_items(page.session, page.settings, datetime.now(UTC))
+    if not items:
+        return
+    with st.container(border=True):
+        st.markdown("**Pendiente de ti**")
+        for item in items:
+            st.write(f"- {item.text}")
+        for title in dict.fromkeys(item.page for item in items):
+            page_link(page, title)
 
 
 def _quick_actions(page: Page) -> None:
