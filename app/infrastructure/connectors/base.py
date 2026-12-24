@@ -77,6 +77,9 @@ class ConnectorInfo:
     min_interval: timedelta
     policy: SourcePolicy
     terms_url: str | None = None
+    # Si sus condiciones prohíben archivar sus datos: al llegar un precio se borra el anterior,
+    # y ninguno dura más que este plazo. ``None`` conserva el historial.
+    max_retention: timedelta | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,12 +89,28 @@ class Availability:
 
 
 @dataclass(frozen=True, slots=True)
+class CatalogVariant:
+    """Variante propia de la que se quieren precios."""
+
+    variant_id: int
+    brand: str
+    product_name: str
+    sku: str
+    size: str
+
+
+@dataclass(frozen=True, slots=True)
 class FetchScope:
-    """Alcance de una consulta. ``skus=None`` significa sin filtro de SKU."""
+    """Alcance de una consulta. ``skus=None`` significa sin filtro de SKU.
+
+    ``variants`` son las variantes registradas: las fuentes con catálogo propio solo
+    preguntan por ellas.
+    """
 
     skus: frozenset[str] | None = None
     since: datetime | None = None
     limit: int = 500
+    variants: tuple[CatalogVariant, ...] = ()
 
     def __post_init__(self) -> None:
         if self.limit < 1:

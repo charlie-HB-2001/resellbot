@@ -1,0 +1,180 @@
+"""De las variantes registradas a las observaciones guardadas, y la reconexión."""
+
+import importlib.util
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.application.connectors import RunStatus, run_connector, tracked_variants
+from app.config import Settings
+from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
+from app.infrastructure.connectors.base import FetchResult, FetchScope
+from app.infrastructure.connectors.example_source import DemoConnector
+from app.infrastructure.database.migrate import upgrade_schema
+from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
+from app.infrastructure.database.session import create_db_engine, create_session_factory
+
+NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
+
+
+class Marketplace(DemoConnector):
+    """Fuente real simulada: devuelve un precio por variante pedida."""
+
+    def __init__(self, verified: bool = True) -> None:
+        super().__init__()
+        self.verified = verified
+        self.scopes: list[FetchScope] = []
+
+    @property
+    def info(self):
+        return replace(
+            super().info,
+            key="tienda",
+            source_name="StockX",
+            source_type=SourceType.MARKETPLACE,
+            permission_verified=self.verified,
+            min_interval=timedelta(hours=6),
+        )
+
+    def fetch(self, scope: FetchScope) -> FetchResult:
+        self.scopes.append(scope)
+        rows = [
+            (
+                v.variant_id,
+                ObservationInput(
+                    brand=v.brand,
+                    product_name=v.product_name,
+                    sku=v.sku,
+                    size=v.size,
+                    source="StockX",
+                    observed_at=NOW,
+                    price_minor=12000,
+                    currency="EUR",
+                    observation_type=ObservationType.ASK,
+                    condition=Condition.NEW,
+                    source_reference=None,
+                    variant_id=v.variant_id,
+                ),
+            )
+            for v in scope.variants
+        ]
+        return FetchResult(rows=rows)
+
+
+def _variant(session: Session, sku: str | None) -> Variant:
+    variant = Variant(product=Product(brand="Nike", name=f"Dunk {sku}"), sku=sku, size="EU 42")
+    session.add(variant)
+    session.commit()
+    return variant
+
+
+def test_only_own_variants_with_sku_are_requested(session: Session) -> None:
+    run_connector(session, DemoConnector(clock=lambda: NOW), now=NOW)
+    _variant(session, None)
+    wanted = _variant(session, "DD1391-100")
+    assert [v.variant_id for v in tracked_variants(session)] == [wanted.id]
+    connector = Marketplace()
+    run = run_connector(session, connector, now=NOW)
+    assert run.status is RunStatus.OK and run.report.imported == 1
+    saved = session.scalars(
+        select(MarketObservation).where(MarketObservation.variant_id == wanted.id)
+    )
+    assert [(o.observation_type, o.source.name) for o in saved] == [("ask", "StockX")]
+
+
+def test_source_starts_once_its_terms_are_accepted(session: Session) -> None:
+    _variant(session, "DD1391-100")
+    assert run_connector(session, Marketplace(False), now=NOW).status is RunStatus.SKIPPED
+    assert session.scalar(select(Source)).enabled is False
+    assert run_connector(session, Marketplace(), now=NOW).status is RunStatus.OK
+    # Si se desactiva después de usarla, sigue desactivada.
+    session.scalar(select(Source)).enabled = False
+    session.commit()
+    later = run_connector(session, Marketplace(), now=NOW + timedelta(days=1))
+    assert later.message == "Fuente desactivada"
+
+
+class NoArchive(Marketplace):
+    """Fuente cuyas condiciones prohíben archivar."""
+
+    def __init__(self, moment: datetime) -> None:
+        super().__init__()
+        self.moment = moment
+
+    @property
+    def info(self):
+        return replace(super().info, max_retention=timedelta(days=7))
+
+    def fetch(self, scope: FetchScope) -> FetchResult:
+        rows = super().fetch(scope).rows
+        return FetchResult(rows=[(n, replace(o, observed_at=self.moment)) for n, o in rows])
+
+
+def test_prices_that_cannot_be_archived_are_replaced(session: Session) -> None:
+    variant = _variant(session, "DD1391-100")
+    gone = _variant(session, "DD1391-200")
+    run_connector(session, DemoConnector(clock=lambda: NOW), now=NOW)
+    manual = Source(name="A mano", source_type="manual_import")
+    session.add(manual)
+    session.flush()
+    price = {"price_minor": 9000, "currency": "EUR", "observation_type": "completed_sale"}
+    session.add(
+        MarketObservation(
+            variant_id=variant.id,
+            source_id=manual.id,
+            observed_at=NOW - timedelta(days=90),
+            **price,
+        )
+    )
+    session.commit()
+    others = len(session.scalars(select(MarketObservation)).all())
+
+    def saved() -> list[tuple[int, datetime]]:
+        rows = session.scalars(
+            select(MarketObservation).join(Source).where(Source.name == "StockX")
+        )
+        return sorted((o.variant_id, o.observed_at) for o in rows)
+
+    assert run_connector(session, NoArchive(NOW), now=NOW).report.expired == 0
+    gone.sku = None  # deja de consultarse
+    session.commit()
+    later = NOW + timedelta(days=1)
+    assert run_connector(session, NoArchive(later), now=later).report.expired == 1
+    assert saved() == [(variant.id, later), (gone.id, NOW)]
+    last = NOW + timedelta(days=8)
+    assert run_connector(session, NoArchive(last), now=last).report.expired == 2
+    assert saved() == [(variant.id, last)]
+    # Los precios de las demás fuentes no se tocan.
+    assert len(session.scalars(select(MarketObservation)).all()) == others + 1
+
+
+def _script():
+    path = Path(__file__).resolve().parents[2] / "scripts" / "connect_stockx.py"
+    spec = importlib.util.spec_from_file_location("connect_stockx", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_redirect_must_belong_to_this_request() -> None:
+    script = _script()
+    assert script.authorization_code("https://e.test/v?code=abc&state=s", "s") == "abc"
+    for bad in ("https://e.test/v?code=abc&state=x", "https://e.test/v?state=s", "nada"):
+        with pytest.raises(ValueError):
+            script.authorization_code(bad, "s")
+
+
+def test_connecting_again_lifts_the_suspension(db_url: str) -> None:
+    upgrade_schema(db_url)
+    engine = create_db_engine(db_url)
+    with create_session_factory(engine)() as session:
+        session.add(Source(name="StockX", source_type="marketplace", suspended_at=NOW))
+        session.commit()
+        _script()._resume(Settings(database_url=db_url))
+        session.expire_all()
+        assert session.scalar(select(Source)).suspended_at is None
+    engine.dispose()

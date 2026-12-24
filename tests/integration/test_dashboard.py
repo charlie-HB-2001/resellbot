@@ -1586,7 +1586,7 @@ class _UnverifiedConnector(DemoConnector):
 def test_unverified_connector_cannot_be_resumed(
     panel: AppTest, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(common, "build_connectors", lambda: {"tienda": _UnverifiedConnector()})
+    monkeypatch.setattr(common, "build_connectors", lambda _: {"tienda": _UnverifiedConnector()})
     now = datetime.now(UTC)
     session.add(
         Source(

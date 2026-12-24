@@ -567,7 +567,7 @@ def _show_preview(parsed: FetchResult, preview: ImportReport) -> None:
 
 
 def _connector_data(session: Session, settings: Settings) -> None:
-    for key, connector in build_connectors().items():
+    for key, connector in build_connectors(settings).items():
         info = connector.info
         st.markdown(f"**{info.source_name}**: {info.permission_note}.")
         if st.button("Cargar datos de esta fuente", key=f"run_{key}"):

@@ -37,7 +37,9 @@ class Page:
     pages: Mapping[str, StreamlitPage]
 
     def services(self) -> TaskServices:
-        return TaskServices(self.settings, build_notifier(self.settings), build_connectors())
+        return TaskServices(
+            self.settings, build_notifier(self.settings), build_connectors(self.settings)
+        )
 
 
 def submit(session: Session, action: Callable[[], str], form: str | None = None) -> None:

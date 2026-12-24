@@ -47,6 +47,7 @@ class ImportReport:
     created_products: int = 0
     created_variants: int = 0
     created_sources: list[str] = field(default_factory=list)
+    expired: int = 0  # borradas porque la fuente no permite archivarlas
 
     @property
     def total_rows(self) -> int:
