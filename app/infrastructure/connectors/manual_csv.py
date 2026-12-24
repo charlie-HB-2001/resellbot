@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 from app.domain.errors import ErrorKind
 from app.domain.models import (
@@ -61,12 +61,24 @@ REQUIRED_COLUMNS = frozenset(
 )
 # Margen para pequeñas diferencias de reloj; más allá, una fecha futura es un error.
 MAX_CLOCK_SKEW = timedelta(minutes=5)
+# Como deja las fechas Excel en español. Van en hora local y con el día delante.
+LOCAL_FORMATS = ("%d/%m/%Y", "%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d")
 
 
 class CsvHeaderError(ConnectorError, ValueError):
     """El archivo no tiene las columnas esperadas; no se importa nada."""
 
     kind = ErrorKind.INVALID_DATA
+
+
+def decode_csv(content: bytes) -> str:
+    """Texto del archivo: UTF-8 o, si no lo es, la codificación del «CSV» de Excel en Windows."""
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return content.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise CsvHeaderError("No se puede leer el texto. En Excel, guárdalo como «CSV UTF-8»")
 
 
 def _check_header(header: list[str] | None) -> None:
@@ -87,12 +99,21 @@ def _check_header(header: list[str] | None) -> None:
         raise CsvHeaderError("Cabecera inválida: " + "; ".join(problems))
 
 
-def _parse_datetime(text: str, now: datetime) -> datetime:
+def _local_datetime(text: str, timezone: tzinfo) -> datetime | None:
+    for pattern in LOCAL_FORMATS:
+        try:
+            return datetime.strptime(text, pattern).replace(tzinfo=timezone)
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_datetime(text: str, now: datetime, timezone: tzinfo) -> datetime:
     try:
-        value = datetime.fromisoformat(text)
+        value = _local_datetime(text, timezone) or datetime.fromisoformat(text)
     except ValueError as exc:
         raise ValueError(
-            f"fecha no válida (usa ISO 8601, p. ej. 2026-12-01T10:00:00Z): {text!r}"
+            f"fecha no válida (usa 31/12/2026, 31/12/2026 18:30 o 2026-12-31T18:30:00Z): {text!r}"
         ) from exc
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"la fecha debe indicar zona horaria (Z o +01:00): {text!r}")
@@ -102,7 +123,9 @@ def _parse_datetime(text: str, now: datetime) -> datetime:
     return value
 
 
-def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[str]:
+def _parse_row(
+    raw: dict[str, str], now: datetime, timezone: tzinfo
+) -> ObservationInput | list[str]:
     values = {k.strip().lower(): (v or "").strip() for k, v in raw.items() if k is not None}
     reasons: list[str] = []
 
@@ -121,7 +144,7 @@ def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[st
             reasons.append(str(exc))
     if values.get("observed_at"):
         try:
-            observed_at = _parse_datetime(values["observed_at"], now)
+            observed_at = _parse_datetime(values["observed_at"], now, timezone)
         except ValueError as exc:
             reasons.append(str(exc))
     if values.get("currency"):
@@ -179,8 +202,12 @@ def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[st
     )
 
 
-def parse_observations_csv(text: str, now: datetime | None = None) -> FetchResult:
+def parse_observations_csv(
+    text: str, now: datetime | None = None, timezone: tzinfo = UTC
+) -> FetchResult:
     """Valida el contenido de un CSV de observaciones.
+
+    ``timezone`` es la de las fechas que no la indican, como ``31/12/2026``.
 
     Lanza ``CsvHeaderError`` si la cabecera no es la esperada. Las filas
     totalmente vacías se ignoran; cualquier otra fila acaba en ``rows`` o en
@@ -202,7 +229,7 @@ def parse_observations_csv(text: str, now: datetime | None = None) -> FetchResul
             continue
         if not any((v or "").strip() for v in raw.values()):
             continue
-        parsed = _parse_row(raw, now)
+        parsed = _parse_row(raw, now, timezone)
         if isinstance(parsed, ObservationInput):
             result.rows.append((row_number, parsed))
         else:
@@ -213,9 +240,10 @@ def parse_observations_csv(text: str, now: datetime | None = None) -> FetchResul
 class ManualCsvConnector(MarketConnector):
     """Exportación propia del usuario; cada fila declara su fuente de origen."""
 
-    def __init__(self, text: str, now: datetime | None = None) -> None:
+    def __init__(self, text: str, now: datetime | None = None, timezone: tzinfo = UTC) -> None:
         self._text = text
         self._now = now
+        self._timezone = timezone
 
     @property
     def info(self) -> ConnectorInfo:
@@ -245,7 +273,7 @@ class ManualCsvConnector(MarketConnector):
         return Availability(False, "El archivo está vacío")
 
     def fetch(self, scope: FetchScope) -> FetchResult:
-        parsed = parse_observations_csv(self._text, self._now)
+        parsed = parse_observations_csv(self._text, self._now, self._timezone)
         rows = [row for row in parsed.rows if scope.includes(row[1])]
         excess = [
             RowError(number, (f"supera el límite de {scope.limit} filas por importación",))

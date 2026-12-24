@@ -7,8 +7,8 @@ Copia el archivo, rellena una fila por precio observado y ejecuta:
 python scripts/import_csv.py mis_observaciones.csv
 ```
 
-El archivo debe estar en UTF-8, separado por comas o por punto y coma (en Excel en español, guárdalo
-como «CSV UTF-8»), y con esta cabecera exacta
+El archivo va separado por comas o por punto y coma. Vale tanto el «CSV UTF-8» de Excel como su «CSV»
+normal. Debe tener esta cabecera exacta
 (el orden de las columnas da igual; solo pueden faltar `region` y `sample_size`):
 
 ```text
@@ -24,7 +24,7 @@ brand,product_name,sku,size,source,observed_at,price,currency,observation_type,c
 | `sku`              | no          | Código del fabricante. Un SKU no puede pertenecer a dos productos distintos.                          |
 | `size`             | sí          | Talla **con su sistema**: `EU 42`, `US 9.5`, `UK 8`, o `XS`–`XXXL`, `ONE SIZE`. `42` a secas se rechaza. |
 | `source`           | sí          | Nombre de la fuente. Si no existe se crea con tipo `manual_import`.                                   |
-| `observed_at`      | sí          | ISO 8601 **con zona horaria**: `2026-12-01T10:00:00Z` o `2026-12-01T11:00:00+01:00`. Se guarda en UTC. |
+| `observed_at`      | sí          | Día o día y hora, en la hora de `APP_TIMEZONE`: `31/12/2026` (el **día** primero), `31/12/2026 18:30` o `2026-12-31`. También ISO 8601 con zona: `2026-12-01T10:00:00Z`. Se guarda en UTC. |
 | `price`            | sí          | Importe positivo con punto o coma decimal (`189.99`). `1.200` se rechaza: puede ser mil o uno. Sin símbolo. |
 | `currency`         | sí          | Código ISO 4217 (`EUR`, `USD`, `GBP`…). Se conserva la moneda original; no se convierte.              |
 | `observation_type` | sí          | `active_listing`, `completed_sale`, `bid`, `ask` u `official_retail`.                                 |

@@ -1,13 +1,19 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.domain.models import Condition, ObservationType
-from app.infrastructure.connectors.manual_csv import CsvHeaderError, parse_observations_csv
+from app.infrastructure.connectors.manual_csv import (
+    CsvHeaderError,
+    decode_csv,
+    parse_observations_csv,
+)
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
+DATE = "2026-11-01T10:00:00Z"
 
 
 def test_valid_rows_are_normalized() -> None:
@@ -89,5 +95,33 @@ def _priced(price: str) -> str:
     return (
         "brand;product_name;sku;size;source;observed_at;price;currency;observation_type;"
         "condition;source_reference\n"
-        f"Marca;Modelo;;EU 42;Fuente;2026-11-01T10:00:00Z;{price};EUR;completed_sale;new;\n"
+        f"Marca;Modelo;;EU 42;Fuente;{DATE};{price};EUR;completed_sale;new;\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "utc"),
+    [
+        ("01/11/2026", datetime(2026, 10, 31, 23, tzinfo=UTC)),  # 1 de noviembre, no 11 de enero
+        ("2026-11-01", datetime(2026, 10, 31, 23, tzinfo=UTC)),
+        ("1/7/2026 9:05", datetime(2026, 7, 1, 7, 5, tzinfo=UTC)),
+        ("2026-11-01T10:00:00Z", datetime(2026, 11, 1, 10, tzinfo=UTC)),
+    ],
+)
+def test_dates_without_a_zone_are_local_and_day_first(text: str, utc: datetime) -> None:
+    content = _priced("10").replace(DATE, text)
+    ((_, row),) = parse_observations_csv(content, NOW, ZoneInfo("Europe/Madrid")).rows
+    assert row.observed_at == utc
+
+
+@pytest.mark.parametrize("text", ["11/31/2026", "31/12/26", "2026-11-01T10:00:00", "ayer"])
+def test_doubtful_dates_are_rejected(text: str) -> None:
+    (error,) = parse_observations_csv(_priced("10").replace(DATE, text), NOW).errors
+    assert "fecha" in error.reasons[0]
+
+
+def test_both_excel_encodings_are_read() -> None:
+    for encoding in ("utf-8", "utf-8-sig", "cp1252"):
+        assert decode_csv("Año;Édition".encode(encoding)) == "Año;Édition"
+    with pytest.raises(CsvHeaderError, match="UTF-8"):
+        decode_csv(b"\x81")

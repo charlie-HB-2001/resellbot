@@ -19,6 +19,7 @@ from app.application.market_data import import_observations  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.infrastructure.connectors.manual_csv import (  # noqa: E402
     CsvHeaderError,
+    decode_csv,
     parse_observations_csv,
 )
 from app.infrastructure.database.session import (  # noqa: E402
@@ -33,9 +34,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        text = args.csv_path.read_text(encoding="utf-8")
-        parsed = parse_observations_csv(text)
-    except (OSError, UnicodeDecodeError, CsvHeaderError) as exc:
+        text = decode_csv(args.csv_path.read_bytes())
+        parsed = parse_observations_csv(text, timezone=get_settings().timezone)
+    except (OSError, CsvHeaderError) as exc:
         print(f"No se importa nada: {exc}", file=sys.stderr)
         return 1
 
