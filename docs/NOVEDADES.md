@@ -6,6 +6,7 @@ La versión instalada se ve al final de «Fuentes y sistema».
 
 **Decidir**
 
+- «Calculadora»: si una compra sale a cuenta, sin dar de alta el producto. Pensada para la tienda.
 - Cuánto pagar como máximo por cada oportunidad, y a cuánto vender como mínimo lo que tienes en stock.
 - «Dónde te quedaría más»: la misma operación con la comisión de cada marketplace.
 - Lo que el motor había descartado se vuelve a mirar cuando cambian los precios.

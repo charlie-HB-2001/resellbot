@@ -51,7 +51,7 @@ Ese rediseño solo cambió la presentación: no tocó las fórmulas, la base de 
 
 | Criterio | Prueba |
 |----------|--------|
-| Las nueve páginas abren sin datos | `test_every_page_opens_without_data` |
+| Todas las páginas abren sin datos | `test_every_page_opens_without_data` |
 | Contraseña y enlaces directos | `test_password_protects_every_page`, `test_link_opens_the_product_sheet` |
 | La app publicada no invita a guardar datos reales | `test_published_app_never_invites_real_data` |
 | Tamaños, modo oscuro y accesibilidad | Manual: en el navegador, con axe (WCAG A y AA) |
@@ -61,6 +61,7 @@ Ese rediseño solo cambió la presentación: no tocó las fórmulas, la base de 
 | Función | Prueba |
 |---------|--------|
 | Cuánto pagar como máximo y a cuánto vender como mínimo | `test_profitability` |
+| Calculadora rápida, sin guardar nada | `test_calculator_compares_fees_and_saves_nothing` |
 | Comparar marketplaces con tus tarifas | `test_marketplaces_are_compared_with_the_same_sale_price` |
 | Resultados por meses, en hora local | `test_monthly_results_use_the_local_month_and_show_empty_ones` |
 | Descartar un precio mal anotado sin borrarlo | `test_a_discarded_price_stays_but_does_not_count` |

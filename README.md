@@ -71,13 +71,16 @@ streamlit run app/dashboard/streamlit_app.py
 Para probarlo sin datos propios, abre «Producto», ve a «Añadir datos» si ya tienes
 alguno y pulsa «Cargar datos de esta fuente»: añade productos **ficticios** marcados como DEMO.
 
-Páginas: Inicio (Resumen), Mercado (Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
+Páginas: Inicio (Resumen), Mercado (Calculadora, Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
 Operaciones), Análisis (Backtesting) y Configuración (Tarifas, Fuentes y sistema). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
 «Resumen» avisa en «Pendiente de ti» de pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
 más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
+
+«Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
+de alta el producto ni guardar nada.
 
 «Oportunidades» filtra y ordena los cálculos guardados. Al marcar una fila se abre su detalle: costes,
 escenarios, precio máximo de compra, puntuación, riesgos y los precios que se usaron. Las decisiones hipotéticas no registran
