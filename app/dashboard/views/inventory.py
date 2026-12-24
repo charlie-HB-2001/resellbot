@@ -11,6 +11,8 @@ import streamlit as st
 
 from app.application import inventory, products
 from app.application.inventory import CurrencySummary
+from app.application.selling import selling_options
+from app.application.summary import latest_estimate
 from app.dashboard.common import Page, draft_key, open_form
 from app.dashboard.components import (
     download_csv,
@@ -19,10 +21,11 @@ from app.dashboard.components import (
     product_button,
     show_active_filters,
 )
-from app.dashboard.formatting import decimal_amount, iso_local, label, local_time, money
+from app.dashboard.formatting import amount, decimal_amount, iso_local, label, local_time, money
 from app.dashboard.views import operations
 from app.domain.models import SaleStatus
-from app.domain.money import BASE_CURRENCY
+from app.domain.money import BASE_CURRENCY, MoneyError
+from app.domain.scoring import percent
 from app.infrastructure.database.models import InventoryLot
 
 # Tramos solo para mirar: no aconsejan rebajar ni vender.
@@ -318,6 +321,8 @@ def _detail(page: Page, chosen: Stock) -> None:
             ],
             hide_index=True,
         )
+    if lot.quantity_available:
+        _selling_price(page, chosen)
     actions = st.container(horizontal=True)
     product_button(page, lot.variant.product_id, "lot_product_sheet", actions)
     if actions.button("Registrar anuncio o venta", key="lot_sale"):
@@ -337,3 +342,67 @@ def _detail(page: Page, chosen: Stock) -> None:
         st.session_state[operations.TABS] = operations.SALES
         st.session_state["move_sale"] = pending.id
         open_form(page, "Operaciones", "sale_update_expander")
+
+
+def _selling_price(page: Page, chosen: Stock) -> None:
+    """Cuánto hay que pedir en cada marketplace para no perder y para ganar lo que se quiera."""
+    lot, settings = chosen.lot, page.settings
+    st.markdown("**Precio mínimo de venta por unidad**")
+    left, right = st.columns(2)
+    shipping = left.text_input(f"Envío que pagarías tú ({lot.currency})", key="sell_shipping")
+    target = right.number_input(
+        "ROI que quieres conseguir (%)",
+        min_value=0,
+        max_value=1000,
+        value=20,
+        step=5,
+        key="sell_roi",
+    )
+    if not shipping.strip():
+        st.caption("Escribe el envío para calcularlo (0 si lo paga quien compra).")
+        return
+    try:
+        options = selling_options(
+            page.session,
+            lot,
+            outbound_shipping_minor=amount(shipping, "Envío", lot.currency),
+            roi_basis_points=target * 100,
+            config=settings.analysis,
+        )
+    except MoneyError as exc:
+        st.error(str(exc))
+        return
+    if not options:
+        empty_state(page, f"No hay tarifas en {lot.currency}. Guarda la comisión.", "Tarifas")
+        return
+
+    def shown(price: int | None) -> str:
+        return "No se cubre el coste" if price is None else money(price, lot.currency)
+
+    st.dataframe(
+        [
+            {
+                "Marketplace": f"{option.fee.marketplace} ({option.fee.region})",
+                "Comisión": percent(option.fee.fee_basis_points),
+                "Para no perder dinero": shown(option.break_even_minor),
+                f"Para un ROI del {target} %": shown(option.target_minor),
+            }
+            for option in options
+        ],
+        hide_index=True,
+    )
+    reserve = percent(settings.analysis.return_reserve_basis_points)
+    st.caption(
+        f"Incluye el coste de la unidad ({money(lot.unit_cost_basis_minor, lot.currency)}), la "
+        f"comisión, el envío y una reserva por devoluciones del {reserve}. No incluye impuestos "
+        "sobre tu beneficio."
+    )
+    estimate = latest_estimate(page.session, lot, simulation=settings.simulation_mode)
+    if estimate is not None:
+        demo = "DATOS FICTICIOS. " if estimate.uses_demo_data else ""
+        st.caption(
+            f"{demo}Venta estimada en el último cálculo "
+            f"({local_time(estimate.calculated_at, settings.timezone)}): "
+            f"{money(estimate.estimated_sale_price_minor, estimate.currency)}. Es la mediana de "
+            "las ventas guardadas, no una garantía."
+        )

@@ -53,6 +53,11 @@ los escenarios conservador y base. Se redondea hacia abajo y no depende del prec
 dejarlo vacío para saber hasta cuánto pagar. Solo aparece si hay ventas completadas. La alerta de
 Telegram incluye el máximo para no perder en el escenario conservador.
 
+### Precio mínimo de venta
+
+En el detalle de un lote, es el importe más bajo que cubre su coste real, el ROI deseado, el envío, la
+comisión de cada tarifa y la reserva por devoluciones. Las tarifas salen ordenadas por ese importe.
+
 ## 4. Escenarios
 
 | Escenario   | Precio de venta                        | Costes de venta            |

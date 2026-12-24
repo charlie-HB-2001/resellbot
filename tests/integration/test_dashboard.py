@@ -1069,6 +1069,23 @@ def test_lot_detail_tells_listed_from_sold_and_opens_the_operation(
     assert "Marca 41 Modelo" in [s.value for s in panel.subheader]
 
 
+def test_lot_detail_shows_the_lowest_price_worth_accepting(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    for name, points in (("Caro", 2000), ("Barato", 1000)):
+        fees.create_fee_schedule(session, marketplace=name, region="ES", fee_basis_points=points)
+    session.commit()
+    _open_lot(panel, stock)
+    panel.text_input(key="sell_shipping").input("5").run()
+    panel.number_input(key="sell_roi").set_value(50).run()
+    assert not panel.exception
+    (table,) = (t.value for t in panel.dataframe if "Para no perder dinero" in t.value)
+    # 20 € de coste y 5 € de envío entre el 87 % que queda tras la comisión y la reserva.
+    assert list(table["Marketplace"]) == ["Barato (ES)", "Caro (ES)"]
+    assert list(table["Para no perder dinero"]) == ["28,73 €", "32,46 €"]
+    assert table["Para un ROI del 50 %"][0] == "40,23 €"
+
+
 def test_inventory_export_has_only_the_filtered_lots(
     panel: AppTest, stock: dict[str, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
