@@ -5,6 +5,7 @@ Ejecutar desde la raíz del proyecto: ``streamlit run app/dashboard/streamlit_ap
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -12,6 +13,15 @@ import streamlit as st
 from pydantic import ValidationError
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session, sessionmaker
+
+import app
+
+# Tras una actualización, Streamlit puede conservar en memoria módulos de la versión anterior y
+# fallar con un ImportError al mezclarlos. Si el código del disco ha cambiado, se carga entero.
+# La versión en memoria puede ser anterior a ``is_current``: también hay que renovarla.
+if not getattr(app, "is_current", bool)():
+    for name in [n for n in sys.modules if n == "app" or n.startswith("app.")]:
+        del sys.modules[name]
 
 from app.config import get_settings
 from app.dashboard.access import is_allowed, on_community_cloud
@@ -34,6 +44,7 @@ from app.infrastructure.database.migrate import (
     can_upgrade,
     create_schema_if_empty,
     is_up_to_date,
+    upgrade_if_needed,
 )
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 from app.infrastructure.logging import configure_logging
@@ -119,6 +130,9 @@ def _session_factory(database_url: str) -> sessionmaker[Session]:
 
 
 def _stop_if_outdated(session: Session, database_url: str) -> None:
+    if on_community_cloud():
+        # Allí no hay consola ni datos que cuidar: que una actualización no deje el panel parado.
+        upgrade_if_needed(session.get_bind(), database_url)
     inspector = inspect(session.get_bind())
     if is_up_to_date(inspector):
         return
