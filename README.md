@@ -191,6 +191,13 @@ informe dice cuándo se ejecutó, qué periodo cubre y qué decisiones no se pue
 simulación, «Tus decisiones» cuenta aciertos y errores, con los datos reales y los ficticios por
 separado. Con menos de 30 casos avisa de que la muestra es pequeña.
 
+## Fuentes y sistema
+
+Muestra si el worker está en marcha, si Telegram está probado o solo configurado, qué tareas y fuentes
+fallan y cuánto capital queda. Con el worker detenido, las tareas solo se ejecutan a mano. Las críticas
+piden confirmación. Un conector sin permiso verificado no se puede reactivar desde el panel. «Enviar
+mensaje de prueba» manda un mensaje real a tu chat.
+
 ## Telegram
 
 Avisa de oportunidades, lanzamientos próximos y pedidos sin novedades, envía un resumen diario

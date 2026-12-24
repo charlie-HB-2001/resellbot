@@ -1,4 +1,5 @@
 import csv
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -20,10 +21,13 @@ from app.application import (
     market_data,
     opportunities,
 )
+from app.application.capital import capital_status
+from app.application.notifications import NotificationError
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
-from app.dashboard import access
+from app.dashboard import access, common
 from app.dashboard.views.drops import Group, group_of
+from app.domain.errors import ErrorKind
 from app.domain.models import (
     Condition,
     HypotheticalDecision,
@@ -35,6 +39,7 @@ from app.domain.models import (
 )
 from app.domain.money import BASE_CURRENCY, Money
 from app.domain.profitability import AcquisitionCosts, SellingCosts
+from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.database.models import (
     Drop,
     FeeSchedule,
@@ -46,9 +51,11 @@ from app.infrastructure.database.models import (
     Sale,
     Source,
     TaskRun,
+    TaskState,
     Variant,
 )
 from app.infrastructure.database.session import create_db_engine
+from app.infrastructure.telegram.client import TelegramNotifier
 
 PAGES = (
     "Resumen",
@@ -282,9 +289,19 @@ def test_tasks_can_be_run_and_paused(panel: AppTest, session: Session) -> None:
     _click(panel, "Ejecutar ahora")
     assert "0 oportunidades revisadas" in panel.success[0].value
     _click(panel, "Pausar las tareas no críticas")
-    assert "En pausa" in {m.value for m in panel.metric}
-    _click(panel, "Ejecutar ahora")
-    assert "Tarea pausada" in panel.success[0].value
+    assert _metrics(panel)["Tareas no críticas"] == "En pausa"
+    assert panel.button(key="run_task").disabled
+    situations = _task_table(panel)["Situación"]
+    # Con el worker detenido, la crítica no está en pausa, pero tampoco aparece como activa.
+    assert situations.pop("Pedidos sin actualizar") == ["Solo a mano"]
+    assert set(map(tuple, situations.values())) == {("En pausa",)}
+    _click(panel, "Reanudar las tareas no críticas")
+    assert not panel.button(key="run_task").disabled
+
+
+def _task_table(panel: AppTest) -> dict[str, dict[str, object]]:
+    table = next(t.value for t in panel.dataframe if "Próximo intento" in t.value)
+    return table.set_index("Tarea").to_dict()
 
 
 def test_limits_correction_and_history(
@@ -1467,3 +1484,205 @@ def test_decisions_are_split_by_data_and_explained(panel: AppTest, session: Sess
     assert len(panel.dataframe[0].value) == 1
     _click(panel, "Limpiar filtros")
     assert len(panel.dataframe[0].value) == 4
+
+
+SYSTEM = "Fuentes y sistema"
+FAKE_TOKEN = "123456:token-inventado-para-pruebas"
+
+
+@pytest.mark.parametrize(
+    ("age", "worker", "situation", "following"),
+    [
+        (None, "Detenido", "Solo a mano", "Ninguno, worker detenido"),
+        # Un worker que se cerró de golpe deja su señal, pero vieja.
+        (timedelta(minutes=5), "Detenido", "Solo a mano", "Ninguno, worker detenido"),
+        (timedelta(0), "Activo", "Activa", "Sin programar"),
+    ],
+)
+def test_worker_state_comes_from_its_last_signal(
+    panel: AppTest,
+    session: Session,
+    age: timedelta | None,
+    worker: str,
+    situation: str,
+    following: str,
+) -> None:
+    if age is not None:
+        flags.set_flag(session, flags.WORKER, "prueba", datetime.now(UTC) - age)
+        session.commit()
+    panel.run()
+    _go(panel, SYSTEM)
+    assert _metrics(panel)["Worker"] == worker
+    table = _task_table(panel)
+    assert table["Situación"]["Recalcular oportunidades"] == [situation]
+    assert table["Próximo intento"]["Recalcular oportunidades"] == following
+    assert ("Worker detenido" in " ".join(c.value for c in panel.caption)) == (worker != "Activo")
+
+
+def test_critical_task_needs_confirmation(panel: AppTest, session: Session) -> None:
+    panel.run()
+    _go(panel, SYSTEM)
+    panel.selectbox(key="task").select("Pedidos sin actualizar").run()
+    assert panel.button(key="run_task").disabled and panel.button(key="pause_task").disabled
+    panel.main.checkbox[0].check().run()
+    _click(panel, "Ejecutar ahora")
+    # Cada acción pide su propia confirmación.
+    assert panel.button(key="pause_task").disabled
+    panel.main.checkbox[0].check().run()
+    _click(panel, "Pausar esta tarea")
+    session.expire_all()
+    assert session.get(TaskState, "stale_orders").paused
+    assert _task_table(panel)["Próximo intento"]["Pedidos sin actualizar"] == "Ninguno, en pausa"
+    assert panel.button(key="run_task").disabled
+    _click(panel, "Reanudar esta tarea")
+    session.expire_all()
+    assert not session.get(TaskState, "stale_orders").paused
+
+
+class _UnverifiedConnector(DemoConnector):
+    @property
+    def info(self):
+        return replace(
+            super().info,
+            key="tienda",
+            source_name="Tienda inventada",
+            source_type=SourceType.MARKETPLACE,
+            permission_verified=False,
+        )
+
+
+def test_unverified_connector_cannot_be_resumed(
+    panel: AppTest, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(common, "build_connectors", lambda: {"tienda": _UnverifiedConnector()})
+    now = datetime.now(UTC)
+    session.add(
+        Source(
+            name="Tienda inventada",
+            source_type="marketplace",
+            enabled=False,
+            last_error_at=now,
+            last_error_message="HTTP 403",
+            last_error_kind="permission",
+            suspended_at=now,
+        )
+    )
+    session.commit()
+    panel.run()
+    _go(panel, SYSTEM)
+    badges = " ".join(_badges(panel))
+    assert "Permiso sin verificar" in badges and "Desactivada" in badges
+    assert "Permiso verificado" not in badges
+    assert not [b for b in panel.button if b.label.startswith("Reactivar")]
+    assert "No se consulta" in " ".join(t.value for t in panel.text)
+
+
+def _with_telegram(monkeypatch: pytest.MonkeyPatch, error: NotificationError | None = None) -> list:
+    """Configura un Telegram falso: ninguna prueba sale a la red."""
+    sent = []
+
+    def send(self, text, buttons=()):
+        if error is not None:
+            raise error
+        sent.append(text)
+
+    monkeypatch.setattr(TelegramNotifier, "send", send)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", FAKE_TOKEN)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    return sent
+
+
+def test_telegram_without_configuration(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, SYSTEM)
+    assert _metrics(panel)["Telegram"] == "Sin configurar"
+    assert "Enviar mensaje de prueba" not in {b.label for b in panel.button}
+
+
+def test_telegram_is_only_proven_after_sending(
+    panel: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = _with_telegram(monkeypatch)
+    panel.run()
+    _go(panel, SYSTEM)
+    assert _metrics(panel)["Telegram"] == "Sin probar" and not sent
+    _click(panel, "Enviar mensaje de prueba")
+    assert len(sent) == 1 and "[SIMULACIÓN]" in sent[0]
+    assert _metrics(panel)["Telegram"] == "Probado"
+    shown = [e.value for kind in ("text", "caption", "markdown") for e in panel.get(kind)]
+    assert FAKE_TOKEN not in " ".join(shown)
+
+
+@pytest.mark.parametrize(
+    ("kind", "state"),
+    [(ErrorKind.CONNECTION, "Último envío fallido"), (ErrorKind.PERMISSION, "Bloqueado")],
+)
+def test_failed_telegram_test_is_not_shown_as_working(
+    panel: AppTest, monkeypatch: pytest.MonkeyPatch, kind: ErrorKind, state: str
+) -> None:
+    _with_telegram(monkeypatch, NotificationError("Telegram no responde", kind=kind))
+    panel.run()
+    _go(panel, SYSTEM)
+    panel.button(key="test_telegram").click().run()
+    assert panel.error
+    panel.run()
+    assert _metrics(panel)["Telegram"] == state
+    assert ("Volver a usar Telegram" in {b.label for b in panel.button}) == (state == "Bloqueado")
+
+
+def test_errors_are_grouped_and_say_if_they_continue(panel: AppTest, session: Session) -> None:
+    now = datetime.now(UTC)
+    session.add_all(
+        TaskRun(
+            task_key="recalculate",
+            started_at=now - timedelta(hours=hours),
+            status="failed",
+            message="Fallo X",
+            error_kind="persistence",
+        )
+        for hours in (3, 2, 1)
+    )
+    session.add(TaskRun(task_key="send_alerts", started_at=now, status="timeout"))
+    session.add_all(
+        [
+            TaskState(key="recalculate", last_status="ok", consecutive_failures=0),
+            TaskState(key="send_alerts", last_status="timeout", consecutive_failures=1),
+        ]
+    )
+    session.commit()
+    panel.run()
+    _go(panel, SYSTEM)
+    table = next(t.value for t in panel.dataframe if "Qué hacer" in t.value)
+    rows = {row["Origen"]: row for row in table.to_dict("records")}
+    fixed, failing = (
+        rows["Tarea: Recalcular oportunidades"],
+        rows["Tarea: Enviar alertas pendientes"],
+    )
+    assert len(rows) == 2 and fixed["Veces"] == 3
+    assert fixed["Situación"] == ["Después funcionó"] and "base de datos" in fixed["Qué hacer"]
+    assert failing["Situación"] == ["Sigue fallando"] and failing["Error"] == "Tiempo agotado"
+
+
+def test_capital_matches_the_service(
+    panel: AppTest, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAPITAL__TOTAL_BUDGET_MINOR", "50000")
+    monkeypatch.setenv("CAPITAL__RESERVE_MINOR", "10000")
+    variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+    session.add(variant)
+    session.flush()
+    inventory.create_purchase(
+        session,
+        variant_id=variant.id,
+        quantity=1,
+        unit_purchase_price_minor=12000,
+        status=PurchaseStatus.ORDERED,
+        simulation=True,
+    )
+    session.commit()
+    panel.run()
+    _go(panel, SYSTEM)
+    status = capital_status(session, get_settings().capital, simulation=True)
+    shown = _metrics(panel)
+    assert shown["Comprometido"] == str(Money(status.committed_minor, BASE_CURRENCY))
+    assert shown["Disponible"] == str(Money(status.available_minor, BASE_CURRENCY)) == "280.00 EUR"
