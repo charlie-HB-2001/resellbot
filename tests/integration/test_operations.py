@@ -76,7 +76,7 @@ def test_sale_money_is_not_available_until_settled(session: Session, variant: Va
 def test_limit_blocks_unless_confirmed_and_leaves_a_trace(
     session: Session, variant: Variant
 ) -> None:
-    with pytest.raises(LimitExceededError, match="400.00 EUR de capital disponible"):
+    with pytest.raises(LimitExceededError, match="400,00 € de capital disponible"):
         _buy(session, variant, unit_purchase_price_minor=40001, limits=BUDGET)
     session.rollback()
     assert inventory.list_purchases(session, simulation=False) == []

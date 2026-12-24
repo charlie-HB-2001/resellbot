@@ -135,7 +135,10 @@ class Money:
         return Decimal(self.amount_minor).scaleb(-CURRENCY_EXPONENTS[self.currency])
 
     def __str__(self) -> str:
-        return f"{self.to_decimal():.{CURRENCY_EXPONENTS[self.currency]}f} {self.currency}"
+        """Como se escribe en España: ``1.234,50 €``; las demás monedas, con su código."""
+        text = f"{self.to_decimal():,.{CURRENCY_EXPONENTS[self.currency]}f}"
+        text = text.translate(str.maketrans(",.", ".,"))
+        return f"{text} {'€' if self.currency == 'EUR' else self.currency}"
 
 
 def sum_money(amounts: Iterable[Money], currency: str = BASE_CURRENCY) -> Money:

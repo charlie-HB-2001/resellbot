@@ -445,13 +445,13 @@ def test_commands(session: Session) -> None:
         for name in ("start", "help", "opportunities", "drops", "inventory", "capital", "profit")
     }
     assert "no compro ni vendo" in replies["start"] and "/resume" in replies["help"]
-    assert "51.60 EUR" in replies["opportunities"] and "no garantía" in replies["opportunities"]
+    assert "51,60 €" in replies["opportunities"] and "no garantía" in replies["opportunities"]
     assert "rumor" in replies["drops"] and "04/12/2026" in replies["drops"]
     assert "1 unidades" in replies["inventory"]
-    assert "comprometido: 100.00 EUR" in replies["capital"]
-    assert "disponible: 350.00 EUR" in replies["capital"]
+    assert "comprometido: 100,00 €" in replies["capital"]
+    assert "disponible: 350,00 €" in replies["capital"]
     realized, estimated = replies["profit"].split("ESTIMADO")
-    assert "50.00 EUR" in realized and "51.60 EUR" in estimated
+    assert "50,00 €" in realized and "51,60 €" in estimated
     assert "51.60" not in realized
     assert "No conozco" in _ask(session, "/comprar")
     assert "/help" in _ask(session, "hola")

@@ -203,10 +203,10 @@ def _table(found: list[Opportunity], now: datetime) -> Opportunity | None:
         column_config={
             "Producto": st.column_config.Column(width=190),
             **{
-                name: st.column_config.NumberColumn(format=f"%.2f {BASE_CURRENCY}")
+                name: st.column_config.NumberColumn(format="euro")
                 for name in ("Beneficio conservador", "Beneficio base", "Coste")
             },
-            "ROI base": st.column_config.NumberColumn(format="%.2f %%", width=100),
+            "ROI base": st.column_config.NumberColumn(format="percent", width=100),
             "Puntuación": st.column_config.Column(width=100),
         },
     )
@@ -227,7 +227,7 @@ def _row(opportunity: Opportunity, now: datetime) -> dict[str, object]:
             opportunities.conservative_profit(opportunity), BASE_CURRENCY
         ),
         "Beneficio base": decimal_amount(opportunity.estimated_profit_minor, BASE_CURRENCY),
-        "ROI base": None if roi is None else roi / 100,
+        "ROI base": None if roi is None else roi / 10_000,
         "Puntuación": opportunity.score,
         "Ventas comparables": opportunities.comparable_sales(opportunity),
         "Antigüedad (días)": opportunities.data_age_days(opportunity, now),

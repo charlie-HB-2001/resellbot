@@ -35,7 +35,7 @@ def test_money_requires_integer_minor_units() -> None:
 
 def test_same_currency_adds() -> None:
     assert Money(1000, "EUR") + Money(250, "EUR") == Money(1250, "EUR")
-    assert str(Money(1250, "EUR")) == "12.50 EUR"
+    assert str(Money(1250, "EUR")) == "12,50 €"
 
 
 def test_incompatible_currencies_are_never_summed() -> None:

@@ -21,6 +21,7 @@ from app.dashboard.components import (
     filter_panel,
     list_filters,
     show_active_filters,
+    show_chart,
     state_column,
 )
 from app.dashboard.costs import cost_fields, target_fields
@@ -395,7 +396,7 @@ def _chart(measured: Sequence[BacktestDecision], settings: Settings) -> None:
         .properties(height=280)
     )
     st.markdown("**Precio estimado y precio posterior, por fecha de decisión**")
-    st.altair_chart(chart)
+    show_chart(chart)
 
 
 def _report_table(

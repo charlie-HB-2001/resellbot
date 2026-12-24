@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
+import altair as alt
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
@@ -24,6 +25,12 @@ FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 def chart_theme() -> str:
     return "dark" if st.context.theme.type == "dark" else "light"
+
+
+def show_chart(chart: alt.TopLevelMixin) -> None:
+    """Gráfico con los números como en el resto del panel: coma decimal y punto de miles."""
+    numbers = alt.NumberLocale(decimal=",", thousands=".", grouping=[3], currency=["", " €"])
+    st.altair_chart(chart.configure(locale=alt.Locale(number=numbers)))
 
 
 def data_badge(is_demo: bool, row: DeltaGenerator | None = None) -> None:

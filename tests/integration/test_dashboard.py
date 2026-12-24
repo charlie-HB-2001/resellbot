@@ -191,7 +191,7 @@ def test_from_demo_data_to_settled_sale(panel: AppTest, session: Session) -> Non
     (sale,) = inventory.list_sales(session, simulation=True)
     assert inventory.sale_realized_profit(sale) == 5550
     _go(panel, "Resumen")
-    assert "55.50 EUR" in {m.value for m in panel.metric}
+    assert "55,50 €" in {m.value for m in panel.metric}
 
 
 def test_real_purchase_closes_the_opportunity(
@@ -334,12 +334,12 @@ def test_limits_correction_and_history(
     assert "motivo" in panel.error[0].value
     panel.text_input(key=f"{prefix}_reason").input("Precio mal copiado")
     _click(panel, "Revisar corrección")
-    assert _reviewed(panel)["Precio por unidad"] == "120.00 EUR → 90.00 EUR"
+    assert _reviewed(panel)["Precio por unidad"] == "120,00 € → 90,00 €"
     _click(panel, "Guardar corrección")
     tables = " ".join(frame.value.to_string() for frame in panel.dataframe)
-    assert "120.00 EUR → 90.00 EUR" in tables and "Precio mal copiado" in tables
+    assert "120,00 € → 90,00 €" in tables and "Precio mal copiado" in tables
     _go(panel, "Resumen")
-    assert not panel.error and "10.00 EUR" in {m.value for m in panel.metric}
+    assert not panel.error and "10,00 €" in {m.value for m in panel.metric}
 
 
 def test_filters_and_simulated_decision(panel: AppTest) -> None:
@@ -666,7 +666,7 @@ def test_estimated_and_realized_profit_side_by_side(panel: AppTest) -> None:
     _click(panel, "Guardar venta")
     _click(panel, "Guardar cambio")  # marcarla como cobrada
     metrics = {m.label: m.value for m in panel.metric}
-    assert metrics["Beneficio realizado"] == "10.00 EUR"
+    assert metrics["Beneficio realizado"] == "10,00 €"
     assert metrics["Ventas por debajo de lo estimado"] == "1 de 1"
 
 
@@ -727,11 +727,11 @@ def test_summary_keeps_currencies_and_unrealized_money_apart(
     session.commit()
     panel.run()
     metrics = {m.label: m.value for m in panel.metric}
-    assert metrics["Beneficio realizado (EUR)"] == metrics["Beneficio (EUR)"] == "50.00 EUR"
-    assert metrics["Beneficio realizado (USD)"] == metrics["Beneficio (USD)"] == "30.00 USD"
+    assert metrics["Beneficio realizado (EUR)"] == metrics["Beneficio (EUR)"] == "50,00 €"
+    assert metrics["Beneficio realizado (USD)"] == metrics["Beneficio (USD)"] == "30,00 USD"
     assert metrics["Unidades en stock"] == "3"
     shown = _texts(panel)
-    assert "Beneficio cuando se cobre: 12.00 EUR" in shown
+    assert "Beneficio cuando se cobre: 12,00 €" in shown
     assert "No incluye lo comprometido en USD." in shown
     assert "NO REALIZADO" in shown and "COBRADO (SIMULADO)" in shown
     assert not any("stimado" in m.label for m in panel.metric)
@@ -906,8 +906,8 @@ def test_purchase_is_reviewed_before_saving(panel: AppTest, session: Session) ->
     panel.selectbox(key="purchase_status").select("Recibida")
     _click(panel, "Revisar compra")
     facts = _reviewed(panel)
-    assert (facts["Coste total"], facts["Modo"]) == ("100.00 EUR", "SIMULADA")
-    assert facts["Coste real por unidad"] == "1 a 33.34 EUR y 2 a 33.33 EUR"
+    assert (facts["Coste total"], facts["Modo"]) == ("100,00 €", "SIMULADA")
+    assert facts["Coste real por unidad"] == "1 a 33,34 € y 2 a 33,33 €"
     assert facts["Fecha"] == "15/01/2026 12:00"
     assert not inventory.list_purchases(session, simulation=True)
 
@@ -979,20 +979,20 @@ def test_inventory_matches_the_service_and_keeps_currencies_apart(
     assert (eur.units_in_stock, eur.stock_cost_minor) == (5, 17000)
     assert metrics == [
         ("Unidades en stock", "5"),
-        ("Coste del stock", "170.00 EUR"),
-        ("Coste con más de 90 días", "80.00 EUR"),
+        ("Coste del stock", "170,00 €"),
+        ("Coste con más de 90 días", "80,00 €"),
         ("Unidades sin anunciar", "2"),
         ("Ventas sin liquidar", "1"),
         ("Unidades en stock", str(usd.units_in_stock)),
-        ("Coste del stock", "60.00 USD"),
-        ("Coste con más de 90 días", "0.00 USD"),
+        ("Coste del stock", "60,00 USD"),
+        ("Coste con más de 90 días", "0,00 USD"),
         ("Unidades sin anunciar", "2"),
         ("Ventas sin liquidar", "0"),
     ]
     ages = panel.dataframe[0].value
     assert list(ages["Unidades"]) == [1, 2, 0, 4]
-    assert list(ages["Coste (EUR)"]) == ["90.00 EUR", "0.00 EUR", "0.00 EUR", "80.00 EUR"]
-    assert list(ages["Coste (USD)"]) == ["0.00 USD", "60.00 USD", "0.00 USD", "0.00 USD"]
+    assert list(ages["Coste (EUR)"]) == ["90,00 €", "0,00 €", "0,00 €", "80,00 €"]
+    assert list(ages["Coste (USD)"]) == ["0,00 USD", "60,00 USD", "0,00 USD", "0,00 USD"]
 
 
 def test_inventory_is_sorted_and_filtered_without_changing_it(
@@ -1016,7 +1016,7 @@ def test_inventory_is_sorted_and_filtered_without_changing_it(
     _click(panel, "Limpiar filtros")
     panel.multiselect(key="lot_size").select("EU 42").run()
     assert list(_lots(panel)["Lote"]) == [usd]
-    assert "Se muestran 1 de 3 lotes. Unidades: 2. Coste: 60.00 USD." in _texts(panel)
+    assert "Se muestran 1 de 3 lotes. Unidades: 2. Coste: 60,00 USD." in _texts(panel)
     session.expire_all()
     assert inventory.inventory_summary(session, simulation=True) == before
 
@@ -1119,7 +1119,7 @@ def test_unsettled_sales_are_apart_and_open_with_their_history(
     _go(panel, "Operaciones")
     metrics = {m.label: m.value for m in panel.metric}
     assert metrics["Ventas pendientes de cobro"] == "1"
-    assert metrics["Resultado si se cobran (EUR)"] == "70.00 EUR"
+    assert metrics["Resultado si se cobran (EUR)"] == "70,00 €"
     table = next(t.value for t in panel.dataframe if "Cobro" in t.value)
     assert list(table["Cobro"]) == ["Pendiente de cobro", "—"]
     assert list(table["Beneficio realizado"]) == ["—", "—"]
@@ -1390,13 +1390,13 @@ def test_fee_preview_uses_the_saved_fee_and_saves_nothing(panel: AppTest, sessio
         return [m.value for m in panel.metric]
 
     # La vigente de ES (9 % y 0,50), no la sustituida ni la de FR.
-    assert shown() == ["100.00 EUR", "9.50 EUR", "90.50 EUR"]
+    assert shown() == ["100,00 €", "9,50 €", "90,50 €"]
     panel.text_input(key="preview_price_EUR").input("200,10").run()
-    assert shown() == ["200.10 EUR", "18.51 EUR", "181.59 EUR"]
+    assert shown() == ["200,10 €", "18,51 €", "181,59 €"]
     select_fee = panel.selectbox(key="preview_fee")
     select_fee.select(next(f.id for f in fees.list_fee_schedules(session) if f.region == "FR"))
     select_fee.run()
-    assert shown()[1] == "24.01 EUR"
+    assert shown()[1] == "24,01 €"
     panel.text_input(key="preview_price_EUR").input("abc").run()
     assert panel.error and not panel.exception and not shown()
     assert counts() == before == [5, 0, 0, 0, 0]
@@ -1409,7 +1409,7 @@ def test_fee_is_updated_without_inventing_the_date(panel: AppTest, session: Sess
     _open_row(panel, _fee_table(panel).key)
     _click(panel, "Actualizar esta tarifa")
     assert panel.text_input(key="fee_rate").value == "9,00"
-    assert panel.text_input(key="fee_fixed").value == "0.50"
+    assert panel.text_input(key="fee_fixed").value == "0,50"
     assert panel.date_input(key="fee_verified").value is None
     panel.text_input(key="fee_rate").input("9,5")
     _click(panel, "Guardar tarifa")
@@ -1756,7 +1756,7 @@ def test_capital_matches_the_service(
     status = capital_status(session, get_settings().capital, simulation=True)
     shown = _metrics(panel)
     assert shown["Comprometido"] == str(Money(status.committed_minor, BASE_CURRENCY))
-    assert shown["Disponible"] == str(Money(status.available_minor, BASE_CURRENCY)) == "280.00 EUR"
+    assert shown["Disponible"] == str(Money(status.available_minor, BASE_CURRENCY)) == "280,00 €"
 
 
 @pytest.mark.parametrize(
@@ -1810,6 +1810,7 @@ def test_opportunities_export_follows_the_filters_and_marks_demo(
     (row,) = exported["Descargar estas oportunidades (CSV)"]
     assert (row["marca"], row["datos"], row["moneda"]) == ("DEMO", "DEMO (ficticio)", "EUR")
     assert row["coste_estimado"] == "130.00"
+    assert float(row["roi_base_porcentaje"]) == opportunity.estimated_roi_basis_points / 100
 
 
 def test_operations_export_has_amounts_and_no_references(
