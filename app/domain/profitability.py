@@ -175,6 +175,39 @@ def max_unit_price(
     return price if price >= 0 else None
 
 
+def min_sale_price(
+    unit_cost_minor: int,
+    selling: SellingCosts,
+    roi_basis_points: int = 0,
+    return_reserve_basis_points: int = 0,
+) -> int | None:
+    """Precio de venta más bajo que logra ese ROI; con 0, el que no pierde dinero.
+
+    ``None`` si falta algún coste o si comisión y reserva se llevan toda la venta.
+    """
+    if unit_cost_minor < 0 or roi_basis_points < 0:
+        raise ProfitabilityError("El coste y el ROI no pueden ser negativos")
+    if selling.fee_basis_points is None or selling.outbound_shipping_minor is None:
+        return None
+    kept = BASIS_POINTS - selling.fee_basis_points - return_reserve_basis_points
+    if kept <= 0:
+        return None
+    free = AcquisitionCosts(0)
+
+    def net(price: int) -> int:
+        return estimate_profit(price, free, selling, return_reserve_basis_points).net_revenue_minor
+
+    needed = -(-unit_cost_minor * (BASIS_POINTS + roi_basis_points) // BASIS_POINTS)
+    fixed = selling.outbound_shipping_minor + selling.fixed_fee_minor + selling.other_costs_minor
+    # La fórmula exacta puede fallar por el redondeo de la comisión y la reserva: se ajusta.
+    price = max((needed + fixed) * BASIS_POINTS // kept, 1)
+    while net(price) < needed:
+        price += 1
+    while price > 1 and net(price - 1) >= needed:
+        price -= 1
+    return price
+
+
 class Scenario(StrEnum):
     CONSERVATIVE = "conservative"
     BASE = "base"

@@ -11,6 +11,7 @@ from app.domain.profitability import (
     estimate_profit,
     estimate_scenarios,
     max_unit_price,
+    min_sale_price,
     missing_costs,
     net_sale_revenue,
     realized_profit,
@@ -144,3 +145,23 @@ def test_max_price_needs_known_costs_and_some_room() -> None:
     assert max_unit_price(fine, no_inbound) is None
     with pytest.raises(ProfitabilityError):
         max_unit_price(fine, free, -1)
+
+
+@pytest.mark.parametrize("cost", [0, 1, 8033, 12000, 99999])
+@pytest.mark.parametrize("roi", [0, 1999, 5000])
+@pytest.mark.parametrize("fee", [0, 333, 1250])
+def test_min_sale_price_is_the_first_one_that_reaches_the_roi(cost: int, roi: int, fee: int):
+    selling = SellingCosts(fee, 655, fixed_fee_minor=35)
+    price = min_sale_price(cost, selling, roi, 300)
+
+    def reaches(sale: int) -> bool:
+        result = estimate_profit(sale, AcquisitionCosts(cost), selling, 300)
+        return result.profit_minor * 10_000 >= roi * cost
+
+    assert reaches(price) and not reaches(price - 1)
+
+
+def test_min_sale_price_needs_known_costs() -> None:
+    assert min_sale_price(100, SellingCosts(None, 0)) is None
+    assert min_sale_price(100, SellingCosts(1000, None)) is None
+    assert min_sale_price(100, SellingCosts(9800, 0), 0, 300) is None

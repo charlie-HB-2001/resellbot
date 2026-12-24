@@ -21,7 +21,7 @@ from app.application.inventory import (
 )
 from app.domain.models import Recommendation, ReleaseStatus, SaleStatus, SourceType
 from app.domain.money import BASE_CURRENCY
-from app.infrastructure.database.models import Drop, Opportunity, Source
+from app.infrastructure.database.models import Drop, InventoryLot, Opportunity, Source
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,8 +45,8 @@ def estimated_stock_profit(session: Session, *, simulation: bool) -> EstimatedPr
     oldest: datetime | None = None
     demo = False
     for lot in list_lots(session, simulation=simulation):
-        estimate = _latest_estimate(session, lot.variant_id, lot.condition, simulation)
-        if estimate is None or lot.currency != BASE_CURRENCY:
+        estimate = latest_estimate(session, lot, simulation=simulation)
+        if estimate is None:
             missing += lot.quantity_available
             continue
         net_revenue = estimate.estimated_profit_minor + estimate.estimated_acquisition_cost_minor
@@ -55,6 +55,13 @@ def estimated_stock_profit(session: Session, *, simulation: bool) -> EstimatedPr
         oldest = min(filter(None, (oldest, estimate.calculated_at)))
         demo = demo or estimate.uses_demo_data
     return EstimatedProfit(profit, units, missing, oldest, demo)
+
+
+def latest_estimate(session: Session, lot: InventoryLot, *, simulation: bool) -> Opportunity | None:
+    """Último cálculo con cifras que sirve para valorar un lote en EUR."""
+    if lot.currency != BASE_CURRENCY:
+        return None
+    return _latest_estimate(session, lot.variant_id, lot.condition, simulation)
 
 
 def _latest_estimate(
