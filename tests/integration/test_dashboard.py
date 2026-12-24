@@ -10,19 +10,30 @@ from sqlalchemy import Engine, func, inspect, select, text
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
-from app.application import drops, fees, flags, inventory, market_data, opportunities
+from app.application import (
+    backtesting,
+    decisions,
+    drops,
+    fees,
+    flags,
+    inventory,
+    market_data,
+    opportunities,
+)
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
 from app.dashboard import access
 from app.dashboard.views.drops import Group, group_of
 from app.domain.models import (
     Condition,
+    HypotheticalDecision,
     ObservationType,
     PurchaseStatus,
     ReleaseStatus,
     SaleStatus,
     SourceType,
 )
+from app.domain.money import BASE_CURRENCY, Money
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import (
     Drop,
@@ -326,7 +337,8 @@ def test_filters_and_simulated_decision(panel: AppTest) -> None:
     panel.number_input(key="f_roi").set_value(1).run()
     assert _listed(panel) == ["DEMO Marca Ficticia Zapatilla Ficticia Uno · EU 42 · DEMO-001"]
     _go(panel, "Backtesting")
-    assert "Sin comprobar" in {m.value for m in panel.metric}
+    metrics = {m.label: m.value for m in panel.metric}
+    assert (metrics["Evaluadas"], metrics["Pendientes"]) == ("0", "1")
 
 
 def test_link_opens_the_product_sheet(panel: AppTest, session: Session) -> None:
@@ -1331,3 +1343,127 @@ def test_fixed_fee_in_another_currency_is_not_copied_as_euros(
     _click(panel, "Actualizar esta tarifa")
     assert panel.text_input(key="fee_marketplace").value == "Zoco"
     assert panel.text_input(key="fee_fixed").value == ""
+
+
+def _sales_history(session: Session, days: int) -> Variant:
+    """Una venta ficticia al día, con el precio subiendo un euro cada diez."""
+    variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+    session.add(variant)
+    session.flush()
+    for ago in range(1, days):
+        _add_price(
+            session,
+            variant,
+            18000 + (days - ago) // 10 * 100,
+            observed_at=datetime.now(UTC) - timedelta(days=ago),
+            observation_type=ObservationType.COMPLETED_SALE,
+        )
+    session.commit()
+    return variant
+
+
+def _simulate(panel: AppTest, start: int, end: int, step: int) -> None:
+    today = datetime.now(get_settings().timezone).date()
+    panel.date_input(key="bt_start").set_value(today - timedelta(days=start))
+    panel.date_input(key="bt_end").set_value(today - timedelta(days=end))
+    panel.number_input(key="bt_step").set_value(step)
+    for key, value in (("price", "120"), ("inbound", "0"), ("fee", "10"), ("outbound", "7")):
+        panel.text_input(key=f"bt_{key}").input(value)
+    _click(panel, "Simular")
+
+
+def _metrics(panel: AppTest) -> dict[str, str]:
+    return {m.label: m.value for m in panel.metric}
+
+
+def test_backtest_report_matches_the_service(panel: AppTest, session: Session) -> None:
+    variant = _sales_history(session, 150)
+    panel.run()
+    _go(panel, "Backtesting")
+    _simulate(panel, start=75, end=10, step=2)
+    timezone = get_settings().timezone
+    today = datetime.now(timezone).date()
+
+    def midnight(days: int) -> datetime:
+        return datetime.combine(today - timedelta(days=days), time(0), tzinfo=timezone)
+
+    expected = backtesting.backtest_variant(
+        session,
+        variant.id,
+        AcquisitionCosts(12000),
+        SellingCosts(1000, 700),
+        start=midnight(75).astimezone(UTC),
+        end=midnight(10).astimezone(UTC),
+        step_days=2,
+    ).report.metrics
+    shown = _metrics(panel)
+    assert shown["Decisiones"] == str(expected.decisions) == "33"
+    assert shown["Comparadas"] == str(expected.measured)
+    assert shown["Error medio de precio"] == str(
+        Money(expected.mean_absolute_error_minor, BASE_CURRENCY)
+    )
+    counted = ("Comparadas", "Pendientes", "Sin ventas posteriores", "Datos insuficientes")
+    assert sum(int(shown[name]) for name in counted) == 33
+    assert int(shown["Pendientes"]) == 10
+    # Con menos de 30 no se enseña qué porcentaje de estimaciones fue optimista.
+    assert "Estimaciones optimistas" not in shown
+    assert "Muestra insuficiente" in " ".join(w.value for w in panel.warning)
+    assert any("Datos reales" in b for b in _badges(panel))
+
+    pills = next(g for g in panel.button_group if g.key.startswith("bt_show_"))
+    pills.set_value(["Pendiente"]).run()
+    table = panel.dataframe[0].value
+    assert len(table) == 10
+    assert all("Se podrá comparar el" in reason for reason in table["Por qué no se compara"])
+    # El informe sigue ahí tras filtrar.
+    assert _metrics(panel) == shown
+
+
+def test_backtest_with_enough_decisions_has_no_small_sample_warning(
+    panel: AppTest, session: Session
+) -> None:
+    _sales_history(session, 150)
+    panel.run()
+    _go(panel, "Backtesting")
+    _simulate(panel, start=90, end=31, step=1)
+    assert int(_metrics(panel)["Comparadas"]) >= 30
+    assert "Estimaciones optimistas" in _metrics(panel)
+    assert "Muestra insuficiente" not in " ".join(w.value for w in panel.warning)
+    # Un error borra el informe anterior en vez de dejarlo como si fuera el nuevo.
+    panel.date_input(key="bt_start").set_value(date.today())
+    next(b for b in panel.button if b.label == "Simular").click().run()
+    assert panel.error and "Comparadas" not in _metrics(panel)
+
+
+def _decide(session: Session, variant: Variant, days_ago: int, *, buy: bool, demo: bool) -> None:
+    now = datetime.now(UTC) - timedelta(days=days_ago)
+    opportunity = opportunities.calculate_opportunity(
+        session, variant.id, AcquisitionCosts(12000), SellingCosts(1000, 700), now=now
+    )
+    opportunity.uses_demo_data = demo
+    choice = HypotheticalDecision.BUY if buy else HypotheticalDecision.SKIP
+    decisions.record_decision(session, opportunity.id, choice, simulation=True, now=now)
+
+
+def test_decisions_are_split_by_data_and_explained(panel: AppTest, session: Session) -> None:
+    variant = _sales_history(session, 150)
+    _decide(session, variant, 60, buy=True, demo=False)
+    _decide(session, variant, 50, buy=False, demo=False)
+    _decide(session, variant, 5, buy=True, demo=False)
+    _decide(session, variant, 40, buy=True, demo=True)
+    session.commit()
+    panel.run()
+    _go(panel, "Backtesting")
+    values = [(m.label, m.value) for m in panel.metric]
+    real, demo = values[:4], values[4:]
+    assert real == [("Evaluadas", "2"), ("Aciertos", "1"), ("Errores", "1"), ("Pendientes", "1")]
+    assert demo[0] == ("Evaluadas", "0") and demo[-1] == ("Sin poder comprobar", "1")
+    assert sum("Muestra pequeña" in w.value for w in panel.warning) == 2
+    assert not any("%" in value for _, value in values)
+    reasons = set(panel.dataframe[0].value["Por qué no se puede comprobar"])
+    assert "Mezcla de datos reales y ficticios" in reasons
+    assert any(r.startswith("Se podrá comprobar el") for r in reasons)
+    panel.multiselect(key="bd_data").select("FICTICIOS").run()
+    assert len(panel.dataframe[0].value) == 1
+    _click(panel, "Limpiar filtros")
+    assert len(panel.dataframe[0].value) == 4

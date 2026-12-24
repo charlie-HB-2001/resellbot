@@ -184,6 +184,13 @@ nada. Al actualizar una tarifa, la anterior se conserva.
 
 Fórmulas, umbrales, configuración y límites en [docs/OPORTUNIDADES.md](docs/OPORTUNIDADES.md).
 
+## Backtesting
+
+«Repetir el pasado» rehace el análisis en fechas pasadas y lo compara con las ventas posteriores. El
+informe dice cuándo se ejecutó, qué periodo cubre y qué decisiones no se pueden comparar todavía. En
+simulación, «Tus decisiones» cuenta aciertos y errores, con los datos reales y los ficticios por
+separado. Con menos de 30 casos avisa de que la muestra es pequeña.
+
 ## Telegram
 
 Avisa de oportunidades, lanzamientos próximos y pedidos sin novedades, envía un resumen diario
