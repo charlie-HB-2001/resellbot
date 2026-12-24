@@ -103,8 +103,11 @@ para probar con datos de demostración:
   «Fuentes y sistema».
 - Tras una actualización, si el panel dice que la base de datos no está al día, pulsa «Copiar y
   actualizar la base de datos». Si sigue fallando, reinicia con «Reboot app».
+- Si tras una actualización sale `ImportError`, la aplicación sigue usando código anterior: entra en
+  «Manage app» y pulsa «Reboot app». Hazlo después de cada actualización.
 
-Para llevar tus compras y ventas reales, usa el panel en tu equipo.
+El panel lo recuerda en todas las páginas cuando se abre desde `*.streamlit.app`. Para llevar tus
+compras y ventas reales, úsalo en tu equipo.
 
 **API** (documentación interactiva en <http://127.0.0.1:8000/docs>):
 

@@ -19,6 +19,9 @@ aplicación. Además puedes limitar quién la ve en «App settings > Sharing».
 DASHBOARD_PASSWORD = "una frase larga que no uses en otro sitio"
 ```
 
+No guardes allí compras, ventas ni inventario reales, aunque tenga contraseña: la base de datos se
+borra cuando la aplicación se reinicia. El panel avisa de ello en cada página.
+
 Es una sola contraseña para todo el panel, sin usuarios ni límite estricto de intentos. No
 sustituye a los pasos de un servidor propio.
 

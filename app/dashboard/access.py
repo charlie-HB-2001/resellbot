@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hmac
 import time
+from urllib.parse import urlsplit
 
 import streamlit as st
 
 from app.config import Settings
 
+CLOUD_DOMAIN = ".streamlit.app"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
 FAILURE_DELAY_SECONDS = 1.0
 
@@ -19,6 +21,19 @@ def is_local_host(host: str | None) -> bool:
         return True
     name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
     return name.lower() in LOCAL_HOSTS
+
+
+def is_cloud_address(address: str | None) -> bool:
+    """``address`` es una cabecera Host o una URL completa."""
+    if not address:
+        return False
+    host = urlsplit(address if "://" in address else f"//{address}").hostname
+    return (host or "").endswith(CLOUD_DOMAIN)
+
+
+def on_community_cloud() -> bool:
+    """La base de datos de Streamlit Community Cloud se borra al reiniciar la aplicación."""
+    return is_cloud_address(st.context.headers.get("Host")) or is_cloud_address(st.context.url)
 
 
 def is_allowed(settings: Settings) -> bool:

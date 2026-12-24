@@ -565,6 +565,35 @@ def test_local_hosts(host: str, local: bool) -> None:
     assert access.is_local_host(host) is local
 
 
+@pytest.mark.parametrize(
+    ("address", "cloud"),
+    [
+        ("resellbot.streamlit.app", True),
+        ("https://resellbot.streamlit.app/inventario", True),
+        ("localhost:8501", False),
+        ("http://127.0.0.1:8501", False),
+        ("https://example.com/?x=.streamlit.app", False),
+        (None, False),
+    ],
+)
+def test_cloud_addresses(address: str | None, cloud: bool) -> None:
+    assert access.is_cloud_address(address) is cloud
+
+
+@pytest.mark.parametrize("simulation", ["true", "false"])
+def test_published_app_never_invites_real_data(
+    panel: AppTest, monkeypatch: pytest.MonkeyPatch, simulation: str
+) -> None:
+    monkeypatch.setenv("SIMULATION_MODE", simulation)
+    monkeypatch.setattr(access, "is_cloud_address", lambda _address: True)
+    panel.run()
+    for page in ("Resumen", "Operaciones", "Fuentes y sistema"):
+        _go(panel, page)
+        assert any("se pierde cuando se reinicia" in w.value for w in panel.main.warning)
+        assert not any("SIMULATION_MODE=false" in c.value for c in panel.caption)
+    assert any("no puede funcionar" in c.value for c in panel.caption)
+
+
 def test_invalid_settings_are_explained_without_secrets(
     panel: AppTest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
