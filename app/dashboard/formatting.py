@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from app.domain.money import Money, MoneyError, parse_amount, without_thousands
+from app.domain.money import Money, MoneyError, parse_amount, without_symbol, without_thousands
 
 LABELS = {
     # estados de oportunidad
@@ -84,7 +84,7 @@ def amount(text: str, name: str, currency: str = "EUR") -> int:
     if not text.strip():
         raise MoneyError(f"{name}: escribe un importe (0 si no hay)")
     try:
-        value = parse_amount(without_thousands(text), currency)
+        value = parse_amount(without_thousands(without_symbol(text, currency)), currency)
     except MoneyError as exc:
         raise MoneyError(f"{name}: {exc}") from exc
     if value < 0:

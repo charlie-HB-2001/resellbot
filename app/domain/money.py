@@ -17,6 +17,7 @@ from datetime import datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 
 BASE_CURRENCY = "EUR"
+MAX_AMOUNT_MINOR = 100_000_000_00  # por encima es una errata, y no cabría en la base de datos
 
 # Monedas admitidas y número de decimales de su unidad menor (ISO 4217).
 # Se amplía cuando una fuente real lo necesite.
@@ -68,6 +69,11 @@ def without_thousands(text: str) -> str:
     return text
 
 
+def without_symbol(text: str, currency: str) -> str:
+    """Quita el ``€`` que añade Excel en las celdas con formato de moneda."""
+    return text.replace("€", "").strip() if currency == BASE_CURRENCY else text
+
+
 def parse_amount(text: str, currency: str) -> int:
     """Convierte un importe decimal (``"189.99"``) a unidades menores.
 
@@ -87,6 +93,8 @@ def parse_amount(text: str, currency: str) -> int:
     scaled = value.scaleb(exponent)
     if scaled != scaled.to_integral_value():
         raise MoneyError(f"{currency} admite como máximo {exponent} decimales: {text!r}")
+    if abs(scaled) > MAX_AMOUNT_MINOR:
+        raise MoneyError(f"Importe demasiado grande: {text!r}")
     return int(scaled)
 
 

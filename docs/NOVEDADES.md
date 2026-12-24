@@ -16,7 +16,7 @@ La versión instalada se ve al final de «Fuentes y sistema».
 
 - Pegar varios precios de una vez, con su fecha.
 - CSV compatibles con Excel en español: punto y coma, coma decimal, fechas `31/12/2026` y su
-  codificación.
+  codificación y el símbolo `€`.
 - Descartar un precio mal anotado, sin borrarlo, y corregir productos y variantes.
 
 **Seguir lo comprado y vendido**
