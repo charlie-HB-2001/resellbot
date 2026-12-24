@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # Se cambia con CAPITAL__<LÍMITE>, en céntimos, p. ej. CAPITAL__TOTAL_BUDGET_MINOR=100000
     # Sin presupuesto ni reserva configurados se aplica el del proyecto (documento 06).
     capital: CapitalLimits = PROJECT_BUDGET
+    # StockX (opcional): docs/STOCKX.md. O todas las credenciales o ninguna.
+    stockx_api_key: SecretStr | None = None
+    stockx_client_id: str | None = None
+    stockx_client_secret: SecretStr | None = None
+    stockx_redirect_uri: str | None = None
+    stockx_token_file: str = Field(default="data/stockx_token.json", min_length=1)
+    # El usuario confirma que StockX aprobó su acceso y que sus condiciones permiten este uso
+    stockx_terms_accepted: bool = False
     # Si se define, el panel la pide antes de mostrar nada
     dashboard_password: SecretStr | None = None
 
@@ -118,6 +126,10 @@ class Settings(BaseSettings):
         "telegram_chat_id",
         "dashboard_url",
         "dashboard_password",
+        "stockx_api_key",
+        "stockx_client_id",
+        "stockx_client_secret",
+        "stockx_redirect_uri",
         mode="before",
     )
     @classmethod
@@ -153,6 +165,19 @@ class Settings(BaseSettings):
         if self.telegram_bot_token is not None and self.telegram_chat_id is None:
             raise ValueError("TELEGRAM_BOT_TOKEN necesita también TELEGRAM_CHAT_ID")
         return self
+
+    @model_validator(mode="after")
+    def _stockx_complete(self) -> Settings:
+        names = ("api_key", "client_id", "client_secret", "redirect_uri")
+        missing = [n for n in names if getattr(self, f"stockx_{n}") is None]
+        if missing and len(missing) < len(names):
+            listed = ", ".join(f"STOCKX_{n.upper()}" for n in missing)
+            raise ValueError(f"Configuración de StockX incompleta: falta {listed}")
+        return self
+
+    @property
+    def stockx_configured(self) -> bool:
+        return self.stockx_api_key is not None
 
     @property
     def telegram_enabled(self) -> bool:

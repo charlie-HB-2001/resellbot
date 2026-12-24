@@ -143,4 +143,4 @@ personales en notas ni referencias.
 | `DASHBOARD_PASSWORD`          | vacío       | Contraseña del panel: [SEGURIDAD.md](SEGURIDAD.md) |
 | `DAILY_SUMMARY_TIME`          | `09:00`     | Hora local del resumen                             |
 | `TASK_INTERVALS_MINUTES`      | `{}`        | JSON, p. ej. `{"send_alerts": 5}`                  |
-| `CONNECTOR_INTERVALS_MINUTES` | `{}`        | JSON, p. ej. `{"mi_fuente": 120}`                  |
+| `CONNECTOR_INTERVALS_MINUTES` | `{}`        | JSON, p. ej. `{"stockx": 720}`                     |

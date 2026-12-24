@@ -15,9 +15,9 @@ router = APIRouter(prefix="/connectors", tags=["conectores"])
 
 
 @router.get("")
-def list_connectors() -> list[dict[str, object]]:
+def list_connectors(settings: SettingsDep) -> list[dict[str, object]]:
     listed = []
-    for key, connector in build_connectors().items():
+    for key, connector in build_connectors(settings).items():
         info, availability = connector.info, connector.availability()
         listed.append(
             {
@@ -38,7 +38,7 @@ def list_connectors() -> list[dict[str, object]]:
 
 @router.post("/{key}/run", response_model=ConnectorRunOut)
 def run(key: str, session: SessionDep, settings: SettingsDep):
-    connector = build_connectors().get(key)
+    connector = build_connectors(settings).get(key)
     if connector is None:
         raise NotFoundError(f"No existe el conector {key!r}")
     minutes = settings.connector_intervals_minutes.get(key)

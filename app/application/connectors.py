@@ -13,9 +13,9 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from time import monotonic
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.application.errors import ConflictError, classify_error, get_or_fail
 from app.application.market_data import ImportReport, import_observations
@@ -23,6 +23,7 @@ from app.domain.errors import ErrorKind, error_label
 from app.domain.models import SourceType
 from app.domain.sanitizing import sanitize
 from app.infrastructure.connectors.base import (
+    CatalogVariant,
     ConnectorError,
     ConnectorInfo,
     FetchResult,
@@ -31,7 +32,7 @@ from app.infrastructure.connectors.base import (
     RateLimitError,
     RowError,
 )
-from app.infrastructure.database.models import Source
+from app.infrastructure.database.models import MarketObservation, Source, Variant
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,62 @@ def _ensure_source(session: Session, info: ConnectorInfo) -> Source:
         raise ConnectorError(
             f"La fuente {source.name} ya existe con otro tipo", kind=ErrorKind.CONFIGURATION
         )
+    elif info.permission_verified and source.last_attempt_at is None and not _is_demo(source):
+        source.enabled = True  # nació desactivada y ahora su permiso está verificado
     return source
+
+
+def _is_demo(source: Source) -> bool:
+    return source.source_type == SourceType.DEMO.value
+
+
+def tracked_variants(session: Session) -> tuple[CatalogVariant, ...]:
+    """Variantes con SKU de las que pedir precios. Las de demostración no existen fuera."""
+    demo = (
+        select(MarketObservation.variant_id)
+        .join(Source, MarketObservation.source_id == Source.id)
+        .where(Source.source_type == SourceType.DEMO.value)
+    )
+    variants = session.scalars(
+        select(Variant)
+        .options(joinedload(Variant.product))
+        .where(Variant.sku.is_not(None), Variant.id.not_in(demo))
+        .order_by(Variant.id)
+    )
+    return tuple(
+        CatalogVariant(v.id, v.product.brand, v.product.name, v.sku, v.size) for v in variants
+    )
+
+
+def _drop_expired(session: Session, source: Source, info: ConnectorInfo, now: datetime) -> int:
+    """Borra los precios que las condiciones de la fuente no dejan archivar.
+
+    Solo toca los de esa fuente: los sustituidos por otro más reciente y los caducados.
+    """
+    if info.max_retention is None:
+        return 0
+    newest = (
+        select(
+            MarketObservation.variant_id, func.max(MarketObservation.observed_at).label("latest")
+        )
+        .where(MarketObservation.source_id == source.id)
+        .group_by(MarketObservation.variant_id)
+        .subquery()
+    )
+    replaced = (
+        select(MarketObservation.id)
+        .join(newest, MarketObservation.variant_id == newest.c.variant_id)
+        .where(
+            MarketObservation.source_id == source.id,
+            (MarketObservation.observed_at < newest.c.latest)
+            | (MarketObservation.observed_at < now - info.max_retention),
+        )
+    )
+    return session.execute(
+        delete(MarketObservation)
+        .where(MarketObservation.id.in_(replaced))
+        .execution_options(synchronize_session=False)
+    ).rowcount
 
 
 def _only_own_source(result: FetchResult, info: ConnectorInfo) -> FetchResult:
@@ -212,10 +268,12 @@ def run_connector(
         availability = connector.availability()
         if not availability.available:
             raise ConnectorError(availability.reason or "Fuente no disponible")
+        scope = scope or FetchScope(variants=tracked_variants(session))
         if not _claim(session, source, now):
             return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
-        result = _only_own_source(connector.fetch(scope or FetchScope()), info)
+        result = _only_own_source(connector.fetch(scope), info)
         report = import_observations(session, result)
+        report.expired = _drop_expired(session, source, info, now)
         source.last_success_at = now
         _clear_failures(source)
         session.commit()

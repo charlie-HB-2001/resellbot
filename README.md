@@ -247,6 +247,9 @@ en la fuente y no afecta al resto; si se repite, [se suspende](docs/FUENTES.md#c
    [docs/FUENTES.md](docs/FUENTES.md). Con `permission_verified=False` no se ejecuta.
 2. Implementa la interfaz con pruebas y añádela a `registry.py`.
 
+Las fuentes estudiadas y su situación están en [docs/FUENTES.md](docs/FUENTES.md); cómo conectar
+StockX, en [docs/STOCKX.md](docs/STOCKX.md).
+
 ## Modelo de datos
 
 Definido en [docs/03_DATOS_Y_MODELOS.md](docs/03_DATOS_Y_MODELOS.md) e
@@ -342,7 +345,7 @@ app/
 │                      # oportunidades, alertas, inventario, capital y tareas
 ├── infrastructure/
 │   ├── database/      # tablas, sesión y copias de seguridad
-│   ├── connectors/    # interfaz común, CSV manual y demostración
+│   ├── connectors/    # interfaz común, CSV manual, demostración y StockX
 │   ├── telegram/      # envío de mensajes y lectura de comandos
 │   ├── scheduler.py   # APScheduler
 │   └── logging.py     # logs JSON saneados

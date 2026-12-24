@@ -41,7 +41,7 @@ class Worker:
         self._sessions = sessions
         self._client = client or build_client(settings)
         self._id = uuid4().hex
-        services = TaskServices(settings, build_notifier(settings), build_connectors())
+        services = TaskServices(settings, build_notifier(settings), build_connectors(settings))
         self.scheduler = TaskScheduler(sessions, build_tasks(services))
         self.stop_event = threading.Event()
 

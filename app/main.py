@@ -66,7 +66,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_db_engine(settings.database_url)
         app.state.session_factory = create_session_factory(engine)
-        app.state.tasks = build_tasks(TaskServices(settings, notifier, build_connectors()))
+        app.state.tasks = build_tasks(TaskServices(settings, notifier, build_connectors(settings)))
         yield
         engine.dispose()
 
