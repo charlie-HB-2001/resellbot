@@ -46,6 +46,7 @@ from app.domain.profitability import (
 )
 from app.domain.scoring import CALCULATION_VERSION, percent, summarize_shortfalls
 from app.infrastructure.database.models import (
+    FeeSchedule,
     MarketObservation,
     Opportunity,
     Source,
@@ -633,6 +634,46 @@ def max_purchase_prices(
         name: max_unit_price(ProfitEstimate(**saved[name]), acquisition, roi_basis_points)
         for name in (Scenario.CONSERVATIVE, Scenario.BASE)
     }
+
+
+@dataclass(frozen=True, slots=True)
+class MarketplaceOption:
+    """La misma compra y las mismas ventas, con la comisión de otro marketplace."""
+
+    fee: FeeSchedule
+    conservative: ProfitEstimate
+    base: ProfitEstimate
+    max_unit_price_minor: int | None  # para no perder en el escenario conservador
+
+
+def marketplace_options(session: Session, opportunity: Opportunity) -> list[MarketplaceOption]:
+    """Repite el cálculo guardado con cada tarifa vigente en su moneda, de mejor a peor.
+
+    Supone que se vende al mismo precio en todos: solo cambia la comisión.
+    """
+    if not comparable_sales(opportunity):
+        return []
+    inputs = json.loads(opportunity.calculation_inputs)
+    if inputs["version"] != CALCULATION_VERSION:
+        return []
+    acquisition = AcquisitionCosts(**inputs["acquisition"])
+    options = []
+    for fee in list_fee_schedules(session):
+        if fee.currency != opportunity.currency:
+            continue
+        own = {"fee_basis_points": fee.fee_basis_points, "fixed_fee_minor": fee.fixed_fee_minor}
+        scenarios = evaluate_inputs(inputs | {"selling": inputs["selling"] | own}).scenarios
+        conservative = scenarios[Scenario.CONSERVATIVE]
+        options.append(
+            MarketplaceOption(
+                fee,
+                conservative,
+                scenarios[Scenario.BASE],
+                max_unit_price(conservative, acquisition),
+            )
+        )
+    # La comisión decide el orden también cuando no se conoce el precio de compra.
+    return sorted(options, key=lambda o: o.base.fees_minor)
 
 
 def comparable_sales(opportunity: Opportunity) -> int:

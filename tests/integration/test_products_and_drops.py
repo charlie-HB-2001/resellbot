@@ -28,6 +28,28 @@ def test_product_and_variant_rules(session: Session) -> None:
     with pytest.raises(ConflictError, match="otro producto"):
         products.create_variant(session, other.id, size="EU 42", sku="ABC-1")
     assert products.list_products(session, "abc") == [product]
+
+
+def test_a_variant_is_corrected_with_the_same_rules(session: Session) -> None:
+    product = products.create_product(session, brand="Marca", name="Modelo")
+    variant = products.create_variant(session, product.id, size="EU 42", sku="ABC-1")
+    sibling = products.create_variant(session, product.id, size="EU 43", sku="ABC-1")
+    products.update_variant(session, variant.id, {"size": "eu 42.5", "colorway": " Rojo "})
+    assert (variant.size, variant.sku, variant.colorway) == ("EU 42.5", "ABC-1", "Rojo")
+    products.update_variant(session, variant.id, {"sku": "", "colorway": ""})
+    assert (variant.sku, variant.colorway) == (None, None)
+    products.update_variant(session, variant.id, {})  # sin cambios no choca consigo misma
+    with pytest.raises(ConflictError):
+        products.update_variant(session, variant.id, {"size": "EU 43", "sku": "ABC-1"})
+    with pytest.raises(RuleViolation, match="sistema"):
+        products.update_variant(session, variant.id, {"size": "43"})
+    with pytest.raises(RuleViolation):
+        products.update_variant(session, variant.id, {"product_id": 1})
+    other = products.create_product(session, brand="Otra", name="Cosa")
+    products.create_variant(session, other.id, size="EU 42", sku="XYZ")
+    with pytest.raises(ConflictError, match="otro producto"):
+        products.update_variant(session, sibling.id, {"sku": "xyz"})
+    assert (variant.size, sibling.sku) == ("EU 42.5", "ABC-1")
     assert products.list_products(session, "%") == []
     with pytest.raises(NotFoundError):
         products.get_product(session, 999)

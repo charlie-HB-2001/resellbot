@@ -495,6 +495,10 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
         _variant_form(session, product)
     if variant:
         _observation_form(session, page.settings, variant)
+    if product:
+        _edit_product(session, product)
+    if variant:
+        _edit_variant(session, variant)
     _csv_import(session)
     _connector_data(session, page.settings)
 
@@ -516,6 +520,63 @@ def _variant_form(session: Session, product: Product) -> None:
                 return f"Variante guardada en {title}: {_variant_text(new)}."
 
             submit(session, save_variant)
+
+
+def _edit_product(session: Session, product: Product) -> None:
+    key = f"edit_product_{product.id}"
+    with form_expander("Corregir este producto", "edit_product_expander"), st.form(key):
+        st.caption("El cambio se ve también en sus compras, ventas y oportunidades.")
+        brand = st.text_input("Marca", product.brand, key=f"{key}_brand")
+        name = st.text_input("Nombre", product.name, key=f"{key}_name")
+        categories = [None, *Category]
+        category = st.selectbox(
+            "Categoría",
+            categories,
+            index=categories.index(product.category) if product.category else 0,
+            format_func=label,
+            key=f"{key}_category",
+        )
+        description = st.text_area("Descripción", product.description or "", key=f"{key}_text")
+        if st.form_submit_button("Guardar cambios del producto"):
+
+            def save() -> str:
+                changes = {
+                    "brand": brand,
+                    "name": name,
+                    "category": category,
+                    "description": description.strip() or None,
+                }
+                changed = products.update_product(session, product.id, changes)
+                return f"Producto corregido: {changed.brand} {changed.name}."
+
+            submit(session, save)
+
+
+def _edit_variant(session: Session, variant: Variant) -> None:
+    key = f"edit_variant_{variant.id}"
+    with form_expander("Corregir esta variante", "edit_variant_expander"), st.form(key):
+        st.text(f"Se corrige: {products.variant_label(variant)}")
+        st.caption(
+            "Para una errata. Sus precios y operaciones se conservan: si es otra talla distinta, "
+            "añade una variante nueva."
+        )
+        fields = {
+            "size": ("Talla con su sistema (p. ej. EU 42)", variant.size),
+            "sku": ("SKU", variant.sku),
+            "colorway": ("Color", variant.colorway),
+            "region": ("Región (vacía si no se conoce)", variant.region),
+        }
+        changes = {
+            name: st.text_input(title, value or "", key=f"{key}_{name}")
+            for name, (title, value) in fields.items()
+        }
+        if st.form_submit_button("Guardar cambios de la variante"):
+
+            def save() -> str:
+                changed = products.update_variant(session, variant.id, changes)
+                return f"Variante corregida: {products.variant_label(changed)}."
+
+            submit(session, save)
 
 
 def _csv_import(session: Session) -> None:

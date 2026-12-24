@@ -272,6 +272,35 @@ def _costs(page: Page, opportunity: Opportunity, inputs: dict[str, Any]) -> None
         else "sin verificar"
     )
     st.text(f"Comisión: {origin}. Comprobada: {checked}.")
+    _marketplaces(page, opportunity)
+
+
+def _marketplaces(page: Page, opportunity: Opportunity) -> None:
+    options = opportunities.marketplace_options(page.session, opportunity)
+    if len(options) < 2:
+        return
+    currency = opportunity.currency
+    st.markdown("**Dónde te quedaría más**")
+    st.dataframe(
+        [
+            {
+                "Marketplace": f"{o.fee.marketplace} ({o.fee.region})",
+                "Comisión": money(o.base.fees_minor, currency),
+                "Beneficio base": money(o.base.profit_minor, currency),
+                "Beneficio conservador": money(o.conservative.profit_minor, currency),
+                "Compra máxima para no perder": "No compensa a ningún precio"
+                if o.max_unit_price_minor is None
+                else money(o.max_unit_price_minor, currency),
+            }
+            for o in options
+        ],
+        hide_index=True,
+    )
+    st.caption(
+        "Con tus tarifas guardadas y el mismo precio de venta y envío en todos. En la práctica "
+        "cada sitio vende a un precio distinto: compruébalo antes de elegir. La compra máxima es "
+        "la del escenario conservador."
+    )
 
 
 def _amounts(rows: dict[str, int | None], currency: str) -> None:
