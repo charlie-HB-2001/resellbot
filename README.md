@@ -158,8 +158,9 @@ puedes anotar [decisiones hipotéticas](docs/AUTOMATIZACION.md#6-decisiones-simu
 Elige el producto (el buscador admite marca, nombre o SKU) y la variante. La ficha se reparte en
 «Resumen», «Precios», «Lanzamientos», «Datos» y «Añadir datos». El gráfico muestra una sola moneda
 cada vez y no une los puntos. Un precio mal anotado se descarta con su motivo en «Datos»: deja de
-contar, no se borra y se puede recuperar. Al subir un CSV se ven las filas válidas y el motivo de
-cada rechazo, y no se guarda nada hasta pulsar «Importar filas válidas»
+contar, no se borra y se puede recuperar. Una errata en el producto o en la variante se corrige en
+«Añadir datos» sin perder sus precios ni sus operaciones. Al subir un CSV se ven las filas válidas y
+el motivo de cada rechazo, y no se guarda nada hasta pulsar «Importar filas válidas»
 ([formato](docs/IMPORTACION_CSV.md)).
 
 ## Lanzamientos

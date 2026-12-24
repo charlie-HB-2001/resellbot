@@ -84,16 +84,16 @@ def list_products(session: Session, search: str | None = None) -> list[Product]:
     return list(session.scalars(query.order_by(Product.brand, Product.name)))
 
 
-def create_variant(
+def _checked_variant(
     session: Session,
-    product_id: int,
-    *,
+    product: Product,
     size: str,
-    sku: str | None = None,
-    colorway: str | None = None,
-    region: str | None = None,
-) -> Variant:
-    product = get_product(session, product_id)
+    sku: str | None,
+    colorway: str | None,
+    region: str | None,
+    exclude_id: int = 0,
+) -> dict[str, str | None]:
+    """Los datos normalizados, si no chocan con otro producto ni con otra variante."""
     try:
         size = normalize_size(size)
     except SizeError as exc:
@@ -111,6 +111,7 @@ def create_variant(
             )
     duplicate = session.scalar(
         select(Variant).where(
+            Variant.id != exclude_id,
             Variant.product_id == product.id,
             Variant.size == size,
             Variant.sku.is_not_distinct_from(sku),
@@ -120,8 +121,37 @@ def create_variant(
     )
     if duplicate is not None:
         raise ConflictError(f"Esa variante ya existe (id {duplicate.id})")
-    variant = Variant(product=product, size=size, sku=sku, colorway=colorway, region=region)
+    return {"size": size, "sku": sku, "colorway": colorway, "region": region}
+
+
+def create_variant(
+    session: Session,
+    product_id: int,
+    *,
+    size: str,
+    sku: str | None = None,
+    colorway: str | None = None,
+    region: str | None = None,
+) -> Variant:
+    product = get_product(session, product_id)
+    values = _checked_variant(session, product, size, sku, colorway, region)
+    variant = Variant(product=product, **values)
     session.add(variant)
+    session.flush()
+    return variant
+
+
+def update_variant(session: Session, variant_id: int, changes: dict[str, Any]) -> Variant:
+    """Corrige los datos de una variante. Conserva sus precios, compras y oportunidades."""
+    fields = ("size", "sku", "colorway", "region")
+    check_changes(changes, fields, ("size",))
+    variant = get_variant(session, variant_id)
+    current = {name: getattr(variant, name) for name in fields}
+    values = _checked_variant(
+        session, variant.product, **(current | changes), exclude_id=variant.id
+    )
+    for name, value in values.items():
+        setattr(variant, name, value)
     session.flush()
     return variant
 

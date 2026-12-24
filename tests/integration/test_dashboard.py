@@ -30,6 +30,7 @@ from app.dashboard.views.drops import Group, group_of
 from app.dashboard.views.inventory import LotOrder
 from app.domain.errors import ErrorKind
 from app.domain.models import (
+    Category,
     Condition,
     HypotheticalDecision,
     ObservationType,
@@ -1953,6 +1954,24 @@ def test_opportunities_export_follows_the_filters_and_marks_demo(
         float(row["roi_base_porcentaje"].replace(",", "."))
         == opportunity.estimated_roi_basis_points / 100
     )
+
+
+def test_product_and_variant_are_corrected(panel: AppTest, session: Session) -> None:
+    variant = _sales_history(session, 3)
+    product = variant.product
+    panel.run()
+    _go(panel, "Producto")
+    key = f"edit_product_{product.id}"
+    assert panel.text_input(key=f"{key}_name").value == "Modelo"
+    panel.text_input(key=f"{key}_name").input("Modelo Bueno")
+    panel.selectbox(key=f"{key}_category").select(Category.SNEAKERS)
+    _click(panel, "Guardar cambios del producto")
+    panel.text_input(key=f"edit_variant_{variant.id}_size").input("EU 43")
+    _click(panel, "Guardar cambios de la variante")
+    session.expire_all()
+    assert (product.name, product.category, variant.size) == ("Modelo Bueno", "sneakers", "EU 43")
+    assert len(variant.observations) == 2
+    assert "Marca Modelo Bueno" in [s.value for s in panel.subheader]
 
 
 def test_a_wrong_price_is_discarded_and_recovered(panel: AppTest, session: Session) -> None:
