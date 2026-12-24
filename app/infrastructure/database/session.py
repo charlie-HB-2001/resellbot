@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.infrastructure.database import models  # noqa: F401  (registra el guardián de borrado)
 
 
-def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+def _lower(value: object) -> object:
+    return value.lower() if isinstance(value, str) else value
+
+
+def _configure_sqlite(dbapi_connection, _connection_record) -> None:
+    # El lower() de SQLite no cambia Ñ ni É: no coincidiría con el de Python, y un producto o
+    # una fuente con esas letras no se reconocería al volver a importarlo.
+    dbapi_connection.create_function("lower", 1, _lower, deterministic=True)
     # SQLite no aplica claves foráneas salvo que se active en cada conexión.
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
@@ -30,7 +37,7 @@ def create_db_engine(database_url: str) -> Engine:
     connect_args = {"timeout": 30} if url.get_backend_name() == "sqlite" else {}
     engine = create_engine(url, connect_args=connect_args)
     if url.get_backend_name() == "sqlite":
-        event.listen(engine, "connect", _enable_sqlite_foreign_keys)
+        event.listen(engine, "connect", _configure_sqlite)
     return engine
 
 

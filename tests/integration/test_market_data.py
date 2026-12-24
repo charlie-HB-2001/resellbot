@@ -200,3 +200,13 @@ def test_discarding_needs_a_reason_that_fits(session: Session, reason: str) -> N
     with pytest.raises(RuleViolation):
         discard_observation(session, wrong.id, reason)
     assert wrong.discard_reason is None
+
+
+def test_accented_capitals_match_what_is_already_stored(session: Session) -> None:
+    for price, brand, source in ((100, "ÉTOILE", "Tienda Ñ"), (200, "Étoile", "TIENDA ñ")):
+        record_observation(
+            session, _obs(brand=brand, product_name="Año Ñ", source=source, price_minor=price)
+        )
+    assert session.scalar(select(func.count()).select_from(Product)) == 1
+    assert session.scalar(select(func.count()).select_from(Source)) == 1
+    assert session.scalar(select(func.count()).select_from(MarketObservation)) == 2
