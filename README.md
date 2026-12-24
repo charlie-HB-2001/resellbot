@@ -236,6 +236,8 @@ nunca generan alertas.
   reembolsadas se muestran aparte.
 - Cada moneda se resume por separado.
 - Los filtros, el orden y la fila abierta de cada lista se conservan al cambiar de página.
+- «Operaciones > Por meses» suma lo vendido y cobrado cada mes (importe, costes, beneficio y ROI) y lo
+  descarga en CSV. Cuenta el mes de cobro en tu hora local.
 - «Operaciones > Estimado y real» compara cada venta cobrada con lo que se estimó al comprarla.
 - Una compra que supera tus límites de capital se rechaza, salvo que confirmes que quieres
   registrarla. Los errores se corrigen con historial en «Operaciones > Corregir».

@@ -1950,6 +1950,36 @@ def test_opportunities_export_follows_the_filters_and_marks_demo(
     assert float(row["roi_base_porcentaje"]) == opportunity.estimated_roi_basis_points / 100
 
 
+def test_months_are_listed_and_exported(
+    panel: AppTest,
+    session: Session,
+    stock: dict[str, int],
+    exported: dict[str, list[dict[str, str]]],
+) -> None:
+    lot = next(x for x in inventory.list_lots(session, simulation=True) if x.quantity_available > 1)
+    now = datetime.now(UTC)
+    for days in (0, 40):
+        inventory.create_sale(
+            session,
+            inventory_lot_id=lot.id,
+            quantity=1,
+            gross_sale_minor=lot.unit_cost_basis_minor + 1000,
+            status=SaleStatus.COMPLETED,
+            sold_at=now - timedelta(days=days),
+            settled_at=now - timedelta(days=days),
+            simulation=True,
+        )
+    session.commit()
+    panel.run()
+    _go(panel, "Operaciones")
+    (table,) = (t.value for t in panel.dataframe if "Coste de las unidades" in t.value)
+    assert table["Mes"].iloc[0] == f"{now.astimezone(get_settings().timezone):%m/%Y}"
+    assert table["Beneficio realizado"].iloc[0] == "10,00 €"
+    rows = exported["Descargar los meses (CSV)"]
+    assert len(rows) == len(table) >= 2
+    assert (rows[0]["beneficio_realizado"], rows[0]["modo"]) == ("10.00", "SIMULADA")
+
+
 def test_operations_export_has_amounts_and_no_references(
     panel: AppTest,
     session: Session,

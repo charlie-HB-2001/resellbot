@@ -125,6 +125,11 @@ class ProfitEstimate:
         )
 
 
+def return_on_cost(profit_minor: int, cost_minor: int) -> int | None:
+    """ROI en puntos básicos, o ``None`` si no hubo coste con el que compararlo."""
+    return divide_half_up(profit_minor * BASIS_POINTS, cost_minor) if cost_minor > 0 else None
+
+
 def estimate_profit(
     sale_price_minor: int,
     acquisition: AcquisitionCosts,
@@ -142,8 +147,7 @@ def estimate_profit(
     if cost is not None and fees is not None and shipping is not None:
         profit = sale_price_minor - fees - shipping - selling.other_costs_minor - reserve - cost
         margin = divide_half_up(profit * BASIS_POINTS, sale_price_minor)
-        if cost > 0:
-            roi = divide_half_up(profit * BASIS_POINTS, cost)
+        roi = return_on_cost(profit, cost)
     return ProfitEstimate(
         sale_price_minor=sale_price_minor,
         fees_minor=fees,
