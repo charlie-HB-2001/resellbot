@@ -16,7 +16,13 @@ from enum import StrEnum
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.application.errors import RuleViolation, clean_text, require_not_future, require_text
+from app.application.errors import (
+    RuleViolation,
+    clean_text,
+    get_or_fail,
+    require_not_future,
+    require_text,
+)
 from app.application.products import get_variant
 from app.domain.errors import ErrorKind, error_label
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
@@ -24,6 +30,8 @@ from app.domain.money import MoneyError, validate_currency
 from app.domain.pricing import normalize_region
 from app.infrastructure.connectors.base import FetchResult, RowError
 from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
+
+MAX_REASON = 200
 
 
 class ImportRowRejected(ValueError):
@@ -183,7 +191,9 @@ def record_observation(
         raise ImportRowRejected("el tamaño de muestra debe ser al menos 1")
     variant = _get_or_create_variant(session, obs, report)
     source = _get_or_create_source(session, obs.source, report)
-    if find_duplicate(session, variant.id, source.id, obs) is not None:
+    if (existing := find_duplicate(session, variant.id, source.id, obs)) is not None:
+        if existing.discard_reason is not None:
+            raise ImportRowRejected("observación descartada: recupérala en «Producto > Datos»")
         raise ImportRowRejected("observación duplicada (ya existe una idéntica)")
     observation = MarketObservation(
         variant_id=variant.id,
@@ -264,6 +274,20 @@ def import_observations(session: Session, parsed: FetchResult) -> ImportReport:
     return report
 
 
+def discard_observation(
+    session: Session, observation_id: int, reason: str | None
+) -> MarketObservation:
+    """Aparta un precio mal anotado, o lo recupera sin ``reason``. Nunca lo borra."""
+    observation = get_or_fail(session, MarketObservation, observation_id, "un precio")
+    if reason is not None:
+        reason = require_text(reason, "El motivo")
+        if len(reason) > MAX_REASON:
+            raise RuleViolation(f"El motivo admite como máximo {MAX_REASON} caracteres")
+    observation.discard_reason = reason
+    session.flush()
+    return observation
+
+
 def latest_observation(
     session: Session, variant_id: int, observation_type: ObservationType
 ) -> MarketObservation | None:
@@ -277,6 +301,7 @@ def latest_observation(
         .where(
             MarketObservation.variant_id == variant_id,
             MarketObservation.observation_type == observation_type.value,
+            MarketObservation.discard_reason.is_(None),
         )
         .order_by(MarketObservation.observed_at.desc(), MarketObservation.id.desc())
         .limit(1)
@@ -293,6 +318,7 @@ def observation_history(
             .where(
                 MarketObservation.variant_id == variant_id,
                 MarketObservation.observation_type == observation_type.value,
+                MarketObservation.discard_reason.is_(None),
             )
             .order_by(MarketObservation.observed_at, MarketObservation.id)
         )
@@ -300,7 +326,7 @@ def observation_history(
 
 
 def list_observations(session: Session, variant_id: int) -> list[MarketObservation]:
-    """Todas las observaciones de una variante, de la más reciente a la más antigua."""
+    """Todas las de una variante, también las descartadas, de la más reciente a la más antigua."""
     return list(
         session.scalars(
             select(MarketObservation)
@@ -362,6 +388,7 @@ def price_ages(session: Session, since: datetime) -> PriceAges:
             select(is_demo, is_recent, func.count())
             .select_from(MarketObservation)
             .join(Source, MarketObservation.source_id == Source.id)
+            .where(MarketObservation.discard_reason.is_(None))
             .group_by(is_demo, is_recent)
         )
     }

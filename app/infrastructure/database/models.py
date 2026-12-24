@@ -183,8 +183,8 @@ class MarketObservation(Base):
     """Un precio observado en una fuente en un momento dado.
 
     Las observaciones solo se añaden: un precio nuevo es una fila nueva, de modo
-    que el historial se conserva. ``observation_type`` distingue anuncios
-    activos de ventas completadas.
+    que el historial se conserva. Una mal anotada se descarta, no se borra.
+    ``observation_type`` distingue anuncios activos de ventas completadas.
     """
 
     __tablename__ = "market_observations"
@@ -225,6 +225,8 @@ class MarketObservation(Base):
     recorded_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utc_now)
     # Huella del evento (NULL en filas anteriores a este campo): impide duplicarlo.
     event_key: Mapped[str | None] = mapped_column(String(64))
+    # Por qué se anotó mal. Con motivo, la fila se conserva pero no cuenta en ningún cálculo.
+    discard_reason: Mapped[str | None] = mapped_column(String(200))
 
     variant: Mapped[Variant] = relationship(back_populates="observations")
     source: Mapped[Source] = relationship()

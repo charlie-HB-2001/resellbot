@@ -229,6 +229,7 @@ def _market_observations(
             MarketObservation.observed_at >= since,
             MarketObservation.observed_at <= until,
             MarketObservation.observation_type.in_([t.value for t in PRICE_TYPES]),
+            MarketObservation.discard_reason.is_(None),
         )
         .order_by(MarketObservation.observed_at, MarketObservation.id)
     ).all()
@@ -492,6 +493,18 @@ def recalculate_opportunity(
         and opportunity.uses_demo_data == calculation.is_demo
     )
     return None if unchanged else _save(session, calculation, now)
+
+
+def recalculate_variant(
+    session: Session, variant_id: int, config: AnalysisConfig, now: datetime | None = None
+) -> int:
+    """Repite los cálculos abiertos de una variante. Devuelve cuántos han cambiado."""
+    found = session.scalars(
+        select(Opportunity).where(
+            Opportunity.variant_id == variant_id, Opportunity.status.in_(OPEN_STATUSES)
+        )
+    ).all()
+    return sum(recalculate_opportunity(session, o, config, now) is not None for o in found)
 
 
 def get_opportunity(session: Session, opportunity_id: int) -> Opportunity:
