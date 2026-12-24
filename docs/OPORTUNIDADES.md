@@ -96,6 +96,9 @@ puntuación total es 0. Si no se puede calcular el beneficio, no hay puntuación
 | `watch`                      | El conservador no deja beneficio, confianza baja o menos de 60 puntos | `watch` |
 | `review`                     | Todo lo demás                                            | `review`       |
 
+Con dos o más tarifas guardadas, el detalle compara en «Costes» lo que quedaría en cada marketplace.
+Solo cambia la comisión: supone el mismo precio de venta y el mismo envío en todos.
+
 Son filtros para ordenar el trabajo, no probabilidades de éxito. Cada resultado guarda los
 motivos por los que no se recomienda y la lista de riesgos.
 

@@ -338,3 +338,22 @@ def test_unknown_values_are_sorted_last(session: Session, order) -> None:
     session.flush()
     empty = opportunities.calculate_opportunity(session, empty_variant.id, BUY, SELL, now=NOW)
     assert opportunities.sort_opportunities([empty, good], order, NOW) == [good, empty]
+
+
+def test_marketplaces_are_compared_with_the_same_sale_price(session: Session) -> None:
+    opportunity = _good_opportunity(session)
+    assert opportunities.marketplace_options(session, opportunity) == []
+    for name, points in (("Caro", 1500), ("Barato", 500)):
+        create_fee_schedule(session, marketplace=name, region="ES", fee_basis_points=points)
+    cheap, costly = opportunities.marketplace_options(session, opportunity)
+    assert (cheap.fee.marketplace, costly.fee.marketplace) == ("Barato", "Caro")
+    # Igual que el cálculo original (comisión del 10 %, 51,60), con 5 puntos menos y 5 más.
+    assert (cheap.base.profit_minor, costly.base.profit_minor) == (5160 + 900, 5160 - 900)
+    assert cheap.max_unit_price_minor == 10000 + cheap.conservative.profit_minor
+    # Sin precio de compra no hay beneficio, pero sí precio máximo.
+    unknown = opportunities.calculate_opportunity(
+        session, opportunity.variant_id, AcquisitionCosts(None), SELL, now=NOW
+    )
+    first = opportunities.marketplace_options(session, unknown)[0]
+    assert first.base.profit_minor is None
+    assert first.max_unit_price_minor == cheap.max_unit_price_minor
