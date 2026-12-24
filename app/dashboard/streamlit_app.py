@@ -30,6 +30,7 @@ from app.dashboard.components import restore_remembered
 from app.dashboard.header import show_data_status, show_header
 from app.dashboard.views import (
     backtest,
+    calculator,
     drops,
     fees,
     inventory,
@@ -70,6 +71,12 @@ SECTIONS = {
         View("Resumen", "", "Tu capital, lo ganado y lo que pide atención.", overview.render),
     ),
     "Mercado": (
+        View(
+            "Calculadora",
+            "calculadora",
+            "Comprueba al momento si una compra saldría a cuenta.",
+            calculator.render,
+        ),
         View(
             "Oportunidades",
             "oportunidades",

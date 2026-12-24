@@ -61,6 +61,7 @@ from app.infrastructure.telegram.client import TelegramNotifier
 
 PAGES = (
     "Resumen",
+    "Calculadora",
     "Oportunidades",
     "Producto",
     "Inventario",
@@ -271,6 +272,29 @@ def test_several_prices_are_pasted_at_once(panel: AppTest, session: Session) -> 
     _click(panel, "Guardar precios")
     assert ": 2." in panel.success[0].value
     assert session.scalar(select(func.count()).select_from(MarketObservation)) == 2
+
+
+def test_calculator_compares_fees_and_saves_nothing(panel: AppTest, session: Session) -> None:
+    panel.run()
+    _go(panel, "Calculadora")
+    panel.text_input(key="quick_sale").input("200").run()
+    assert "Falta la comisión" in _texts(panel)
+    fees.create_fee_schedule(session, marketplace="Caro", region="ES", fee_basis_points=2000)
+    session.commit()
+    panel.text_input(key="quick_fee").input("10").run()
+    (table,) = (t.value for t in panel.dataframe)
+    assert list(table["Marketplace"]) == ["Comisión a mano", "Caro (ES)"]
+    # 200 - 10 % - 3 % de reserva = 174, y 174 / 1,2 = 145
+    assert table["Beneficio"].iloc[0] == "—"
+    assert table["Compra máxima, sin perder"].iloc[0] == "174,00 €"
+    assert table["Compra máxima, ROI del 20 %"].iloc[0] == "145,00 €"
+    panel.text_input(key="quick_price").input("100").run()
+    metrics = {m.label: m.value for m in panel.metric}
+    assert (metrics["Beneficio estimado"], metrics["ROI estimado"]) == ("74,00 €", "74,00 %")
+    for written, error in (("0", "positivo"), ("mucho", "numérico"), ("1.200", "ambiguo")):
+        panel.text_input(key="quick_sale").input(written).run()
+        assert not panel.exception and error in panel.error[0].value
+    assert session.scalar(select(func.count()).select_from(Opportunity)) == 0
 
 
 def test_backtest_shows_the_small_sample_warning(panel: AppTest) -> None:
