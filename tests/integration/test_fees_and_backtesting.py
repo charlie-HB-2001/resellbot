@@ -5,8 +5,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.application.backtesting import backtest_variant
-from app.application.errors import RuleViolation
-from app.application.fees import create_fee_schedule, list_fee_schedules
+from app.application.errors import ConflictError, RuleViolation
+from app.application.fees import create_fee_schedule, list_fee_schedules, retire_fee_schedule
 from app.application.market_data import add_manual_observation
 from app.domain.models import Condition, ObservationType
 from app.domain.profitability import AcquisitionCosts, SellingCosts
@@ -48,6 +48,18 @@ def test_new_fee_replaces_the_current_one_and_keeps_history(session: Session) ->
     newer = create_fee_schedule(session, marketplace="mercado", region=" es ", fee_basis_points=900)
     other = create_fee_schedule(session, marketplace="Mercado", region="FR", fee_basis_points=700)
     assert list_fee_schedules(session) == [newer, other]
+    assert session.scalar(select(func.count(FeeSchedule.id))) == 3
+
+
+def test_a_retired_fee_is_not_offered_until_saved_again(session: Session) -> None:
+    create_fee_schedule(session, marketplace="Mercado", region="ES", fee_basis_points=800)
+    fee = create_fee_schedule(session, marketplace="Mercado", region="ES", fee_basis_points=900)
+    retire_fee_schedule(session, fee.id)
+    assert list_fee_schedules(session) == []  # tampoco vuelve la anterior
+    with pytest.raises(ConflictError, match="se retiró"):
+        retire_fee_schedule(session, fee.id)
+    again = create_fee_schedule(session, marketplace="Mercado", region="ES", fee_basis_points=850)
+    assert list_fee_schedules(session) == [again]
     assert session.scalar(select(func.count(FeeSchedule.id))) == 3
 
 

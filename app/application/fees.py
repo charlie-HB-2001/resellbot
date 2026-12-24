@@ -5,7 +5,7 @@ ResellBot no trae ninguna tarifa: las escribe el usuario desde su fuente.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -55,21 +55,33 @@ def create_fee_schedule(
 
 
 def list_fee_schedules(session: Session) -> list[FeeSchedule]:
-    """La tarifa vigente (la última guardada) de cada marketplace y región."""
+    """La tarifa vigente (la última guardada) de cada marketplace y región, si no se retiró."""
     current = select(func.max(FeeSchedule.id)).group_by(
         func.lower(FeeSchedule.marketplace), FeeSchedule.region
     )
     return list(
         session.scalars(
             select(FeeSchedule)
-            .where(FeeSchedule.id.in_(current))
+            .where(FeeSchedule.id.in_(current), FeeSchedule.retired_at.is_(None))
             .order_by(func.lower(FeeSchedule.marketplace), FeeSchedule.region)
         )
     )
 
 
+def retire_fee_schedule(
+    session: Session, fee_schedule_id: int, now: datetime | None = None
+) -> FeeSchedule:
+    """Deja de usar una tarifa vigente. No se borra: guardarla de nuevo la recupera."""
+    fee = get_current_fee(session, fee_schedule_id)
+    fee.retired_at = now or datetime.now(UTC)
+    session.flush()
+    return fee
+
+
 def get_current_fee(session: Session, fee_schedule_id: int) -> FeeSchedule:
     fee = get_or_fail(session, FeeSchedule, fee_schedule_id, "una tarifa")
+    if fee.retired_at is not None:
+        raise ConflictError("Esa tarifa se retiró. Elige otra o vuelve a guardarla")
     if fee.id not in {current.id for current in list_fee_schedules(session)}:
         raise ConflictError("Hay una tarifa más reciente para ese marketplace y región")
     return fee

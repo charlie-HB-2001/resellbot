@@ -13,7 +13,7 @@ from app.infrastructure.database.backup import backup_database, sqlite_path_from
 
 ROOT = Path(__file__).resolve().parents[3]
 # Columna añadida en la última migración: si existe, el esquema está al día.
-NEWEST_COLUMN = ("market_observations", "discard_reason")
+NEWEST_COLUMN = ("fee_schedules", "retired_at")
 _UPGRADING = Lock()
 
 

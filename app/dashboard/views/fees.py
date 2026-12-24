@@ -124,7 +124,7 @@ def _list(page: Page, current: list[FeeSchedule]) -> None:
         },
     )
     if chosen is not None:
-        _actions(next(f for f in found if f.id == chosen))
+        _actions(page, next(f for f in found if f.id == chosen))
 
 
 def _filtered(current: list[FeeSchedule]) -> list[FeeSchedule]:
@@ -141,7 +141,7 @@ def _filtered(current: list[FeeSchedule]) -> list[FeeSchedule]:
     return found
 
 
-def _actions(fee: FeeSchedule) -> None:
+def _actions(page: Page, fee: FeeSchedule) -> None:
     with st.container(border=True):
         st.text(_name(fee))
         row = st.container(horizontal=True)
@@ -155,6 +155,18 @@ def _actions(fee: FeeSchedule) -> None:
             help="Copia sus datos al formulario de más abajo. La fecha queda vacía: ponla cuando "
             "la hayas comprobado.",
         )
+        if row.button(
+            "Retirar esta tarifa",
+            key="retire_fee",
+            help="Deja de salir en las listas y comparaciones. Los cálculos ya guardados no "
+            "cambian. Para recuperarla, guárdala otra vez.",
+        ):
+
+            def retire() -> str:
+                fees.retire_fee_schedule(page.session, fee.id)
+                return f"Tarifa retirada: {_name(fee)}."
+
+            submit(page.session, retire)
         if not is_web_url(fee.source_url):
             st.caption("No tiene una página de la tarifa que se pueda abrir.")
 

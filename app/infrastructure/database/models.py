@@ -323,6 +323,8 @@ class FeeSchedule(Base):
     # NULL = nadie ha comprobado la tarifa en su fuente.
     verified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     source_url: Mapped[str | None] = mapped_column(String(500))
+    # Ya no se usa ni se compara; los cálculos que la usaron la conservan.
+    retired_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
 
 
