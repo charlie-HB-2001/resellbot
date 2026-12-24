@@ -111,6 +111,19 @@ class ProfitEstimate:
     roi_basis_points: int | None  # ``None`` si el coste es 0 o desconocido
     margin_basis_points: int | None  # beneficio sobre el precio de venta
 
+    @property
+    def net_revenue_minor(self) -> int | None:
+        """Lo que quedaría de la venta antes de restar la compra. ``None`` si falta algún coste."""
+        if self.fees_minor is None or self.shipping_minor is None:
+            return None
+        return (
+            self.sale_price_minor
+            - self.fees_minor
+            - self.shipping_minor
+            - self.other_costs_minor
+            - self.return_reserve_minor
+        )
+
 
 def estimate_profit(
     sale_price_minor: int,
@@ -127,8 +140,7 @@ def estimate_profit(
     reserve = divide_half_up(sale_price_minor * return_reserve_basis_points, BASIS_POINTS)
     profit = roi = margin = None
     if cost is not None and fees is not None and shipping is not None:
-        net_revenue = sale_price_minor - fees - shipping - selling.other_costs_minor - reserve
-        profit = net_revenue - cost
+        profit = sale_price_minor - fees - shipping - selling.other_costs_minor - reserve - cost
         margin = divide_half_up(profit * BASIS_POINTS, sale_price_minor)
         if cost > 0:
             roi = divide_half_up(profit * BASIS_POINTS, cost)
@@ -143,6 +155,24 @@ def estimate_profit(
         roi_basis_points=roi,
         margin_basis_points=margin,
     )
+
+
+def max_unit_price(
+    estimate: ProfitEstimate, acquisition: AcquisitionCosts, roi_basis_points: int = 0
+) -> int | None:
+    """Lo máximo que se puede pagar por unidad para lograr ese ROI; con 0, para no perder dinero.
+
+    Se redondea hacia abajo. ``None`` si falta algún coste o si ni regalado compensaría. No
+    depende del precio de compra indicado, que puede ser desconocido.
+    """
+    if acquisition.quantity != 1 or roi_basis_points < 0:
+        raise ProfitabilityError("Se calcula para una unidad y un ROI de 0 o más")
+    net, inbound = estimate.net_revenue_minor, acquisition.inbound_shipping_minor
+    if net is None or inbound is None:
+        return None
+    affordable = net * BASIS_POINTS // (BASIS_POINTS + roi_basis_points)
+    price = affordable - inbound - acquisition.taxes_minor - acquisition.other_costs_minor
+    return price if price >= 0 else None
 
 
 class Scenario(StrEnum):

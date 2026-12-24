@@ -31,9 +31,10 @@ class CostFields:
     outbound: str
     other_out: str
 
-    def acquisition(self) -> AcquisitionCosts:
+    def acquisition(self, *, price_required: bool = True) -> AcquisitionCosts:
+        read_price = amount if price_required else optional_amount
         return AcquisitionCosts(
-            unit_price_minor=amount(self.price, "Precio de compra"),
+            unit_price_minor=read_price(self.price, "Precio de compra"),
             inbound_shipping_minor=optional_amount(self.inbound, "Envío de entrada"),
             taxes_minor=amount(self.taxes, "Impuestos"),
             other_costs_minor=amount(self.other_in, "Otros costes de compra"),

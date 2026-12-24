@@ -18,10 +18,11 @@ from app.application.notifications import (
     Notifier,
     notify,
 )
-from app.application.opportunities import OPEN_STATUSES, RECOMMENDATION_LABELS
+from app.application.opportunities import OPEN_STATUSES, RECOMMENDATION_LABELS, max_purchase_prices
 from app.application.products import variant_label
 from app.domain.models import Confidence, ObservationType, Recommendation
 from app.domain.money import Money
+from app.domain.profitability import Scenario
 from app.domain.scoring import percent
 from app.infrastructure.database.models import Drop, MarketObservation, Opportunity, Variant
 
@@ -141,6 +142,8 @@ def format_alert(session: Session, opportunity: Opportunity, now: datetime) -> s
     # La antigüedad se guardó al calcular; se suman los días transcurridos.
     age = price["latest_age_days"] + max((now - opportunity.calculated_at).days, 0)
     source, url = _origin(session, opportunity)
+    limit = max_purchase_prices(opportunity).get(Scenario.CONSERVATIVE)
+    max_price = "no calculable" if limit is None else money(limit)
     lines = [
         f"{RECOMMENDATION_LABELS[Recommendation(opportunity.recommendation)]}: "
         f"{variant_label(opportunity.variant)}",
@@ -150,6 +153,7 @@ def format_alert(session: Session, opportunity: Opportunity, now: datetime) -> s
         f"Beneficio estimado, conservador: {money(conservative)}",
         f"Beneficio estimado, base: {money(opportunity.estimated_profit_minor)} "
         f"(ROI {'no calculable' if roi is None else percent(roi)})",
+        f"Precio máximo de compra para no perder, conservador: {max_price}",
         f"Puntuación {opportunity.score}/100 · "
         f"confianza {CONFIDENCE_LABELS[opportunity.confidence]}",
         f"Datos: {price['sample_size']} ventas comparables, la última de hace {age} días",

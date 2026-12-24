@@ -44,6 +44,15 @@ ROI      = beneficio / coste
   o con más de 180 días, cuenta como no verificada.
 - La reserva por devoluciones es el 3 % del precio de venta.
 
+### Precio máximo de compra
+
+`máximo = ingreso / (1 + ROI deseado) − envío de entrada − impuestos − otros`
+
+El detalle de cada oportunidad lo calcula para no perder dinero (ROI 0) y para el ROI que elijas, en
+los escenarios conservador y base. Se redondea hacia abajo y no depende del precio de compra: puedes
+dejarlo vacío para saber hasta cuánto pagar. Solo aparece si hay ventas completadas. La alerta de
+Telegram incluye el máximo para no perder en el escenario conservador.
+
 ## 4. Escenarios
 
 | Escenario   | Precio de venta                        | Costes de venta            |

@@ -42,6 +42,7 @@ from app.domain.profitability import (
     ProfitEstimate,
     Scenario,
     SellingCosts,
+    max_unit_price,
 )
 from app.domain.scoring import CALCULATION_VERSION, percent, summarize_shortfalls
 from app.infrastructure.database.models import (
@@ -580,6 +581,23 @@ def conservative_profit(opportunity: Opportunity) -> int | None:
     if not analysis or not analysis["scenarios"]:
         return None
     return analysis["scenarios"][Scenario.CONSERVATIVE]["profit_minor"]
+
+
+def max_purchase_prices(
+    opportunity: Opportunity, roi_basis_points: int = 0
+) -> dict[Scenario, int | None]:
+    """Precio máximo de compra en los escenarios que sirven para decidir (no el optimista).
+
+    Vacío si el precio no sale de ventas completadas: un anuncio no dice cuánto se paga.
+    """
+    if not comparable_sales(opportunity):
+        return {}
+    acquisition = AcquisitionCosts(**json.loads(opportunity.calculation_inputs)["acquisition"])
+    saved = opportunity.analysis["scenarios"]
+    return {
+        name: max_unit_price(ProfitEstimate(**saved[name]), acquisition, roi_basis_points)
+        for name in (Scenario.CONSERVATIVE, Scenario.BASE)
+    }
 
 
 def comparable_sales(opportunity: Opportunity) -> int:

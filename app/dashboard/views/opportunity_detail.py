@@ -57,6 +57,7 @@ def show_detail(page: Page, opportunity: Opportunity, now: datetime) -> None:
         _figures(opportunity, analysis)
         if any(s["profit_minor"] is not None for s in analysis["scenarios"].values()):
             _scenarios(analysis["scenarios"], opportunity.currency)
+        _max_price(opportunity)
     costs, score, prices, risks, explanation = st.tabs(
         ["Costes", "Puntuación", "Precios usados", "Riesgos", "Explicación completa"]
     )
@@ -133,6 +134,50 @@ def _figures(opportunity: Opportunity, analysis: dict[str, Any]) -> None:
             f"La mitad central de las ventas va de {money(price['q1_minor'], currency)} "
             f"a {money(price['q3_minor'], currency)}."
         )
+
+
+def _max_price(opportunity: Opportunity) -> None:
+    if not opportunities.comparable_sales(opportunity):
+        return
+    st.markdown("**Cuánto pagar como máximo por unidad**")
+    target = st.number_input(
+        "ROI que quieres conseguir (%)",
+        min_value=0,
+        max_value=1000,
+        value=20,
+        step=5,
+        key="target_roi",
+        width=220,
+    )
+    no_loss = opportunities.max_purchase_prices(opportunity)
+    with_roi = opportunities.max_purchase_prices(opportunity, target * 100)
+
+    def shown(price: int | None) -> str:
+        return (
+            "No compensa a ningún precio" if price is None else money(price, opportunity.currency)
+        )
+
+    if all(
+        s["fees_minor"] is None or s["shipping_minor"] is None
+        for s in opportunity.analysis["scenarios"].values()
+    ):
+        st.caption("Para calcularlo hacen falta la comisión y el envío de salida.")
+        return
+    st.dataframe(
+        [
+            {
+                "Escenario": CHART_LABELS[name],
+                "Para no perder dinero": shown(no_loss[name]),
+                f"Para un ROI del {target} %": shown(with_roi[name]),
+            }
+            for name in no_loss
+        ],
+        hide_index=True,
+    )
+    st.caption(
+        "Precio de la unidad, sin su envío, impuestos ni otros costes, que ya están descontados. "
+        "Es una estimación con las ventas guardadas en este cálculo."
+    )
 
 
 def _scenarios(scenarios: dict[str, Any], currency: str) -> None:

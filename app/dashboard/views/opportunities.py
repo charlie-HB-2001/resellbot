@@ -274,6 +274,10 @@ def _calculate(page: Page) -> None:
     if not variants:
         return
     st.subheader("Calcular oportunidad")
+    st.caption(
+        "Sin precio de compra no hay beneficio ni puntuación, pero el detalle dirá cuánto podrías "
+        "pagar como máximo."
+    )
     with st.form("calculate"):
         variant_id, condition, region = target_fields(variants, "calc")
         costs = cost_fields(session, settings, "calc")
@@ -284,7 +288,7 @@ def _calculate(page: Page) -> None:
             opportunity = opportunities.calculate_opportunity(
                 session,
                 variant_id,
-                costs.acquisition(),
+                costs.acquisition(price_required=False),
                 costs.selling(),
                 condition=condition,
                 region=region,
