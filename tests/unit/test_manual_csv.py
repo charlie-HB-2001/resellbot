@@ -79,7 +79,9 @@ def test_file_saved_by_spanish_excel_is_accepted() -> None:
     assert parsed.errors == [] and parsed.rows == parse_observations_csv(text, NOW).rows
 
 
-@pytest.mark.parametrize(("price", "minor"), [("1.234,50", 123450), ("189,5", 18950)])
+@pytest.mark.parametrize(
+    ("price", "minor"), [("1.234,50", 123450), ("189,5", 18950), ("1.234,50 €", 123450)]
+)
 def test_spanish_prices(price: str, minor: int) -> None:
     ((_, row),) = parse_observations_csv(_priced(price), NOW).rows
     assert row.price_minor == minor
@@ -125,3 +127,24 @@ def test_both_excel_encodings_are_read() -> None:
         assert decode_csv("Año;Édition".encode(encoding)) == "Año;Édition"
     with pytest.raises(CsvHeaderError, match="UTF-8"):
         decode_csv(b"\x81")
+
+
+def test_lines_separated_like_in_old_macs() -> None:
+    ((_, row),) = parse_observations_csv(_priced("10").replace("\n", "\r"), NOW).rows
+    assert row.price_minor == 1000
+
+
+def test_unclosed_quotes_do_not_hide_the_following_rows() -> None:
+    header, row, _ = _priced("10").split("\n")
+    (error,) = parse_observations_csv("\n".join([header, f'"{row}', row, row]), NOW).errors
+    assert "comillas" in error.reasons[0]
+
+
+def test_a_damaged_file_is_explained() -> None:
+    with pytest.raises(CsvHeaderError, match="dañado"):
+        parse_observations_csv(_priced("1" * 200_000), NOW)
+
+
+def test_a_price_that_does_not_fit_in_the_database_is_rejected() -> None:
+    (error,) = parse_observations_csv(_priced("9" * 20), NOW).errors
+    assert "demasiado grande" in error.reasons[0]

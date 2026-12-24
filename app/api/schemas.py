@@ -20,9 +20,8 @@ from app.domain.models import (
     SaleStatus,
     SourceType,
 )
-from app.domain.money import BASE_CURRENCY
+from app.domain.money import BASE_CURRENCY, MAX_AMOUNT_MINOR
 
-MAX_AMOUNT_MINOR = 100_000_000_00
 Amount = Annotated[int, Field(strict=True, ge=0, le=MAX_AMOUNT_MINOR)]
 BasisPoints = Annotated[int, Field(strict=True, ge=0, le=10_000, description="850 = 8,5 %")]
 Quantity = Annotated[int, Field(strict=True, ge=1, le=10_000)]

@@ -20,7 +20,13 @@ from app.domain.models import (
     SourceType,
     normalize_size,
 )
-from app.domain.money import MoneyError, parse_amount, validate_currency, without_thousands
+from app.domain.money import (
+    MoneyError,
+    parse_amount,
+    validate_currency,
+    without_symbol,
+    without_thousands,
+)
 from app.infrastructure.connectors.base import (
     Availability,
     ConnectorError,
@@ -155,7 +161,8 @@ def _parse_row(
             reasons.append(str(exc))
     if values.get("price") and currency:
         try:
-            price_minor = parse_amount(without_thousands(values["price"]), currency)
+            price = without_thousands(without_symbol(values["price"], currency))
+            price_minor = parse_amount(price, currency)
         except MoneyError as exc:
             reasons.append(str(exc))
         else:
@@ -215,10 +222,18 @@ def parse_observations_csv(
     ``errors``.
     """
     now = now or datetime.now(UTC)
-    text = text.lstrip("\ufeff")
+    # Excel para Mac puede separar las líneas solo con "\r".
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     # Excel en español separa con punto y coma. En la cabecera no puede haber otro uso.
     delimiter = ";" if ";" in text.split("\n", 1)[0] else ","
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    try:
+        return _read_rows(reader, now, timezone)
+    except csv.Error as exc:
+        raise CsvHeaderError(f"El archivo está dañado cerca de la línea {reader.line_num}") from exc
+
+
+def _read_rows(reader: csv.DictReader, now: datetime, timezone: tzinfo) -> FetchResult:
     _check_header(reader.fieldnames)
     result = FetchResult()
     for raw in reader:
@@ -229,6 +244,11 @@ def parse_observations_csv(
             )
             continue
         if not any((v or "").strip() for v in raw.values()):
+            continue
+        if any("\n" in (v or "") for v in raw.values()):
+            # Unas comillas sin cerrar se tragan las filas siguientes: hay que decirlo.
+            reason = "hay unas comillas sin cerrar, o una celda con varias líneas, antes de esta"
+            result.errors.append(RowError(row_number, (f"{reason}: revisa las filas anteriores",)))
             continue
         parsed = _parse_row(raw, now, timezone)
         if isinstance(parsed, ObservationInput):
