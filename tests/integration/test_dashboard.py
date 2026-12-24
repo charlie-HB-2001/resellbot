@@ -943,6 +943,28 @@ def test_purchase_is_reviewed_before_saving(panel: AppTest, session: Session) ->
     assert panel.text_input(key="purchase_price").value == ""
 
 
+def test_status_forms_follow_what_was_just_registered(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    panel.run()
+    _go(panel, "Operaciones")
+    received = inventory.list_purchases(session, simulation=True)[-1]
+    panel.selectbox(key="move_purchase").select(received.id).run()
+    panel.text_input(key="purchase_price").input("10")
+    _click(panel, "Revisar compra")
+    _click(panel, "Guardar compra")
+    newest = inventory.list_purchases(session, simulation=True)[0]
+    chosen = panel.selectbox(key="move_purchase")
+    assert newest.id != received.id and chosen.value == newest.id
+    # Con el estado a la vista se distingue la planeada de las ya recibidas.
+    assert any(o.startswith(f"{newest.id} · ") and o.endswith("Planeada") for o in chosen.options)
+    panel.text_input(key="sale_gross").input("90")
+    _click(panel, "Revisar venta")
+    _click(panel, "Guardar venta")
+    sale = inventory.list_sales(session, simulation=True)[0]
+    assert panel.selectbox(key="move_sale").value == sale.id
+
+
 def _add_lot(session: Session, size: str, days: int, quantity: int, price: int, **values) -> int:
     variant = Variant(product=Product(brand=f"Marca {size[-2:]}", name="Modelo"), size=size)
     session.add(variant)
