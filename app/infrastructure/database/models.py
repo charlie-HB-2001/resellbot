@@ -29,6 +29,7 @@ from sqlalchemy import (
     event,
     false,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 
@@ -164,7 +165,9 @@ class Drop(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     product_id: Mapped[int] = mapped_column(_fk("products.id"), index=True)
     source_id: Mapped[int] = mapped_column(_fk("sources.id"), index=True)
+    # Sin hora conocida, es la medianoche local con la que empieza ese día.
     release_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    release_time_known: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     release_status: Mapped[str] = mapped_column(String(20), default=ReleaseStatus.RUMOR.value)
     retail_price_minor: Mapped[int | None] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3), default="EUR")

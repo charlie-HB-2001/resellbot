@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
@@ -26,6 +27,7 @@ from app.infrastructure.database.models import Drop, Source
 DROP_FIELDS = (
     "source_id",
     "release_at",
+    "release_time_known",
     "release_status",
     "retail_price_minor",
     "currency",
@@ -84,7 +86,7 @@ def _validate(session: Session, values: dict[str, Any]) -> dict[str, Any]:
 
 def create_drop(session: Session, *, product_id: int, source_id: int, **values: Any) -> Drop:
     """Registra un lanzamiento. Sin estado explícito se guarda como rumor."""
-    check_changes(values, DROP_FIELDS, ("release_status", "currency"))
+    check_changes(values, DROP_FIELDS, ("release_status", "currency", "release_time_known"))
     product = get_product(session, product_id)
     drop = Drop(product=product, **_validate(session, {"source_id": source_id, **values}))
     session.add(drop)
@@ -93,7 +95,12 @@ def create_drop(session: Session, *, product_id: int, source_id: int, **values: 
 
 
 def update_drop(session: Session, drop_id: int, changes: dict[str, Any]) -> Drop:
-    check_changes(changes, DROP_FIELDS, ("source_id", "release_status", "currency"))
+    check_changes(
+        changes, DROP_FIELDS, ("source_id", "release_status", "currency", "release_time_known")
+    )
+    if "release_at" in changes:
+        # Una fecha nueva trae su hora, salvo que se diga lo contrario.
+        changes = {"release_time_known": True} | changes
     drop = get_drop(session, drop_id)
     for name, value in _validate(session, dict(changes)).items():
         setattr(drop, name, value)
@@ -104,6 +111,14 @@ def update_drop(session: Session, drop_id: int, changes: dict[str, Any]) -> Drop
 
 def get_drop(session: Session, drop_id: int) -> Drop:
     return get_or_fail(session, Drop, drop_id, "un lanzamiento")
+
+
+def release_text(drop: Drop, timezone: ZoneInfo) -> str:
+    """Fecha local del lanzamiento, sin inventar la hora si no se conoce."""
+    if drop.release_at is None:
+        return "Desconocida"
+    local = drop.release_at.astimezone(timezone)
+    return f"{local:%d/%m/%Y %H:%M}" if drop.release_time_known else f"{local:%d/%m/%Y}, sin hora"
 
 
 def list_drops(

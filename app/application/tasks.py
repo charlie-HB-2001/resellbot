@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.application.alerts import AlertPolicy, is_web_url, product_url, send_pending_alerts
 from app.application.capital import IN_TRANSIT, capital_status
 from app.application.connectors import RunStatus, run_connector
+from app.application.drops import release_text
 from app.application.inventory import inventory_summary
 from app.application.notifications import DeliveryOutcome, LinkButton, Notifier, notify
 from app.application.opportunities import (
@@ -127,7 +128,7 @@ def check_drops(ctx: TaskContext, services: TaskServices) -> str:
         name = f"{drop.product.brand} {drop.product.name}"
         text = (
             f"Lanzamiento próximo: {name}\n"
-            f"Fecha: {drop.release_at.astimezone(settings.timezone):%d/%m/%Y %H:%M}\n"
+            f"Fecha: {release_text(drop, settings.timezone)}\n"
             f"Estado: {RELEASE_LABELS[ReleaseStatus(drop.release_status)]}\n"
             f"Precio oficial: {price}\n"
             f"Fuente: {drop.source.name}"

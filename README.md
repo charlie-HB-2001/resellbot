@@ -165,8 +165,10 @@ rechazo, y no se guarda nada hasta pulsar «Importar filas válidas»
 
 Es una agenda: los confirmados se agrupan en «Esta semana», «Próximos 30 días» y «Más adelante».
 Los rumores, las fechas esperadas y los que no tienen fecha van aparte, en «Sin fecha confirmada».
-Las horas se muestran en `APP_TIMEZONE`. Todo se añade a mano; no hay ninguna fuente automática de
-lanzamientos.
+Las horas se muestran en `APP_TIMEZONE`. Si solo conoces el día, deja la hora vacía: se muestra «sin
+hora» y el lanzamiento sigue como próximo hasta que acabe ese día. «Editar» cambia el estado (por
+ejemplo, de rumor a confirmado), la fecha, el precio o las notas; los pasados se editan marcando su
+fila. Todo se añade a mano; no hay ninguna fuente automática de lanzamientos.
 
 ## Tarifas
 

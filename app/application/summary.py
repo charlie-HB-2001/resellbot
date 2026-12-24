@@ -10,7 +10,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.application.inventory import (
@@ -104,7 +104,11 @@ def upcoming_drops(
         select(Drop)
         .join(Source)
         .where(
-            Drop.release_at >= now,
+            # Sin hora conocida cuenta como próximo hasta que acaba el día.
+            or_(
+                Drop.release_at >= now,
+                and_(Drop.release_time_known.is_(False), Drop.release_at > now - timedelta(days=1)),
+            ),
             Drop.release_status.not_in(excluded),
             Source.source_type != SourceType.DEMO.value,
         )

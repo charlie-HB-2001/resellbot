@@ -1,10 +1,12 @@
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.orm import Session
 
 from app.application import drops, products
 from app.application.errors import ConflictError, NotFoundError, RuleViolation
+from app.application.summary import upcoming_drops
 from app.domain.models import ReleaseStatus, SourceType
 
 
@@ -76,3 +78,26 @@ def test_invalid_drop_values(session: Session, values: dict) -> None:
 def test_demo_source_cannot_be_created_by_hand(session: Session) -> None:
     with pytest.raises(RuleViolation):
         drops.create_source(session, name="Falsa", source_type=SourceType.DEMO)
+
+
+def test_drop_without_a_known_hour_is_upcoming_until_its_day_ends(session: Session) -> None:
+    product = products.create_product(session, brand="Marca", name="Modelo")
+    source = drops.create_source(session, name="Tienda", source_type=SourceType.OFFICIAL)
+    midnight = datetime(2027, 3, 9, 23, tzinfo=UTC)  # 10 de marzo, 00:00 en Madrid
+    drop = drops.create_drop(
+        session,
+        product_id=product.id,
+        source_id=source.id,
+        release_at=midnight,
+        release_time_known=False,
+    )
+    madrid = ZoneInfo("Europe/Madrid")
+    assert drops.release_text(drop, madrid) == "10/03/2027, sin hora"
+    assert upcoming_drops(session, now=midnight + timedelta(hours=23)) == [drop]
+    assert upcoming_drops(session, now=midnight + timedelta(hours=24)) == []
+    # Al dar una fecha nueva sin decir nada más, la hora cuenta como conocida.
+    drops.update_drop(session, drop.id, {"release_at": midnight + timedelta(hours=9)})
+    assert drops.release_text(drop, madrid) == "10/03/2027 09:00"
+    assert upcoming_drops(session, now=midnight + timedelta(hours=10)) == []
+    with pytest.raises(RuleViolation):
+        drops.update_drop(session, drop.id, {"release_time_known": None})

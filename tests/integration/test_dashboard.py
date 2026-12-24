@@ -1263,6 +1263,31 @@ def test_new_drop_is_saved_in_utc_with_its_verification(panel: AppTest, session:
     assert any(f", 01/07/{year} 09:30**" in m.value for m in panel.main.markdown)
 
 
+def test_rumor_becomes_a_confirmed_drop_without_a_known_hour(
+    panel: AppTest, session: Session
+) -> None:
+    _add_drops(session)
+    rumor = next(d for d in drops.list_drops(session) if d.product.name == "Rumor")
+    drops.update_drop(session, rumor.id, {"notes": "Visto en una red social"})
+    session.commit()
+    panel.run()
+    _go(panel, "Lanzamientos")
+    prefix = f"edit_drop_{rumor.id}"
+    panel.button(key=f"edit_{rumor.id}").click().run()
+    assert panel.text_area(key=f"{prefix}_notes").value == "Visto en una red social"
+    panel.selectbox(key=f"{prefix}_status").select(ReleaseStatus.CONFIRMED)
+    panel.time_input(key=f"{prefix}_hour").set_value(None)
+    panel.text_input(key=f"{prefix}_price").input("129,99")
+    _click(panel, "Guardar cambios")
+    session.expire_all()
+    timezone = get_settings().timezone
+    assert (rumor.release_status, rumor.retail_price_minor) == ("confirmed", 12999)
+    assert not rumor.release_time_known and rumor.notes == "Visto en una red social"
+    assert rumor.release_at.astimezone(timezone).time() == time(0)
+    day = rumor.release_at.astimezone(timezone)
+    assert any(f"{day:%d/%m/%Y}, sin hora**" in m.value for m in panel.main.markdown)
+
+
 @pytest.mark.parametrize(
     ("status", "release_at", "group"),
     [

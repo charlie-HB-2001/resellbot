@@ -106,6 +106,9 @@ class DropCreate(In):
     product_id: int
     source_id: int
     release_at: AwareDatetime | None = None
+    release_time_known: bool = Field(
+        default=True, description="false: solo se conoce el día; release_at es su medianoche local"
+    )
     release_status: ReleaseStatus = ReleaseStatus.RUMOR
     retail_price_minor: Amount | None = None
     currency: str = BASE_CURRENCY
@@ -117,6 +120,7 @@ class DropCreate(In):
 class DropUpdate(In):
     source_id: int | None = None
     release_at: AwareDatetime | None = None
+    release_time_known: bool | None = None
     release_status: ReleaseStatus | None = None
     retail_price_minor: Amount | None = None
     currency: str | None = None
@@ -130,6 +134,7 @@ class DropOut(Out):
     product_id: int
     source_id: int
     release_at: AwareDatetime | None
+    release_time_known: bool
     release_status: str
     is_confirmed: bool
     retail_price_minor: int | None
