@@ -4,8 +4,9 @@ Herramienta personal para investigar oportunidades de reventa de zapatillas,
 streetwear y coleccionables. Recopila datos de fuentes **autorizadas**, estima
 márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 
-> Estado: funciones de la versión 1.0 implementadas. Todavía no hay conectores
-> a fuentes reales: los datos se escriben a mano, entran por CSV o son de demostración.
+> Estado: funciones de la versión 1.0 implementadas. Los datos se
+> escriben a mano, entran por CSV o son de demostración. El conector de StockX está apagado hasta que
+> pongas tus credenciales ([cómo](docs/STOCKX.md)). [Novedades](docs/NOVEDADES.md).
 
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
 límites, y Telegram solo envía información. Ver
