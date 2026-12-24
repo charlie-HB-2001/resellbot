@@ -1533,6 +1533,17 @@ def test_fee_filters(panel: AppTest, session: Session) -> None:
     assert list(_fee_table(panel).value["Marketplace"]) == ["Zoco"]
 
 
+def test_a_fee_is_retired_from_its_actions(panel: AppTest, session: Session) -> None:
+    fee = fees.create_fee_schedule(session, marketplace="Vited", region="ES", fee_basis_points=5)
+    session.commit()
+    panel.run()
+    _go(panel, "Tarifas")
+    _open_row(panel, f"fee_0_{fee.id}")
+    _click(panel, "Retirar esta tarifa")
+    assert "Tarifa retirada: Vited (ES)" in panel.success[0].value
+    assert "No hay tarifas guardadas" in _texts(panel)
+
+
 def test_fee_preview_uses_the_saved_fee_and_saves_nothing(panel: AppTest, session: Session) -> None:
     _add_fees(session)
     tables = (FeeSchedule, Opportunity, Purchase, Sale, InventoryLot)
