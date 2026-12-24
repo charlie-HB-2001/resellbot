@@ -426,7 +426,7 @@ def _discard_form(page: Page, observation: MarketObservation) -> None:
                     session, observation.variant_id, page.settings.analysis
                 )
                 done = "recuperado" if discarded else "descartado"
-                return f"Precio de {price} {done}. Oportunidades abiertas recalculadas: {changed}."
+                return f"Precio de {price} {done}. Oportunidades que cambian: {changed}."
 
             submit(session, save)
 

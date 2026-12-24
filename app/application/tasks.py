@@ -20,8 +20,8 @@ from app.application.drops import release_text
 from app.application.inventory import inventory_summary
 from app.application.notifications import DeliveryOutcome, LinkButton, Notifier, notify
 from app.application.opportunities import (
-    OPEN_STATUSES,
     list_opportunities,
+    recalculable_ids,
     recalculate_opportunity,
 )
 from app.application.products import variant_label
@@ -170,9 +170,7 @@ def refresh_observations(ctx: TaskContext, services: TaskServices) -> str:
 
 
 def recalculate(ctx: TaskContext, services: TaskServices) -> str:
-    ids = ctx.session.scalars(select(Opportunity.id).where(Opportunity.status.in_(OPEN_STATUSES)))
-    changed = 0
-    pending = ids.all()
+    changed, pending = 0, recalculable_ids(ctx.session)
     for opportunity_id in pending:
         ctx.check()
         opportunity = ctx.session.get(Opportunity, opportunity_id)

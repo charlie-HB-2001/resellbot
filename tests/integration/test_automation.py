@@ -35,6 +35,7 @@ from app.domain.models import (
     Condition,
     HypotheticalDecision,
     ObservationType,
+    OpportunityStatus,
     PurchaseStatus,
     ReleaseStatus,
     SaleStatus,
@@ -382,6 +383,42 @@ def test_recalculation_only_saves_real_changes(session: Session, sessions, notif
     assert first.status == "expired" and current.id != first.id
     assert current.estimated_acquisition_cost_minor == 10000
     assert "0 con cambios" in run_task(sessions, tasks["recalculate"]).message
+
+
+def test_what_the_engine_discarded_comes_back_when_prices_rise(
+    session: Session, sessions, notifier
+) -> None:
+    variant = _opportunity(session).variant
+    costly = opportunities.calculate_opportunity(
+        session, variant.id, AcquisitionCosts(19000), SellingCosts(1000, 700), now=NOW
+    )
+    session.commit()
+    assert (costly.recommendation, costly.status) == ("discard", "dismissed")
+    tasks = _tasks(notifier)
+    count = select(func.count(Opportunity.id))
+    before = session.scalar(count)
+    # Un cambio que no lo salva no llena el historial de descartes.
+    for extra in range(12):
+        _sold(session, variant, 0.5, price=20500 + extra)
+    assert "1 oportunidades revisadas, 0" in run_task(sessions, tasks["recalculate"]).message
+    assert session.scalar(count) == before
+    for extra in range(40):
+        _sold(session, variant, 0.4, price=32000 + extra)
+    assert "1 con cambios" in run_task(sessions, tasks["recalculate"]).message
+    session.expire_all()
+    (current,) = opportunities.list_opportunities(session)
+    assert current.id > costly.id and current.recommendation != "discard"
+
+
+def test_what_the_user_discarded_stays_discarded(session: Session, sessions, notifier) -> None:
+    opportunity = _opportunity(session)
+    opportunities.set_opportunity_status(session, opportunity.id, OpportunityStatus.DISMISSED)
+    session.commit()
+    for extra in range(12):
+        _sold(session, opportunity.variant, 0.5, price=32000 + extra)
+    message = run_task(sessions, _tasks(notifier)["recalculate"]).message
+    assert message.startswith("0 oportunidades revisadas")
+    assert opportunities.list_opportunities(session) == []
 
 
 def test_connectors_respect_frequency_and_never_repeat_events(

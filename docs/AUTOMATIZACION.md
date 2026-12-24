@@ -18,7 +18,7 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 |------------------------|------------------------------------------------------|---------|---------|
 | `check_drops`          | Avisa de lanzamientos esperados o confirmados próximos | 60 min | No    |
 | `refresh_observations` | Consulta los conectores reales                       | 60 min  | No      |
-| `recalculate`          | Repite las oportunidades abiertas con datos de hoy   | 360 min | No      |
+| `recalculate`          | Repite las oportunidades con datos de hoy            | 360 min | No      |
 | `send_alerts`          | Envía las alertas de oportunidades pendientes        | 10 min  | No      |
 | `stale_orders`         | Avisa de pedidos sin novedades                       | 720 min | Sí      |
 | `backup`               | Copia la base de datos en este equipo                | 24 h    | Sí      |
@@ -36,7 +36,9 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
   datos (por defecto, `data/backups/diarias`), y conserva las últimas `BACKUP_KEEP`. Si el equipo
   estaba apagado, la hace al arrancar. No incluye los precios de fuentes que prohíben archivarlos.
   Descarga una de vez en cuando desde «Fuentes y sistema > Copias» y guárdala en otro sitio.
-- **Recalcular** solo guarda un cálculo nuevo si cambia el resultado.
+- **Recalcular** solo guarda un cálculo nuevo si cambia el resultado. También repite el último
+  cálculo de una variante si lo descartó el motor, y la oportunidad vuelve a abrirse si ya no sale
+  «Descartar». Las que descartaste tú se quedan como están.
 - Se conserva el registro de ejecuciones de los últimos 30 días.
 
 ### Frecuencia de las fuentes

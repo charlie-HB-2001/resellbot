@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.application.errors import ConflictError, RuleViolation, get_or_fail
@@ -492,18 +492,40 @@ def recalculate_opportunity(
         and opportunity.estimated_profit_minor == (base.profit_minor if base else None)
         and opportunity.uses_demo_data == calculation.is_demo
     )
-    return None if unchanged else _save(session, calculation, now)
+    # Lo que el motor ya descartó solo interesa si ahora dice otra cosa.
+    still_discarded = (
+        opportunity.status == OpportunityStatus.DISMISSED
+        and analysis.recommendation is Recommendation.DISCARD
+    )
+    return None if unchanged or still_discarded else _save(session, calculation, now)
+
+
+def recalculable_ids(session: Session, variant_id: int | None = None) -> list[int]:
+    """Las abiertas y, si es lo último de su variante, las que descartó el propio motor.
+
+    Así vuelven a aparecer cuando suben los precios. Las que descartaste tú no se tocan.
+    """
+    latest = select(func.max(Opportunity.id)).group_by(Opportunity.variant_id)
+    query = select(Opportunity.id).where(
+        or_(
+            Opportunity.status.in_(OPEN_STATUSES),
+            and_(
+                Opportunity.status == OpportunityStatus.DISMISSED.value,
+                Opportunity.recommendation == Recommendation.DISCARD.value,
+                Opportunity.id.in_(latest),
+            ),
+        )
+    )
+    if variant_id is not None:
+        query = query.where(Opportunity.variant_id == variant_id)
+    return list(session.scalars(query.order_by(Opportunity.id)))
 
 
 def recalculate_variant(
     session: Session, variant_id: int, config: AnalysisConfig, now: datetime | None = None
 ) -> int:
-    """Repite los cálculos abiertos de una variante. Devuelve cuántos han cambiado."""
-    found = session.scalars(
-        select(Opportunity).where(
-            Opportunity.variant_id == variant_id, Opportunity.status.in_(OPEN_STATUSES)
-        )
-    ).all()
+    """Repite los cálculos vigentes de una variante. Devuelve cuántos han cambiado."""
+    found = [get_opportunity(session, i) for i in recalculable_ids(session, variant_id)]
     return sum(recalculate_opportunity(session, o, config, now) is not None for o in found)
 
 

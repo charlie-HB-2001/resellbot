@@ -42,7 +42,7 @@ TASK_STATUS_LABELS = {
 TASK_EFFECTS = {
     "check_drops": "Avisa por Telegram de los lanzamientos próximos que no son rumores.",
     "refresh_observations": "Consulta los conectores automáticos y guarda los precios nuevos.",
-    "recalculate": "Vuelve a calcular las oportunidades abiertas con los últimos precios.",
+    "recalculate": "Vuelve a calcular las oportunidades con los últimos precios.",
     "send_alerts": "Envía por Telegram las alertas de oportunidades que estén pendientes.",
     "stale_orders": "Avisa por Telegram de los pedidos que llevan días sin novedades.",
     "backup": "Copia la base de datos en este equipo y borra las copias más antiguas.",
