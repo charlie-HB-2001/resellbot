@@ -257,7 +257,7 @@ def _export(found: list[Opportunity], now: datetime, settings: Settings) -> list
                 "beneficio_base_estimado": decimal_amount(o.estimated_profit_minor, o.currency),
                 "coste_estimado": decimal_amount(o.estimated_acquisition_cost_minor, o.currency),
                 "moneda": o.currency,
-                "roi_base_porcentaje": "" if roi is None else roi / 10_000,
+                "roi_base_porcentaje": "" if roi is None else roi / 100,
                 "puntuacion": o.score,
                 "confianza": label(o.confidence),
                 "ventas_comparables": opportunities.comparable_sales(o),

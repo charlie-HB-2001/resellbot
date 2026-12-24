@@ -1810,6 +1810,7 @@ def test_opportunities_export_follows_the_filters_and_marks_demo(
     (row,) = exported["Descargar estas oportunidades (CSV)"]
     assert (row["marca"], row["datos"], row["moneda"]) == ("DEMO", "DEMO (ficticio)", "EUR")
     assert row["coste_estimado"] == "130.00"
+    assert float(row["roi_base_porcentaje"]) == opportunity.estimated_roi_basis_points / 100
 
 
 def test_operations_export_has_amounts_and_no_references(
