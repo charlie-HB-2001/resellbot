@@ -1,0 +1,39 @@
+# Novedades
+
+La versión instalada se ve al final de «Fuentes y sistema».
+
+## 0.6.0 (24/12/2026)
+
+**Decidir**
+
+- Cuánto pagar como máximo por cada oportunidad, y a cuánto vender como mínimo lo que tienes en stock.
+- «Dónde te quedaría más»: la misma operación con la comisión de cada marketplace.
+- Lo que el motor había descartado se vuelve a mirar cuando cambian los precios.
+
+**Anotar precios**
+
+- Pegar varios precios de una vez, con su fecha.
+- CSV compatibles con Excel en español: punto y coma, coma decimal, fechas `31/12/2026` y su
+  codificación.
+- Descartar un precio mal anotado, sin borrarlo, y corregir productos y variantes.
+
+**Seguir lo comprado y vendido**
+
+- «Pendiente de ti»: pedidos sin novedades, ventas sin cobrar y stock de más de 90 días.
+- Resultados por meses y por marca, producto o marketplace.
+- Los filtros y el detalle abierto se conservan al cambiar de página.
+- Editar lanzamientos.
+
+**Telegram**
+
+- `/inventory` da el precio mínimo para no perder, y `/months`, el beneficio de los últimos meses.
+- En modo real, los datos ficticios no cuentan como oportunidades.
+
+**Seguridad de los datos**
+
+- Copia diaria verificada de la base de datos.
+
+**Arreglos**
+
+- El panel fallaba después de una actualización, hasta reiniciarlo.
+- No se reconocían al importar los nombres con Ñ o tildes en mayúscula.

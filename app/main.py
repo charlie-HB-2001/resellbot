@@ -32,6 +32,7 @@ from app.infrastructure.connectors.registry import build_connectors
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 from app.infrastructure.logging import configure_logging
 from app.infrastructure.telegram.client import build_notifier
+from app.version import VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ def create_app() -> FastAPI:
         yield
         engine.dispose()
 
-    app = FastAPI(title="ResellBot", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="ResellBot", version=VERSION, lifespan=lifespan)
     app.state.settings = settings
     app.state.notifier = notifier
     app.add_exception_handler(ApplicationError, _application_error)
@@ -80,7 +81,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health() -> dict[str, object]:
-        return {"status": "ok", "simulation_mode": settings.simulation_mode}
+        return {"status": "ok", "version": VERSION, "simulation_mode": settings.simulation_mode}
 
     return app
 

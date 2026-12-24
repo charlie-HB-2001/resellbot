@@ -31,6 +31,7 @@ from app.domain.money import BASE_CURRENCY
 from app.infrastructure.connectors.base import ConnectorInfo
 from app.infrastructure.database.backup import BackupError, list_daily_backups, sqlite_path_from_url
 from app.infrastructure.database.models import Source, TaskState
+from app.version import RELEASED, VERSION
 
 TASK_STATUS_LABELS = {
     TaskStatus.RUNNING: "En marcha",
@@ -58,6 +59,7 @@ ERROR_ADVICE = {
     ErrorKind.PERSISTENCE: "Comprueba el disco y la base de datos",
     ErrorKind.NOTIFICATION: "Comprueba Telegram en esta página",
 }
+NEWS_URL = "https://github.com/charlie-HB-2001/resellbot/blob/main/docs/NOVEDADES.md"
 # El color acompaña al texto, nunca lo sustituye.
 ACTIVE, MANUAL, PAUSED = "Activa", "Solo a mano", "En pausa"
 TASK_COLORS = {ACTIVE: "green", MANUAL: "gray", PAUSED: "orange"}
@@ -148,6 +150,10 @@ def render(page: Page) -> None:
         _capital(page, capital)
     with copies:
         _backups(page)
+    st.caption(
+        f"ResellBot {VERSION}, del {RELEASED:%d/%m/%Y}. Si [las novedades]({NEWS_URL}) hablan de "
+        "una versión posterior, actualiza este equipo."
+    )
 
 
 # --- Estado general -------------------------------------------------------------------
