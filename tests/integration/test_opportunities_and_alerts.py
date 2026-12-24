@@ -177,7 +177,7 @@ def test_alert_is_informative_and_sent_once(session: Session) -> None:
     assert _alert(session, opportunity, notifier) is AlertOutcome.SENT
     assert _alert(session, opportunity, notifier) is AlertOutcome.NOT_ELIGIBLE
     (text,) = notifier.sent
-    assert "pueden variar" in text and "no compra" in text and "51.60 EUR" in text
+    assert "pueden variar" in text and "no compra" in text and "51,60 €" in text
     assert "conservador" in text and "10 ventas comparables" in text
     assert "SIMULACIÓN" not in text
 
@@ -211,9 +211,9 @@ def test_alert_has_every_required_field(session: Session) -> None:
     (text,), (buttons,) = notifier.sent, notifier.buttons
     for expected in (
         "Marca Modelo · EU 42 · SKU-1",
-        "Precio oficial: 120.00 EUR",
+        "Precio oficial: 120,00 €",
         "mediana de ventas completadas",
-        "Costes incluidos: compra 100.00 EUR",
+        "Costes incluidos: compra 100,00 €",
         "Costes no incluidos",
         "Puntuación",
         "confianza alta",

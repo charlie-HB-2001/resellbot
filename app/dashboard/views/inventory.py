@@ -22,6 +22,7 @@ from app.dashboard.components import (
 from app.dashboard.formatting import decimal_amount, iso_local, label, local_time, money
 from app.dashboard.views import operations
 from app.domain.models import SaleStatus
+from app.domain.money import BASE_CURRENCY
 from app.infrastructure.database.models import InventoryLot
 
 # Tramos solo para mirar: no aconsejan rebajar ni vender.
@@ -224,6 +225,8 @@ def _costs(found: list[Stock]) -> str:
 def _table(page: Page, found: list[Stock]) -> Stock | None:
     # Streamlit recuerda la posición de la fila marcada: si cambian las filas, se desmarca.
     key = f"lots_{'_'.join(str(s.lot.id) for s in found)}"
+    only_euros = all(s.lot.currency == BASE_CURRENCY for s in found)
+    number_format = "euro" if only_euros else "localized"  # con varias, la moneda va en su columna
     selection = st.dataframe(
         [
             {
@@ -248,8 +251,8 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
         selection_mode="single-row",
         column_config={
             "Producto": st.column_config.Column(width=190),
-            "Coste por unidad": st.column_config.NumberColumn(format="%.2f"),
-            "Coste del lote": st.column_config.NumberColumn(format="%.2f"),
+            "Coste por unidad": st.column_config.NumberColumn(format=number_format),
+            "Coste del lote": st.column_config.NumberColumn(format=number_format),
         },
     )
     rows = selection["selection"]["rows"]

@@ -12,7 +12,7 @@ import streamlit as st
 from app.application import decisions, opportunities
 from app.application.alerts import is_web_url
 from app.dashboard.common import Page, recommendation_text, submit
-from app.dashboard.components import chart_theme, data_badge, product_button
+from app.dashboard.components import chart_theme, data_badge, product_button, show_chart
 from app.dashboard.formatting import decimal_amount, label, local_time, money
 from app.domain.models import HypotheticalDecision, OpportunityStatus, Recommendation
 from app.domain.pricing import PriceBasis
@@ -173,7 +173,7 @@ def _scenarios(scenarios: dict[str, Any], currency: str) -> None:
         align="right", dx=-6, color=theme["text"], fontSize=13
     )
     chart = bars + gains.encode(text="Texto:N") + losses.encode(text="Texto:N")
-    st.altair_chart(chart.properties(height=150))
+    show_chart(chart.properties(height=150))
     st.dataframe(
         [
             {

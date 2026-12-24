@@ -25,7 +25,13 @@ from app.application.market_data import (
 from app.application.summary import upcoming_drops
 from app.config import Settings
 from app.dashboard.common import Page, form_expander, submit, texts
-from app.dashboard.components import SERIES_COLORS, chart_theme, download_csv, empty_state
+from app.dashboard.components import (
+    SERIES_COLORS,
+    chart_theme,
+    download_csv,
+    empty_state,
+    show_chart,
+)
 from app.dashboard.formatting import (
     amount,
     decimal_amount,
@@ -412,7 +418,7 @@ def _price_chart(page: Page, observations: list[MarketObservation], currency: st
         )
         .properties(height=280)
     )
-    st.altair_chart(chart)
+    show_chart(chart)
 
 
 def _data_entry(page: Page, product: Product | None, variant: Variant | None) -> None:

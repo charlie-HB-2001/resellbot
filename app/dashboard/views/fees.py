@@ -11,7 +11,13 @@ from app.application.alerts import is_web_url
 from app.config import Settings
 from app.dashboard.common import Page, form_expander, submit, texts
 from app.dashboard.components import filter_panel, list_filters, show_active_filters, state_column
-from app.dashboard.formatting import amount, local_to_utc, money, percent_to_basis_points
+from app.dashboard.formatting import (
+    amount,
+    editable_amount,
+    local_to_utc,
+    money,
+    percent_to_basis_points,
+)
 from app.domain.analysis import is_fee_verified
 from app.domain.money import BASE_CURRENCY
 from app.domain.profitability import SellingCosts, net_sale_revenue
@@ -158,7 +164,7 @@ def _fill_form(fee: FeeSchedule) -> None:
             "fee_region": fee.region,
             "fee_rate": percent(fee.fee_basis_points).split()[0],
             # El formulario guarda euros: un importe en otra moneda no se copia como si lo fuera.
-            "fee_fixed": money(fee.fixed_fee_minor, fee.currency).split()[0]
+            "fee_fixed": editable_amount(fee.fixed_fee_minor, fee.currency)
             if fee.currency == BASE_CURRENCY
             else "",
             "fee_verified": None,

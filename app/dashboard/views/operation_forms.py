@@ -27,7 +27,7 @@ from app.dashboard.common import (
     variant_select,
 )
 from app.dashboard.components import empty_state
-from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
+from app.dashboard.formatting import amount, editable_amount, label, local_time, local_to_utc, money
 from app.domain.models import PurchaseStatus, RecordType, SaleStatus
 from app.domain.money import BASE_CURRENCY
 from app.domain.profitability import AcquisitionCosts, allocate_unit_costs, net_sale_revenue
@@ -520,7 +520,7 @@ def sale_status_form(page: Page, sales: list[Sale]) -> None:
                 ("outbound_shipping_minor", "Envío final"),
                 ("other_costs_minor", "Otros costes finales"),
             ):
-                stored = money(getattr(sale, name), sale.currency).split()[0]
+                stored = editable_amount(getattr(sale, name), sale.currency)
                 fields[name] = st.text_input(title, stored, key=f"{name}_{sale_id}")
         restock = False
         if status is SaleStatus.REFUNDED:
@@ -579,7 +579,7 @@ def correction_form(page: Page, kind: RecordType, record: Purchase | Sale) -> No
         written = {
             name: left.text_input(
                 f"{FIELD_LABELS[name]} ({record.currency})",
-                money(getattr(record, name), record.currency).split()[0],
+                editable_amount(getattr(record, name), record.currency),
                 key=f"{form}_{name}",
             )
             for name in amounts

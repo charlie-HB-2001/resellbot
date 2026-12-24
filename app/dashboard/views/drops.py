@@ -17,7 +17,7 @@ from app.dashboard.common import Page, form_expander, submit, texts
 from app.dashboard.components import empty_state, filter_panel, product_button, show_active_filters
 from app.dashboard.formatting import (
     amount,
-    decimal_amount,
+    editable_amount,
     label,
     local_time,
     local_to_utc,
@@ -355,7 +355,7 @@ def _drop_fields(
     )
     price = st.text_input(
         f"Precio oficial en {currency} (vacío si no se conoce)",
-        value="" if price_minor is None else str(decimal_amount(price_minor, currency)),
+        value="" if price_minor is None else editable_amount(price_minor, currency),
         key=f"{prefix}_price",
     )
     url = st.text_input(

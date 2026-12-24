@@ -203,10 +203,10 @@ def _table(found: list[Opportunity], now: datetime) -> Opportunity | None:
         column_config={
             "Producto": st.column_config.Column(width=190),
             **{
-                name: st.column_config.NumberColumn(format=f"%.2f {BASE_CURRENCY}")
+                name: st.column_config.NumberColumn(format="euro")
                 for name in ("Beneficio conservador", "Beneficio base", "Coste")
             },
-            "ROI base": st.column_config.NumberColumn(format="%.2f %%", width=100),
+            "ROI base": st.column_config.NumberColumn(format="percent", width=100),
             "Puntuación": st.column_config.Column(width=100),
         },
     )
@@ -227,7 +227,7 @@ def _row(opportunity: Opportunity, now: datetime) -> dict[str, object]:
             opportunities.conservative_profit(opportunity), BASE_CURRENCY
         ),
         "Beneficio base": decimal_amount(opportunity.estimated_profit_minor, BASE_CURRENCY),
-        "ROI base": None if roi is None else roi / 100,
+        "ROI base": None if roi is None else roi / 10_000,
         "Puntuación": opportunity.score,
         "Ventas comparables": opportunities.comparable_sales(opportunity),
         "Antigüedad (días)": opportunities.data_age_days(opportunity, now),
@@ -257,7 +257,7 @@ def _export(found: list[Opportunity], now: datetime, settings: Settings) -> list
                 "beneficio_base_estimado": decimal_amount(o.estimated_profit_minor, o.currency),
                 "coste_estimado": decimal_amount(o.estimated_acquisition_cost_minor, o.currency),
                 "moneda": o.currency,
-                "roi_base_porcentaje": "" if roi is None else roi / 100,
+                "roi_base_porcentaje": "" if roi is None else roi / 10_000,
                 "puntuacion": o.score,
                 "confianza": label(o.confidence),
                 "ventas_comparables": opportunities.comparable_sales(o),
