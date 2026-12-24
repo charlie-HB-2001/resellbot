@@ -1,6 +1,7 @@
 """Comparación de lo estimado al comprar con lo realizado al vender (documento 06, fase 8)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.application import inventory, opportunities, products
 from app.application.market_data import add_manual_observation
-from app.application.results import compare_results
+from app.application.results import compare_results, monthly_results
 from app.domain.models import Condition, ObservationType, PurchaseStatus, SaleStatus
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import Opportunity, Variant
@@ -141,3 +142,45 @@ def test_results_endpoint(
     assert body["simulation_mode"] is True
     assert body["results"][0]["realized_profit_minor"] == 18000 - 1800 - 500 - 11000
     assert body["difference_minor"] == 4700 - 5160
+
+
+def test_monthly_results_use_the_local_month_and_show_empty_ones(
+    session: Session, variant: Variant
+) -> None:
+    december = _buy_and_sell(session, variant, gross=20000)
+    february = _buy_and_sell(session, variant, gross=32000, units=2)
+    refunded = _buy_and_sell(session, variant, gross=20000)
+    _buy_and_sell(session, variant, gross=20000, simulation=True)
+    # En Madrid ya era 1 de diciembre; en UTC seguía siendo noviembre.
+    december.sold_at = december.settled_at = datetime(2024, 11, 30, 23, 30, tzinfo=UTC)
+    february.sold_at = february.settled_at = datetime(2025, 2, 10, tzinfo=UTC)
+    session.commit()
+    inventory.update_sale(
+        session,
+        refunded.id,
+        {"status": SaleStatus.REFUNDED, "refund_minor": 20000},
+        simulation=False,
+    )
+    months = monthly_results(session, simulation=False, timezone=ZoneInfo("Europe/Madrid"))
+    assert [m.month for m in months] == [
+        date(2025, 2, 1),
+        date(2025, 1, 1),
+        date(2024, 12, 1),
+    ]
+    last, empty, first = months
+    assert (last.sales, last.units, last.gross_minor) == (1, 2, 32000)
+    # 320 - 32 (comisión) - 5 (envío) - 2 x 110
+    assert (last.selling_costs_minor, last.units_cost_minor, last.profit_minor) == (
+        3700,
+        22000,
+        6300,
+    )
+    assert last.roi_basis_points == 2864
+    assert (empty.sales, empty.profit_minor, empty.roi_basis_points) == (0, 0, None)
+    assert first.profit_minor == 20000 - 2000 - 500 - 11000
+    summary = inventory.inventory_summary(session, simulation=False)
+    assert sum(m.profit_minor for m in months) == summary[0].realized_profit_minor
+
+
+def test_monthly_results_without_settled_sales(session: Session) -> None:
+    assert monthly_results(session, simulation=False, timezone=ZoneInfo("Europe/Madrid")) == []

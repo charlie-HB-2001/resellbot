@@ -18,6 +18,7 @@ from app.application.inventory import (
     list_lots,
     list_sales,
     sale_net_revenue,
+    sale_units_cost,
 )
 from app.domain.models import Recommendation, ReleaseStatus, SaleStatus, SourceType
 from app.domain.money import BASE_CURRENCY
@@ -88,9 +89,7 @@ def pending_sales_profit(session: Session, *, simulation: bool) -> dict[str, int
     totals: dict[str, int] = {}
     for sale in list_sales(session, simulation=simulation):
         if SaleStatus(sale.status) in SOLD_STATUSES and sale.settled_at is None:
-            result = sale_net_revenue(sale) - (
-                sale.inventory_lot.unit_cost_basis_minor * sale.quantity
-            )
+            result = sale_net_revenue(sale) - sale_units_cost(sale)
             totals[sale.currency] = totals.get(sale.currency, 0) + result
     return totals
 

@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 
+import altair as alt
 import streamlit as st
 
 from app.application import history, inventory, products, results
 from app.application.summary import pending_sales_profit
 from app.dashboard.common import Page, texts
 from app.dashboard.components import (
+    SERIES_COLORS,
+    chart_theme,
     download_csv,
     product_button,
     remember,
     select_row,
+    show_chart,
     state_column,
 )
 from app.dashboard.formatting import decimal_amount, iso_local, local_time, money
@@ -30,6 +34,7 @@ from app.dashboard.views.operation_forms import (
     status_text,
 )
 from app.domain.models import ChangeKind, PurchaseStatus, RecordType, SaleStatus
+from app.domain.scoring import percent
 from app.infrastructure.database.models import Purchase, Sale
 
 # Con esta clave, «Inventario» puede abrir la pestaña de ventas.
@@ -65,8 +70,8 @@ def render(page: Page) -> None:
     purchases = inventory.list_purchases(session, simulation=simulation)
     sales = inventory.list_sales(session, simulation=simulation)
     report = results.compare_results(session, simulation=simulation)
-    buying, selling, compared, returns, costs, corrections = st.tabs(
-        ["Compras", SALES, "Estimado y real", "Devoluciones", "Costes", CORRECT],
+    buying, selling, monthly, compared, returns, costs, corrections = st.tabs(
+        ["Compras", SALES, "Por meses", "Estimado y real", "Devoluciones", "Costes", CORRECT],
         key=TABS,
         on_change="rerun",
     )
@@ -78,6 +83,8 @@ def render(page: Page) -> None:
         _sales(page, sales, report)
         sale_form(page, lots)
         sale_status_form(page, sales)
+    with monthly:
+        _monthly(page)
     with compared:
         _results(report)
     with returns:
@@ -180,6 +187,7 @@ def _export_sales(page: Page, sales: list[Sale]) -> list[dict[str, object]]:
             "envio": decimal_amount(s.outbound_shipping_minor, s.currency),
             "otros_costes": decimal_amount(s.other_costs_minor, s.currency),
             "reembolso": decimal_amount(s.refund_minor, s.currency),
+            "coste_de_las_unidades": decimal_amount(inventory.sale_units_cost(s), s.currency),
             "beneficio_realizado": decimal_amount(inventory.sale_realized_profit(s), s.currency),
             "moneda": s.currency,
             "estado": status_text(s.status),
@@ -386,6 +394,88 @@ def _history(page: Page, kind: RecordType, record: Purchase | Sale) -> None:
 
 
 # --- Estimado y real, devoluciones y costes -----------------------------------
+
+
+def _monthly(page: Page) -> None:
+    settings = page.settings
+    st.subheader("Resultados por meses")
+    st.caption(
+        "Ventas completadas y cobradas, en el mes en que las cobraste. Las reembolsadas no "
+        "cuentan. Los costes de venta son comisiones, envíos y otros."
+    )
+    months = results.monthly_results(
+        page.session, simulation=settings.simulation_mode, timezone=settings.timezone
+    )
+    if not months:
+        st.info("Todavía no hay ninguna venta cobrada.")
+        return
+    currencies = sorted({m.currency for m in months})
+    for currency in currencies:
+        own = [m for m in months if m.currency == currency]
+        if len(currencies) > 1:
+            st.markdown(f"**En {currency}**")
+        if len(own) > 1:
+            _monthly_chart(own, currency)
+        st.dataframe(
+            [
+                {
+                    "Mes": f"{m.month:%m/%Y}",
+                    "Ventas": m.sales,
+                    "Unidades": m.units,
+                    "Importe": money(m.gross_minor, currency),
+                    "Costes de venta": money(m.selling_costs_minor, currency),
+                    "Coste de las unidades": money(m.units_cost_minor, currency),
+                    "Beneficio realizado": money(m.profit_minor, currency),
+                    "ROI": "—" if m.roi_basis_points is None else percent(m.roi_basis_points),
+                }
+                for m in own
+            ],
+            hide_index=True,
+        )
+    download_csv(
+        "Descargar los meses (CSV)",
+        "resultados_por_meses",
+        [
+            {
+                "mes": f"{m.month:%Y-%m}",
+                "moneda": m.currency,
+                "ventas": m.sales,
+                "unidades": m.units,
+                "importe": decimal_amount(m.gross_minor, m.currency),
+                "costes_de_venta": decimal_amount(m.selling_costs_minor, m.currency),
+                "coste_de_las_unidades": decimal_amount(m.units_cost_minor, m.currency),
+                "beneficio_realizado": decimal_amount(m.profit_minor, m.currency),
+                "modo": "SIMULADA" if settings.simulation_mode else "Real",
+            }
+            for m in months
+        ],
+    )
+    st.caption("Antes de impuestos sobre tu beneficio. No sustituye a tu contabilidad.")
+
+
+def _monthly_chart(months: list[results.MonthResult], currency: str) -> None:
+    title = f"Beneficio ({currency})"
+    chart = (
+        alt.Chart(
+            alt.Data(
+                values=[
+                    {
+                        "Mes": f"{m.month:%m/%Y}",
+                        "Beneficio": float(decimal_amount(m.profit_minor, currency)),
+                    }
+                    for m in reversed(months)
+                ]
+            )
+        )
+        .mark_bar(color=SERIES_COLORS[chart_theme()][0], cornerRadiusEnd=4, size=24)
+        .encode(
+            x=alt.X("Mes:N", title=None, sort=None, axis=alt.Axis(labelAngle=0, grid=False)),
+            y=alt.Y("Beneficio:Q", title=title),
+            tooltip=["Mes:N", alt.Tooltip("Beneficio:Q", title=title, format=",.2f")],
+        )
+        .properties(height=240)
+    )
+    show_chart(chart)
 
 
 def _results(report: results.ResultsReport) -> None:

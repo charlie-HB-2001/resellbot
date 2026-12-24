@@ -829,6 +829,11 @@ def sale_net_revenue(sale: Sale) -> int:
     )
 
 
+def sale_units_cost(sale: Sale) -> int:
+    """Lo que costaron las unidades vendidas."""
+    return sale.inventory_lot.unit_cost_basis_minor * sale.quantity
+
+
 def sale_realized_profit(sale: Sale) -> int | None:
     """Beneficio realizado, o ``None`` si la venta aún no cuenta como ingreso."""
     if not is_realized_sale(SaleStatus(sale.status), sale.settled_at):
