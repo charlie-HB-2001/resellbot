@@ -18,7 +18,9 @@ ORIGINS = (
 )
 
 
-def show_header(section: str, title: str, purpose: str, *, simulation: bool) -> DeltaGenerator:
+def show_header(
+    section: str, title: str, purpose: str, *, simulation: bool, cloud: bool
+) -> DeltaGenerator:
     """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada."""
     st.caption(f"ResellBot · {section}")
     st.title(title)
@@ -26,12 +28,21 @@ def show_header(section: str, title: str, purpose: str, *, simulation: bool) -> 
     status = st.container(horizontal=True, vertical_alignment="center")
     if simulation:
         status.badge("**SIMULACIÓN**", icon=":material/science:", color="yellow")
+    else:
+        status.badge("MODO REAL", color="blue")
+    if cloud:
+        st.warning(
+            "Esta es la app publicada: lo que guardes se pierde cuando se reinicia y no hay "
+            "tareas automáticas. Úsala solo para probar, sin datos reales. Para llevar tus "
+            "compras y ventas, abre ResellBot en tu equipo.",
+            icon=":material/cloud_off:",
+        )
+    elif simulation:
         st.caption(
             "Lo que registres se guarda como simulado, aparte de lo real. Para registrar "
             "operaciones reales, pon SIMULATION_MODE=false y reinicia."
         )
     else:
-        status.badge("MODO REAL", color="blue")
         st.caption("Anotas a mano tus compras y ventas. ResellBot nunca compra ni vende.")
     return status
 

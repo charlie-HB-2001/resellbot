@@ -45,6 +45,25 @@ prueba que lo demuestra. Para repetirla: `pytest`, `ruff check .` y `ruff format
 | Errores clasificados, sin reintentos indefinidos | `test_error_handling` |
 | Panel local por defecto | `test_panel_only_listens_on_this_computer_by_default` |
 
+## Rediseño del panel (documento 07)
+
+Cambió la presentación. Las fórmulas, la base de datos, la API y los conectores son los mismos. En
+`app/application` solo se añadieron consultas, filtros y orden para las páginas nuevas.
+
+| Criterio | Prueba |
+|----------|--------|
+| Las nueve páginas abren sin datos | `test_every_page_opens_without_data` |
+| Contraseña y enlaces directos | `test_password_protects_every_page`, `test_link_opens_the_product_sheet` |
+| La app publicada no invita a guardar datos reales | `test_published_app_never_invites_real_data` |
+| Tamaños, modo oscuro y accesibilidad | Manual: en el navegador, con axe (WCAG A y AA) |
+
+Riesgos y límites que siguen abiertos:
+
+- En móvil el menú no se cierra al elegir página y las tablas anchas se desplazan de lado.
+- Algunos textos propios de Streamlit salen en inglés.
+- Los filtros se borran al salir de la página.
+- Los importes se escriben con punto decimal («120.00 EUR»), igual que en Telegram.
+
 ## Lo que estas pruebas no demuestran
 
 - Que las estimaciones acierten: hacen falta ventas reales importadas y tiempo.

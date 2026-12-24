@@ -14,7 +14,7 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
-from app.dashboard.access import is_allowed
+from app.dashboard.access import is_allowed, on_community_cloud
 from app.dashboard.common import Page
 from app.dashboard.header import show_data_status, show_header
 from app.dashboard.views import (
@@ -174,7 +174,13 @@ def main() -> None:
     st.set_page_config(page_title=f"{prefix}{view.title} · ResellBot")
     if settings.simulation_mode:
         st.sidebar.warning("**SIMULACIÓN**")
-    status = show_header(section, view.title, view.purpose, simulation=settings.simulation_mode)
+    status = show_header(
+        section,
+        view.title,
+        view.purpose,
+        simulation=settings.simulation_mode,
+        cloud=on_community_cloud(),
+    )
     sessions = _session_factory(settings.database_url)
     with sessions() as session:
         _stop_if_outdated(session, settings.database_url)

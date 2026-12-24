@@ -20,6 +20,7 @@ from app.application.connectors import (
 from app.application.notifications import DeliveryOutcome, delivery_history, notify
 from app.application.task_runner import TaskDefinition
 from app.application.tasks import TaskServices, build_tasks
+from app.dashboard.access import on_community_cloud
 from app.dashboard.common import Page, submit
 from app.dashboard.components import state_column
 from app.dashboard.formatting import label, local_time, money
@@ -202,12 +203,18 @@ def _general(
         st.caption("Se cambia en el archivo .env con SIMULATION_MODE.")
     with cards[1]:
         st.metric("Worker", "Activo" if running else "Detenido")
-        st.caption(
-            "Ejecuta las tareas a su hora y lee los comandos de Telegram."
-            if running
-            else "Worker detenido: ninguna tarea se ejecuta sola. Arráncalo en tu equipo con "
-            "python scripts/run_worker.py. Mientras tanto, puedes ejecutarlas a mano."
-        )
+        if running:
+            st.caption("Ejecuta las tareas a su hora y lee los comandos de Telegram.")
+        elif on_community_cloud():
+            st.caption(
+                "En la app publicada no puede funcionar: ninguna tarea se ejecuta sola. Puedes "
+                "ejecutarlas a mano."
+            )
+        else:
+            st.caption(
+                "Worker detenido: ninguna tarea se ejecuta sola. Arráncalo en tu equipo con "
+                "python scripts/run_worker.py. Mientras tanto, puedes ejecutarlas a mano."
+            )
     with cards[2]:
         _telegram(page, services)
     with cards[3]:
