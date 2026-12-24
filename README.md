@@ -74,7 +74,8 @@ Páginas: Inicio (Resumen), Mercado (Oportunidades, Producto, Lanzamientos), Car
 Operaciones), Análisis (Backtesting) y Configuración (Tarifas, Fuentes y sistema). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
-«Resumen» separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
+«Resumen» avisa en «Pendiente de ti» de pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
+más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 
 «Oportunidades» filtra y ordena los cálculos guardados. Al marcar una fila se abre su detalle: costes,
