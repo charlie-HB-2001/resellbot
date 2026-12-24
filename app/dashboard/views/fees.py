@@ -10,6 +10,7 @@ from app.application import fees
 from app.application.alerts import is_web_url
 from app.config import Settings
 from app.dashboard.common import Page, form_expander, submit, texts
+from app.dashboard.components import filter_panel, list_filters, show_active_filters, state_column
 from app.dashboard.formatting import amount, local_to_utc, money, percent_to_basis_points
 from app.domain.analysis import is_fee_verified
 from app.domain.money import BASE_CURRENCY
@@ -36,7 +37,10 @@ def render(page: Page) -> None:
         _list(page, current)
         _preview(current)
     else:
-        st.info("No hay tarifas guardadas.")
+        st.info(
+            "No hay tarifas guardadas. Comprueba la comisión en la página oficial de tu "
+            "marketplace y anótala aquí abajo."
+        )
         st.session_state.setdefault(FORM, True)
     _form(page)
 
@@ -106,9 +110,7 @@ def _list(page: Page, current: list[FeeSchedule]) -> None:
         on_select="rerun",
         selection_mode="single-row",
         column_config={
-            "Estado": st.column_config.MultiselectColumn(
-                "Estado", options=list(STATE_COLORS), color=list(STATE_COLORS.values())
-            ),
+            "Estado": state_column("Estado", STATE_COLORS),
             "Fuente": st.column_config.LinkColumn(),
         },
     )
@@ -117,35 +119,16 @@ def _list(page: Page, current: list[FeeSchedule]) -> None:
 
 
 def _filtered(current: list[FeeSchedule]) -> list[FeeSchedule]:
-    fields = (
-        ("fees_marketplace", "Marketplace", "Todos", lambda f: f.marketplace),
-        ("fees_region", "Región", "Todas", lambda f: f.region),
-        ("fees_currency", "Moneda", "Todas", lambda f: f.currency),
-    )
-    active = sum(st.session_state.get(key, empty) != empty for key, empty in NO_FILTERS.items())
-    found, applied = current, []
-    # Con la clave fija, el panel de filtros no se cierra al cambiar el número del título.
-    with st.popover(
-        f"Filtros ({active})" if active else "Filtros",
-        icon=":material/filter_list:",
-        key="fee_filters",
-    ):
-        for key, title, placeholder, value in fields:
-            options = sorted({value(f) for f in current})
-            if chosen := st.multiselect(title, options, placeholder=placeholder, key=key):
-                found = [f for f in found if value(f) in chosen]
-                applied.append(f"{title}: {', '.join(chosen)}")
-        # Dentro del panel: con él cerrado, Streamlit no entera al navegador y el filtro vuelve.
-        st.button(
-            "Limpiar filtros",
-            icon=":material/filter_list_off:",
-            key="clear_fee_filters",
-            on_click=st.session_state.update,
-            args=(NO_FILTERS,),
-            disabled=not active,
+    with filter_panel("fee_filters", NO_FILTERS):
+        found, applied = list_filters(
+            current,
+            (
+                ("fees_marketplace", "Marketplace", "Todos", lambda f: f.marketplace),
+                ("fees_region", "Región", "Todas", lambda f: f.region),
+                ("fees_currency", "Moneda", "Todas", lambda f: f.currency),
+            ),
         )
-    if applied:
-        st.text(f"Filtros activos: {' · '.join(applied)}")
+    show_active_filters(applied)
     return found
 
 

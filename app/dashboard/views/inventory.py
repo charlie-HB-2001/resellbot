@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,10 +12,16 @@ import streamlit as st
 from app.application import inventory, products
 from app.application.inventory import CurrencySummary
 from app.dashboard.common import Page, draft_key, open_form
-from app.dashboard.formatting import label, local_time, money
+from app.dashboard.components import (
+    download_csv,
+    empty_state,
+    filter_panel,
+    product_button,
+    show_active_filters,
+)
+from app.dashboard.formatting import decimal_amount, iso_local, label, local_time, money
 from app.dashboard.views import operations
 from app.domain.models import SaleStatus
-from app.domain.money import Money
 from app.infrastructure.database.models import InventoryLot
 
 # Tramos solo para mirar: no aconsejan rebajar ni vender.
@@ -95,13 +99,10 @@ def render(page: Page) -> None:
         "Marca una fila para ver su detalle."
     )
     chosen = _table(page, found)
-    st.download_button(
+    download_csv(
         "Descargar estos lotes (CSV)",
-        _csv(page, found),
-        f"inventario_{'simulado' if simulation else 'real'}_{now:%Y-%m-%d}.csv",
-        "text/csv",
-        icon=":material/download:",
-        on_click="ignore",
+        f"inventario_{'simulado' if simulation else 'real'}",
+        _export(page, found),
     )
     if chosen:
         with st.container(border=True):
@@ -143,9 +144,7 @@ def _empty(page: Page) -> None:
         if st.button("Registrar compra", icon=":material/receipt_long:", key="stock_purchase"):
             open_form(page, "Operaciones", "purchase_expander")
     else:
-        st.info(f"{missing} Antes hace falta un producto con una variante.")
-        if st.button("Ir a Producto", key="stock_product"):
-            st.switch_page(page.pages["Producto"])
+        empty_state(page, f"{missing} Antes hace falta un producto con una variante.", "Producto")
 
 
 def _ages(stock: list[Stock]) -> None:
@@ -168,26 +167,11 @@ def _ages(stock: list[Stock]) -> None:
 
 
 def _toolbar(stock: list[Stock]) -> list[Stock]:
-    active = sum(st.session_state.get(key, empty) != empty for key, empty in NO_FILTERS.items())
     row = st.container(horizontal=True, vertical_alignment="bottom")
-    # Con la clave fija, el panel de filtros no se cierra al cambiar el número del título.
-    with row.popover(
-        f"Filtros ({active})" if active else "Filtros",
-        icon=":material/filter_list:",
-        key="lot_filters",
-    ):
+    with filter_panel("lot_filters", NO_FILTERS, row):
         found, applied = _filtered(stock)
-        # Dentro del panel: con él cerrado, Streamlit no entera al navegador y el filtro vuelve.
-        st.button(
-            "Limpiar filtros",
-            icon=":material/filter_list_off:",
-            key="clear_lot_filters",
-            on_click=lambda: st.session_state.update(NO_FILTERS),
-            disabled=not active,
-        )
     order = row.selectbox("Ordenar por", list(LotOrder), key="lot_order", width=250)
-    if applied:
-        st.text(f"Filtros activos: {' · '.join(applied)}")
+    show_active_filters(applied)
     return _sorted(found, order)
 
 
@@ -249,8 +233,8 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
                 "Disponibles": s.lot.quantity_available,
                 "Anunciadas": s.listed,
                 "Sin anunciar": s.unlisted,
-                "Coste por unidad": _number(s.lot.unit_cost_basis_minor, s.lot.currency),
-                "Coste del lote": _number(_cost([s], s.lot.currency), s.lot.currency),
+                "Coste por unidad": decimal_amount(s.lot.unit_cost_basis_minor, s.lot.currency),
+                "Coste del lote": decimal_amount(_cost([s], s.lot.currency), s.lot.currency),
                 "Moneda": s.lot.currency,
                 "Condición": label(s.lot.condition),
                 "Fecha de compra": local_time(s.lot.purchase.purchase_at, page.settings.timezone),
@@ -272,12 +256,8 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
     return found[rows[0]] if rows else None
 
 
-def _number(amount_minor: int, currency: str) -> float:
-    return float(Money(amount_minor, currency).to_decimal())
-
-
-def _csv(page: Page, found: list[Stock]) -> bytes:
-    rows = [
+def _export(page: Page, found: list[Stock]) -> list[dict[str, object]]:
+    return [
         {
             "lote": s.lot.id,
             "compra": s.lot.purchase_id,
@@ -288,24 +268,15 @@ def _csv(page: Page, found: list[Stock]) -> bytes:
             "condicion": label(s.lot.condition),
             "disponibles": s.lot.quantity_available,
             "anunciadas": s.listed,
-            "coste_por_unidad": Money(s.lot.unit_cost_basis_minor, s.lot.currency).to_decimal(),
-            "coste_del_lote": Money(_cost([s], s.lot.currency), s.lot.currency).to_decimal(),
+            "coste_por_unidad": decimal_amount(s.lot.unit_cost_basis_minor, s.lot.currency),
+            "coste_del_lote": decimal_amount(_cost([s], s.lot.currency), s.lot.currency),
             "moneda": s.lot.currency,
-            "fecha_de_compra": s.lot.purchase.purchase_at.astimezone(
-                page.settings.timezone
-            ).isoformat(timespec="minutes")
-            if s.lot.purchase.purchase_at
-            else "",
+            "fecha_de_compra": iso_local(s.lot.purchase.purchase_at, page.settings.timezone),
             "dias_en_stock": "" if s.days is None else s.days,
             "modo": "SIMULADA" if s.lot.purchase.is_simulated else "Real",
         }
         for s in found
     ]
-    text = io.StringIO()
-    writer = csv.DictWriter(text, list(rows[0]))
-    writer.writeheader()
-    writer.writerows(rows)
-    return text.getvalue().encode("utf-8-sig")  # con marca, para que Excel lea las tildes
 
 
 def _detail(page: Page, chosen: Stock) -> None:
@@ -345,10 +316,7 @@ def _detail(page: Page, chosen: Stock) -> None:
             hide_index=True,
         )
     actions = st.container(horizontal=True)
-    if actions.button("Ver ficha del producto", key="lot_product_sheet"):
-        st.switch_page(
-            page.pages["Producto"], query_params={"producto": str(lot.variant.product_id)}
-        )
+    product_button(page, lot.variant.product_id, "lot_product_sheet", actions)
     if actions.button("Registrar anuncio o venta", key="lot_sale"):
         st.session_state[operations.TABS] = operations.SALES
         st.session_state.pop(draft_key("sale"), None)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -13,12 +13,21 @@ from app.application import backtesting, decisions, opportunities, products
 from app.application.errors import ApplicationError
 from app.config import Settings
 from app.dashboard.common import Page, load_variants
+from app.dashboard.components import (
+    SERIES_COLORS,
+    chart_theme,
+    data_badge,
+    empty_state,
+    filter_panel,
+    list_filters,
+    show_active_filters,
+    state_column,
+)
 from app.dashboard.costs import cost_fields, target_fields
-from app.dashboard.formatting import label, local_time, local_to_utc, money
-from app.dashboard.views.product import COLORS
+from app.dashboard.formatting import decimal_amount, label, local_time, local_to_utc, money
 from app.domain.backtesting import MIN_MEASURED_DECISIONS, BacktestDecision
 from app.domain.models import HypotheticalDecision, Recommendation
-from app.domain.money import BASE_CURRENCY, Money
+from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
 
 RESULT = "bt_result"  # último informe calculado; se conserva al filtrar o cambiar de página
@@ -59,19 +68,6 @@ def render(page: Page) -> None:
         _decisions(page)
 
 
-def _data_badge(is_demo: bool) -> None:
-    if is_demo:
-        st.badge("DATOS FICTICIOS", icon=":material/science:", color="yellow")
-    else:
-        st.badge("Datos reales", icon=":material/database:", color="blue")
-
-
-def _state_column(name: str, colors: dict[str, str]) -> object:
-    return st.column_config.MultiselectColumn(
-        name, options=list(colors), color=list(colors.values())
-    )
-
-
 # --- Decisiones anotadas --------------------------------------------------------
 
 
@@ -81,9 +77,11 @@ def _decisions(page: Page) -> None:
     st.subheader("Tus decisiones simuladas")
     results = decisions.evaluate_decisions(page.session, now)
     if not results:
-        st.info(
+        empty_state(
+            page,
             "Aún no has anotado ninguna. En «Oportunidades», indica si comprarías o no y aquí "
-            f"verás, {days} días después, si acertaste."
+            f"verás, {days} días después, si acertaste.",
+            "Oportunidades",
         )
         return
     st.caption(
@@ -128,7 +126,7 @@ def _decision_summary(
     timezone = page.settings.timezone
     dates = [r.decision.decided_at.astimezone(timezone) for r in group]
     with st.container(border=True):
-        _data_badge(is_demo)
+        data_badge(is_demo)
         st.text(f"Decididas entre el {min(dates):%d/%m/%Y} y el {max(dates):%d/%m/%Y}")
         row = st.container(horizontal=True, gap="large")
         row.metric("Evaluadas", measured, width="content")
@@ -175,43 +173,24 @@ def _decision_table(page: Page, results: list[decisions.DecisionResult], now: da
         hide_index=True,
         column_config={
             "Producto": st.column_config.Column(width=190),
-            "Resultado": _state_column("Resultado", OUTCOMES),
+            "Resultado": state_column("Resultado", OUTCOMES),
             "Por qué no se puede comprobar": st.column_config.Column(width=250),
         },
     )
 
 
 def _filtered(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    fields: tuple[tuple[str, str, str, Callable[[dict], object]], ...] = (
-        ("bd_outcome", "Resultado", "Todos", lambda r: r["Resultado"][0]),
-        ("bd_choice", "Decisión", "Todas", lambda r: r["Decisión"]),
-        ("bd_product", "Producto", "Todos", lambda r: r["Producto"]),
-        ("bd_data", "Datos", "Todos", lambda r: r["Datos"]),
-    )
-    active = sum(st.session_state.get(key, empty) != empty for key, empty in NO_FILTERS.items())
-    found, applied = rows, []
-    # Con la clave fija, el panel de filtros no se cierra al cambiar el número del título.
-    with st.popover(
-        f"Filtros ({active})" if active else "Filtros",
-        icon=":material/filter_list:",
-        key="decision_filters",
-    ):
-        for key, title, placeholder, value in fields:
-            options = sorted({value(r) for r in rows})
-            if chosen := st.multiselect(title, options, placeholder=placeholder, key=key):
-                found = [r for r in found if value(r) in chosen]
-                applied.append(f"{title}: {', '.join(chosen)}")
-        # Dentro del panel: con él cerrado, Streamlit no entera al navegador y el filtro vuelve.
-        st.button(
-            "Limpiar filtros",
-            icon=":material/filter_list_off:",
-            key="clear_decision_filters",
-            on_click=st.session_state.update,
-            args=(NO_FILTERS,),
-            disabled=not active,
+    with filter_panel("decision_filters", NO_FILTERS):
+        found, applied = list_filters(
+            rows,
+            (
+                ("bd_outcome", "Resultado", "Todos", lambda r: r["Resultado"][0]),
+                ("bd_choice", "Decisión", "Todas", lambda r: r["Decisión"]),
+                ("bd_product", "Producto", "Todos", lambda r: r["Producto"]),
+                ("bd_data", "Datos", "Todos", lambda r: r["Datos"]),
+            ),
         )
-    if applied:
-        st.text(f"Filtros activos: {' · '.join(applied)}")
+    show_active_filters(applied)
     return found
 
 
@@ -224,7 +203,12 @@ def _backtest(page: Page) -> None:
     st.caption(backtesting.BACKTEST_WARNING)
     variants = load_variants(session)
     if not variants:
-        st.info("Primero crea un producto con una variante o importa datos en «Producto».")
+        empty_state(
+            page,
+            "Hacen falta un producto con una variante y sus ventas completadas, anteriores y "
+            "posteriores a cada fecha. Se añaden en «Producto».",
+            "Producto",
+        )
         return
     today = datetime.now(settings.timezone).date()
     with st.form("backtest"):
@@ -305,7 +289,7 @@ def _report(run: Run, settings: Settings) -> None:
     st.subheader("Informe")
     # Sin ningún precio no hay datos que llamar reales.
     if any(d.estimated_price_minor is not None or d.later_sales for d in made):
-        _data_badge(run.result.uses_demo_data)
+        data_badge(run.result.uses_demo_data)
     every = "día" if run.step_days == 1 else f"{run.step_days} días"
     st.text(
         f"{run.target}\n"
@@ -378,13 +362,13 @@ def _chart(measured: Sequence[BacktestDecision], settings: Settings) -> None:
     points = [
         {
             "Fecha": d.as_of.astimezone(settings.timezone).isoformat(),
-            "Precio": float(Money(price, BASE_CURRENCY).to_decimal()),
+            "Precio": float(decimal_amount(price, BASE_CURRENCY)),
             "Serie": name,
         }
         for d in measured
         for name, price in ((ESTIMATED, d.estimated_price_minor), (LATER, d.actual_price_minor))
     ]
-    sold, asked, _ = COLORS["dark" if st.context.theme.type == "dark" else "light"]
+    sold, asked, _ = SERIES_COLORS[chart_theme()]
     names = [ESTIMATED, LATER]
     chart = (
         alt.Chart(alt.Data(values=points))
@@ -461,7 +445,7 @@ def _report_table(
         rows,
         hide_index=True,
         column_config={
-            "Situación": _state_column("Situación", SITUATIONS),
+            "Situación": state_column("Situación", SITUATIONS),
             "Por qué no se compara": st.column_config.Column(width=250),
         },
     )

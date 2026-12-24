@@ -12,6 +12,7 @@ import streamlit as st
 from app.application import drops, products
 from app.application.alerts import is_web_url
 from app.dashboard.common import Page, form_expander, submit, texts
+from app.dashboard.components import empty_state, filter_panel, product_button, show_active_filters
 from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
 from app.domain.models import ReleaseStatus, SourceType
 from app.infrastructure.database.models import Drop
@@ -112,14 +113,7 @@ def _agenda(page: Page, everything: list[Drop]) -> None:
 
 def _filtered(everything: list[Drop], timezone: ZoneInfo) -> list[Drop]:
     catalog = {d.product_id: f"{d.product.brand} {d.product.name}" for d in everything}
-    active = sum(st.session_state.get(key, empty) != empty for key, empty in NO_FILTERS.items())
-    row = st.container(horizontal=True)
-    # Con la clave fija, el panel de filtros no se cierra al cambiar el número del título.
-    with row.popover(
-        f"Filtros ({active})" if active else "Filtros",
-        icon=":material/filter_list:",
-        key="drop_filters",
-    ):
+    with filter_panel("drop_filters", NO_FILTERS):
         brands = st.multiselect(
             "Marca",
             sorted({d.product.brand for d in everything}),
@@ -147,15 +141,6 @@ def _filtered(everything: list[Drop], timezone: ZoneInfo) -> list[Drop]:
             key="d_range",
             help="Elige el primer día y el último. Deja fuera los que no tienen fecha conocida.",
         )
-        # Dentro del panel: con él cerrado, Streamlit no entera al navegador y el filtro vuelve.
-        st.button(
-            "Limpiar filtros",
-            icon=":material/filter_list_off:",
-            key="clear_drop_filters",
-            on_click=st.session_state.update,
-            args=(NO_FILTERS,),
-            disabled=not active,
-        )
     lists = (
         ("Marca", brands),
         ("Producto", [catalog[i] for i in chosen]),
@@ -163,9 +148,7 @@ def _filtered(everything: list[Drop], timezone: ZoneInfo) -> list[Drop]:
         # Con un solo día elegido, el rango está a medias: cuenta desde ese día.
         ("Fechas", [" a ".join(f"{day:%d/%m/%Y}" for day in days)] if days else []),
     )
-    if active:
-        texts_shown = [f"{name}: {', '.join(values)}" for name, values in lists if values]
-        st.text(f"Filtros activos: {' · '.join(texts_shown)}")
+    show_active_filters([f"{name}: {', '.join(values)}" for name, values in lists if values])
 
     def matches(drop: Drop) -> bool:
         day = _local_day(drop, timezone)
@@ -203,10 +186,7 @@ def _card(page: Page, drop: Drop, today: date) -> None:
             if drop.notes:
                 st.text(drop.notes)
         with links:
-            if st.button("Abrir ficha", icon=":material/open_in_full:", key=f"sheet_{drop.id}"):
-                st.switch_page(
-                    page.pages["Producto"], query_params={"producto": str(drop.product_id)}
-                )
+            product_button(page, drop.product_id, f"sheet_{drop.id}")
             if is_web_url(drop.official_url):
                 st.link_button("Tienda oficial", drop.official_url, icon=":material/open_in_new:")
             elif drop.official_url:
@@ -226,8 +206,7 @@ def _countdown(day: date, today: date) -> str:
 
 
 def _source(drop: Drop) -> str:
-    demo = drop.source.source_type == SourceType.DEMO
-    return f"{drop.source.name} · {'DATOS FICTICIOS' if demo else label(drop.source.source_type)}"
+    return f"{drop.source.name} · {label(drop.source.source_type)}"
 
 
 def _plain(text: str) -> str:
@@ -248,7 +227,7 @@ def _past_table(page: Page, past: list[Drop]) -> None:
                 "Precio oficial": money(d.retail_price_minor, d.currency),
                 "Fuente": _source(d),
                 "Última verificación": local_time(d.last_verified_at, timezone),
-                "Tienda oficial": d.official_url if is_web_url(d.official_url) else None,
+                "Tienda oficial": d.official_url if is_web_url(d.official_url) else "",
             }
             for d in reversed(past)
         ],
@@ -280,8 +259,15 @@ def _forms(page: Page) -> None:
 
     catalog = {p.id: p for p in products.list_products(session)}
     sources = {s.id: s for s in drops.list_sources(session)}
-    if not catalog or not sources:
-        st.info("Para añadir un lanzamiento hacen falta un producto y una fuente.")
+    if not catalog:
+        empty_state(
+            page,
+            "Para añadir un lanzamiento hace falta antes un producto. Se crea en «Producto».",
+            "Producto",
+        )
+        return
+    if not sources:
+        st.info("Para añadir un lanzamiento hace falta su fuente. Guárdala aquí arriba.")
         return
     with form_expander("Añadir un lanzamiento", "drop_expander"), st.form("drop"):
         product_id = st.selectbox(

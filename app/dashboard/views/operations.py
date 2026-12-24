@@ -9,7 +9,8 @@ import streamlit as st
 from app.application import history, inventory, products, results
 from app.application.summary import pending_sales_profit
 from app.dashboard.common import Page, texts
-from app.dashboard.formatting import local_time, money
+from app.dashboard.components import download_csv, product_button, state_column
+from app.dashboard.formatting import decimal_amount, iso_local, local_time, money
 from app.dashboard.views.operation_forms import (
     FIELD_LABELS,
     can_move_purchase,
@@ -84,13 +85,6 @@ def render(page: Page) -> None:
 # --- Listas y detalle ---------------------------------------------------------
 
 
-def _status_column(colors: dict) -> object:
-    options = {status_text(status): color for status, color in colors.items()}
-    return st.column_config.MultiselectColumn(
-        "Estado", options=list(options), color=list(options.values())
-    )
-
-
 def _selected[T: (Purchase, Sale)](
     name: str, records: list[T], rows: list[dict[str, object]], colors: dict
 ) -> T | None:
@@ -104,7 +98,9 @@ def _selected[T: (Purchase, Sale)](
         selection_mode="single-row",
         column_config={
             "Producto": st.column_config.Column(width=190),
-            "Estado": _status_column(colors),
+            "Estado": state_column(
+                "Estado", {status_text(status): color for status, color in colors.items()}
+            ),
         },
     )
     marked = selection["selection"]["rows"]
@@ -135,9 +131,63 @@ def _purchases(page: Page, purchases: list[Purchase]) -> None:
         ],
         PURCHASE_COLORS,
     )
+    download_csv("Descargar las compras (CSV)", "compras", _export_purchases(page, purchases))
     if chosen:
         with st.container(border=True):
             _purchase_detail(page, chosen)
+
+
+def _export_purchases(page: Page, purchases: list[Purchase]) -> list[dict[str, object]]:
+    return [
+        {
+            "compra": p.id,
+            "marca": p.variant.product.brand,
+            "producto": p.variant.product.name,
+            "talla": p.variant.size,
+            "sku": p.variant.sku or "",
+            "unidades": p.quantity,
+            "precio_por_unidad": decimal_amount(p.unit_purchase_price_minor, p.currency),
+            "envio": decimal_amount(p.inbound_shipping_minor, p.currency),
+            "impuestos": decimal_amount(p.taxes_minor, p.currency),
+            "otros_costes": decimal_amount(p.other_costs_minor, p.currency),
+            "coste_total": decimal_amount(inventory.purchase_total_cost(p), p.currency),
+            "moneda": p.currency,
+            "estado": status_text(p.status),
+            "fecha": iso_local(p.purchase_at, page.settings.timezone),
+            "tienda": p.retailer or "",
+            "modo": "SIMULADA" if p.is_simulated else "Real",
+        }
+        for p in purchases
+    ]
+
+
+def _export_sales(page: Page, sales: list[Sale]) -> list[dict[str, object]]:
+    timezone = page.settings.timezone
+    return [
+        {
+            "venta": s.id,
+            "lote": s.inventory_lot_id,
+            "compra": s.inventory_lot.purchase_id,
+            "marca": s.inventory_lot.variant.product.brand,
+            "producto": s.inventory_lot.variant.product.name,
+            "talla": s.inventory_lot.variant.size,
+            "sku": s.inventory_lot.variant.sku or "",
+            "unidades": s.quantity,
+            "importe": decimal_amount(s.gross_sale_minor, s.currency),
+            "comision": decimal_amount(s.platform_fee_minor, s.currency),
+            "envio": decimal_amount(s.outbound_shipping_minor, s.currency),
+            "otros_costes": decimal_amount(s.other_costs_minor, s.currency),
+            "reembolso": decimal_amount(s.refund_minor, s.currency),
+            "beneficio_realizado": decimal_amount(inventory.sale_realized_profit(s), s.currency),
+            "moneda": s.currency,
+            "estado": status_text(s.status),
+            "fecha_de_venta": iso_local(s.sold_at, timezone),
+            "fecha_de_cobro": iso_local(s.settled_at, timezone),
+            "donde": s.marketplace or "",
+            "modo": "SIMULADA" if s.inventory_lot.purchase.is_simulated else "Real",
+        }
+        for s in sales
+    ]
 
 
 def _purchase_detail(page: Page, purchase: Purchase) -> None:
@@ -169,6 +219,7 @@ def _purchase_detail(page: Page, purchase: Purchase) -> None:
         )
     _history(page, RecordType.PURCHASE, purchase)
     actions = st.container(horizontal=True)
+    product_button(page, purchase.variant.product_id, "purchase_product_sheet", actions)
     if can_move_purchase(purchase):
         actions.button(
             "Cambiar su estado",
@@ -184,7 +235,7 @@ def _purchase_detail(page: Page, purchase: Purchase) -> None:
 def _sales(page: Page, sales: list[Sale], report: results.ResultsReport) -> None:
     st.subheader("Anuncios y ventas")
     if not sales:
-        st.info("No hay anuncios ni ventas.")
+        st.info("No hay anuncios ni ventas. Se registran aquí cuando tengas unidades en stock.")
         return
     waiting = [s for s in sales if _collection(s) == "Pendiente de cobro"]
     if waiting:
@@ -223,6 +274,7 @@ def _sales(page: Page, sales: list[Sale], report: results.ResultsReport) -> None
             }
         )
     chosen = _selected("sales", sales, rows, SALE_COLORS)
+    download_csv("Descargar estas ventas (CSV)", "ventas", _export_sales(page, sales))
     if chosen:
         with st.container(border=True):
             _sale_detail(page, chosen, report)
@@ -273,6 +325,7 @@ def _sale_detail(page: Page, sale: Sale, report: results.ResultsReport) -> None:
         )
     _history(page, RecordType.SALE, sale)
     actions = st.container(horizontal=True)
+    product_button(page, lot.variant.product_id, "sale_product_sheet", actions)
     if can_move_sale(sale):
         actions.button(
             "Actualizar esta venta",

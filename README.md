@@ -191,6 +191,12 @@ informe dice cuándo se ejecutó, qué periodo cubre y qué decisiones no se pue
 simulación, «Tus decisiones» cuenta aciertos y errores, con los datos reales y los ficticios por
 separado. Con menos de 30 casos avisa de que la muestra es pequeña.
 
+## Descargas CSV
+
+Se pueden descargar las oportunidades y los lotes filtrados, las compras, las ventas y los precios de
+una variante. Cada archivo lleva las filas que se ven, con moneda y fecha, e indica si son datos DEMO o
+simulados. No incluye referencias de pedido ni de venta.
+
 ## Fuentes y sistema
 
 Muestra si el worker está en marcha, si Telegram está probado o solo configurado, qué tareas y fuentes

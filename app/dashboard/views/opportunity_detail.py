@@ -12,9 +12,9 @@ import streamlit as st
 from app.application import decisions, opportunities
 from app.application.alerts import is_web_url
 from app.dashboard.common import Page, recommendation_text, submit
-from app.dashboard.formatting import label, local_time, money
+from app.dashboard.components import chart_theme, data_badge, product_button
+from app.dashboard.formatting import decimal_amount, label, local_time, money
 from app.domain.models import HypotheticalDecision, OpportunityStatus, Recommendation
-from app.domain.money import Money
 from app.domain.pricing import PriceBasis
 from app.domain.profitability import Scenario
 from app.domain.scoring import percent
@@ -83,7 +83,7 @@ def _heading(page: Page, opportunity: Opportunity, inputs: dict[str, Any]) -> No
     )
     row.badge(f"Estado: {label(opportunity.status)}", color="gray")
     if opportunity.uses_demo_data:
-        row.badge("DATOS FICTICIOS", icon=":material/science:", color="yellow")
+        data_badge(True, row)
     facts = {
         "Talla": variant.size,
         "SKU": variant.sku or "Desconocido",
@@ -92,6 +92,7 @@ def _heading(page: Page, opportunity: Opportunity, inputs: dict[str, Any]) -> No
         "Calculada": local_time(opportunity.calculated_at, page.settings.timezone),
     }
     st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
+    product_button(page, variant.product_id, "opportunity_product_sheet")
 
 
 def _figures(opportunity: Opportunity, analysis: dict[str, Any]) -> None:
@@ -136,11 +137,11 @@ def _figures(opportunity: Opportunity, analysis: dict[str, Any]) -> None:
 
 def _scenarios(scenarios: dict[str, Any], currency: str) -> None:
     st.markdown("**Beneficio estimado según el escenario**")
-    theme = CHART_COLORS["dark" if st.context.theme.type == "dark" else "light"]
+    theme = CHART_COLORS[chart_theme()]
     rows = [
         {
             "Escenario": text,
-            "Beneficio": float(Money(scenarios[name]["profit_minor"], currency).to_decimal()),
+            "Beneficio": float(decimal_amount(scenarios[name]["profit_minor"], currency)),
             "Texto": money(scenarios[name]["profit_minor"], currency),
         }
         for name, text in CHART_LABELS.items()
@@ -289,14 +290,13 @@ def _observations(page: Page, observations: list[dict[str, Any]]) -> None:
                 "Fuente": item["source"],
                 "Condición": label(item["condition"]),
                 "Región": item["region"] or "Desconocida",
-                "Enlace": reference if is_web_url(reference) else None,
+                "Enlace": reference if is_web_url(reference) else "",
             }
         )
     st.dataframe(
         rows,
         hide_index=True,
         column_config={"Enlace": st.column_config.LinkColumn()},
-        placeholder="Sin enlace",
     )
 
 
