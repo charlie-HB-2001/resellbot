@@ -17,14 +17,16 @@ vende. Usa el panel en tu equipo, no en Streamlit Community Cloud, que pierde lo
 1. Haz una copia: `python scripts/backup_db.py backup`.
 2. Pon `SIMULATION_MODE=false` en `.env` y reinicia. Lo simulado queda aparte.
 3. Calcula la oportunidad. Sigue solo si el resultado es «Revisar» y el escenario
-   **conservador** deja beneficio.
+   **conservador** deja beneficio. «Cuánto pagar como máximo por unidad» te da el tope: no lo
+   superes en la tienda.
 4. Comprueba en la tienda el precio final, la talla, el envío, los impuestos y las condiciones de
    devolución. Si algo cambia, vuelve a calcular.
 5. Compra **una unidad** por el canal normal de la tienda.
 6. Regístrala en «Operaciones > Compras». Si supera el capital disponible, se rechaza.
 7. Al recibirla, cambia su estado a «Recibida».
-8. Al vender, anota el importe y los costes finales. Márcala como cobrada cuando tengas el dinero.
-9. Mira «Operaciones > Estimado y real». Una sola venta no demuestra nada: sirve para encontrar
+8. Mira en «Inventario» el precio mínimo de venta antes de publicar el anuncio.
+9. Al vender, anota el importe y los costes finales. Márcala como cobrada cuando tengas el dinero.
+10. Mira «Operaciones > Estimado y real» y «Por meses». Una sola venta no demuestra nada: sirve para encontrar
    costes que faltaban.
 
 ## Cuándo parar

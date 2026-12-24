@@ -10,7 +10,7 @@ prueba que lo demuestra. Para repetirla: `pytest`, `ruff check .` y `ruff format
 | 0. Preparación | Completa | `pyproject.toml`, `.env.example`, README |
 | 1. Dominio y persistencia | Completa | `app/domain`, `app/infrastructure/database`, `migrations/` |
 | 2. Motor financiero | Completa | [OPORTUNIDADES.md](OPORTUNIDADES.md) |
-| 3. Importación y conectores | Completa, sin fuentes reales | [FUENTES.md](FUENTES.md) |
+| 3. Importación y conectores | Completa; StockX, apagado y sin probar con una cuenta real | [FUENTES.md](FUENTES.md), [STOCKX.md](STOCKX.md) |
 | 4. Aplicación y API | Completa | `app/application`, `app/api` |
 | 5. Scheduler y Telegram | Completa, sin probar con un bot real | [AUTOMATIZACION.md](AUTOMATIZACION.md) |
 | 6. Dashboard | Completa | `app/dashboard` |
@@ -47,8 +47,7 @@ prueba que lo demuestra. Para repetirla: `pytest`, `ruff check .` y `ruff format
 
 ## Rediseño del panel (documento 07)
 
-Cambió la presentación. Las fórmulas, la base de datos, la API y los conectores son los mismos. En
-`app/application` solo se añadieron consultas, filtros y orden para las páginas nuevas.
+Ese rediseño solo cambió la presentación: no tocó las fórmulas, la base de datos ni la API.
 
 | Criterio | Prueba |
 |----------|--------|
@@ -57,7 +56,24 @@ Cambió la presentación. Las fórmulas, la base de datos, la API y los conector
 | La app publicada no invita a guardar datos reales | `test_published_app_never_invites_real_data` |
 | Tamaños, modo oscuro y accesibilidad | Manual: en el navegador, con axe (WCAG A y AA) |
 
-Riesgos y límites que siguen abiertos:
+## Mejoras posteriores
+
+| Función | Prueba |
+|---------|--------|
+| Cuánto pagar como máximo y a cuánto vender como mínimo | `test_profitability` |
+| Comparar marketplaces con tus tarifas | `test_marketplaces_are_compared_with_the_same_sale_price` |
+| Resultados por meses, en hora local | `test_monthly_results_use_the_local_month_and_show_empty_ones` |
+| Descartar un precio mal anotado sin borrarlo | `test_a_discarded_price_stays_but_does_not_count` |
+| Volver a mirar lo que el motor descartó | `test_what_the_engine_discarded_comes_back_when_prices_rise` |
+| Corregir productos y variantes | `test_product_and_variant_are_corrected` |
+| CSV guardado por Excel en español | `test_file_saved_by_spanish_excel_is_accepted` |
+| Stock y dinero cuadran tras operaciones al azar | `test_random_operations_always_balance` |
+| Copia diaria verificada | `test_daily_backup_keeps_the_newest_and_leaves_out_unarchivable_prices` |
+| El panel sigue abriendo tras actualizar el código | `test_code_reload` |
+
+GitHub ejecuta todas las pruebas en cada cambio, con Python 3.12, 3.13 y 3.14.
+
+## Riesgos y límites que siguen abiertos
 
 - En móvil el menú no se cierra al elegir página y las tablas anchas se desplazan de lado.
 - Algunos textos propios de Streamlit salen en inglés.
@@ -69,4 +85,6 @@ Riesgos y límites que siguen abiertos:
 
 - Que las estimaciones acierten: hacen falta ventas reales importadas y tiempo.
 - Que Telegram funcione con tu bot: se prueba con respuestas simuladas.
-- Que haya fuentes con permiso: hoy no hay ninguna conectada.
+- Que StockX funcione con tu cuenta: se prueba con respuestas simuladas y está apagado hasta que
+  pongas tus credenciales.
+- Que los CSV se vean bien en tu Excel: se comprueba el formato, no el programa.
