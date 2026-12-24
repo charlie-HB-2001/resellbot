@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 import streamlit as st
 
 from app.application import alerts, opportunities, products
+from app.application.market_data import data_status
 from app.application.opportunities import OpportunityFilter, OpportunityOrder
 from app.application.tasks import alert_policy
 from app.config import Settings
@@ -66,6 +67,8 @@ def render(page: Page) -> None:
     everything = opportunities.list_opportunities(page.session, include_closed=True)
     if everything:
         _list(page, everything, now)
+    elif data_status(page.session).origins:
+        st.info("Ya tienes precios guardados. Calcula aquí debajo tu primera oportunidad.")
     else:
         empty_state(
             page,

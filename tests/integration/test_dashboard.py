@@ -272,6 +272,8 @@ def test_several_prices_are_pasted_at_once(panel: AppTest, session: Session) -> 
     _click(panel, "Guardar precios")
     assert ": 2." in panel.success[0].value
     assert session.scalar(select(func.count()).select_from(MarketObservation)) == 2
+    _go(panel, "Oportunidades")
+    assert "Ya tienes precios guardados" in _texts(panel)
 
 
 def test_calculator_compares_fees_and_saves_nothing(panel: AppTest, session: Session) -> None:
