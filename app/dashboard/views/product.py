@@ -181,7 +181,7 @@ def _heading(page: Page, product: Product, linked_drops: list[Drop]) -> None:
         "SKU": ", ".join(skus) or "sin indicar",
         "Variantes": str(len(product.variants)),
         "Próximo lanzamiento": (
-            f"{local_time(coming[0].release_at, page.settings.timezone)} "
+            f"{drops.release_text(coming[0], page.settings.timezone)} "
             f"({label(coming[0].release_status).lower()})"
             if coming
             else "ninguno con fecha"
@@ -239,7 +239,7 @@ def _drops_table(page: Page, linked_drops: list[Drop]) -> None:
     st.dataframe(
         [
             {
-                "Fecha": local_time(d.release_at, page.settings.timezone),
+                "Fecha": drops.release_text(d, page.settings.timezone),
                 "Estado": label(d.release_status),
                 "Precio oficial": money(d.retail_price_minor, d.currency),
                 "Fuente": d.source.name,

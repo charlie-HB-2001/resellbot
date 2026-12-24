@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -13,9 +15,17 @@ from app.application import drops, products
 from app.application.alerts import is_web_url
 from app.dashboard.common import Page, form_expander, submit, texts
 from app.dashboard.components import empty_state, filter_panel, product_button, show_active_filters
-from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
+from app.dashboard.formatting import (
+    amount,
+    decimal_amount,
+    label,
+    local_time,
+    local_to_utc,
+    money,
+)
 from app.domain.models import ReleaseStatus, SourceType
-from app.infrastructure.database.models import Drop
+from app.domain.money import BASE_CURRENCY
+from app.infrastructure.database.models import Drop, Source
 
 
 class Group(StrEnum):
@@ -186,6 +196,8 @@ def _card(page: Page, drop: Drop, today: date) -> None:
             if drop.notes:
                 st.text(drop.notes)
         with links:
+            if st.button("Editar", icon=":material/edit:", key=f"edit_{drop.id}"):
+                _edit(page, drop.id)
             product_button(page, drop.product_id, f"sheet_{drop.id}")
             if is_web_url(drop.official_url):
                 st.link_button("Tienda oficial", drop.official_url, icon=":material/open_in_new:")
@@ -197,7 +209,7 @@ def _when(drop: Drop, timezone: ZoneInfo) -> str:
     if drop.release_at is None:
         return "Fecha desconocida"
     weekday = WEEKDAYS[drop.release_at.astimezone(timezone).weekday()]
-    return f"{weekday.capitalize()}, {local_time(drop.release_at, timezone)}"
+    return f"{weekday.capitalize()}, {drops.release_text(drop, timezone)}"
 
 
 def _countdown(day: date, today: date) -> str:
@@ -218,29 +230,40 @@ def _past_table(page: Page, past: list[Drop]) -> None:
     timezone = page.settings.timezone
     if any(d.release_status not in (ReleaseStatus.RELEASED, ReleaseStatus.CANCELLED) for d in past):
         st.caption("Que haya pasado la fecha no confirma que el producto saliera a la venta.")
-    st.dataframe(
+    st.caption("Marca una fila para editarla.")
+    rows = list(reversed(past))
+    event = st.dataframe(
         [
             {
                 "Producto": f"{d.product.brand} {d.product.name}",
-                "Fecha": local_time(d.release_at, timezone),
+                "Fecha": drops.release_text(d, timezone),
                 "Estado": label(d.release_status),
                 "Precio oficial": money(d.retail_price_minor, d.currency),
                 "Fuente": _source(d),
                 "Última verificación": local_time(d.last_verified_at, timezone),
                 "Tienda oficial": d.official_url if is_web_url(d.official_url) else "",
             }
-            for d in reversed(past)
+            for d in rows
         ],
         hide_index=True,
         column_config={"Tienda oficial": st.column_config.LinkColumn()},
+        on_select="rerun",
+        selection_mode="single-row",
+        key="past_drops_table",
     )
+    chosen = event.selection.rows
+    if chosen and chosen[0] < len(rows):
+        drop = rows[chosen[0]]
+        name = f"{drop.product.brand} {drop.product.name}"
+        if st.button(f"Editar {_plain(name)}", icon=":material/edit:", key="edit_past"):
+            _edit(page, drop.id)
 
 
 # --- Altas --------------------------------------------------------------------
 
 
 def _forms(page: Page) -> None:
-    session, settings = page.session, page.settings
+    session = page.session
     with form_expander("Añadir una fuente", "source_expander"), st.form("source"):
         name = st.text_input("Nombre", key="source_name")
         kind = st.selectbox(
@@ -276,40 +299,104 @@ def _forms(page: Page) -> None:
             format_func=texts(catalog, lambda i: f"{catalog[i].brand} {catalog[i].name}"),
             key="drop_product",
         )
-        source_id = st.selectbox(
-            "Fuente",
-            list(sources),
-            format_func=texts(sources, lambda i: sources[i].name),
-            key="drop_source",
-        )
-        status = st.selectbox("Estado", list(ReleaseStatus), format_func=label, key="drop_status")
-        day = st.date_input(
-            "Fecha (vacía si no se conoce)", value=None, format="DD/MM/YYYY", key="drop_day"
-        )
-        hour = st.time_input(
-            f"Hora ({settings.app_timezone})",
-            value=None,
-            key="drop_hour",
-            help="Si no la conoces, déjala vacía: se guarda y se muestra como 00:00.",
-        )
-        price = st.text_input("Precio oficial en EUR (vacío si no se conoce)", key="drop_price")
-        url = st.text_input("Enlace oficial", key="drop_url")
-        verified = st.checkbox("Acabo de comprobarlo en la fuente", key="drop_verified")
+        read = _drop_fields(page, sources, "drop")
         if st.form_submit_button("Guardar lanzamiento"):
 
             def save_drop() -> str:
-                if hour and not day:
-                    raise ValueError("Has puesto una hora sin fecha: indica también el día.")
-                drops.create_drop(
-                    session,
-                    product_id=product_id,
-                    source_id=source_id,
-                    release_status=status,
-                    release_at=local_to_utc(day, hour, settings.timezone),
-                    retail_price_minor=amount(price, "Precio oficial") if price.strip() else None,
-                    official_url=url.strip() or None,
-                    last_verified_at=datetime.now(UTC) if verified else None,
-                )
+                drops.create_drop(session, product_id=product_id, **read())
                 return "Lanzamiento guardado."
 
             submit(session, save_drop)
+
+
+def _drop_fields(
+    page: Page, sources: dict[int, Source], prefix: str, drop: Drop | None = None
+) -> Callable[[], dict[str, Any]]:
+    """Campos de un lanzamiento, con los valores de ``drop`` si se está editando.
+
+    Devuelve la función que los lee y los valida.
+    """
+    timezone = page.settings.timezone
+    known = drop is not None and drop.release_at is not None
+    local = drop.release_at.astimezone(timezone) if known else None
+    currency = drop.currency if drop else BASE_CURRENCY
+    price_minor = drop.retail_price_minor if drop else None
+    statuses = list(ReleaseStatus)
+    if known:
+        # Con ``value``, Streamlit no dejaría vaciar la fecha ni la hora.
+        st.session_state.setdefault(f"{prefix}_day", local.date())
+        st.session_state.setdefault(
+            f"{prefix}_hour", local.time() if drop.release_time_known else None
+        )
+    source_id = st.selectbox(
+        "Fuente",
+        list(sources),
+        index=list(sources).index(drop.source_id) if drop else 0,
+        format_func=texts(sources, lambda i: sources[i].name),
+        key=f"{prefix}_source",
+    )
+    status = st.selectbox(
+        "Estado",
+        statuses,
+        index=statuses.index(drop.release_status) if drop else 0,
+        format_func=label,
+        key=f"{prefix}_status",
+    )
+    day = st.date_input(
+        "Fecha (vacía si no se conoce)",
+        value=None,
+        format="DD/MM/YYYY",
+        key=f"{prefix}_day",
+    )
+    hour = st.time_input(
+        f"Hora ({page.settings.app_timezone}), vacía si no se conoce",
+        value=None,
+        key=f"{prefix}_hour",
+    )
+    price = st.text_input(
+        f"Precio oficial en {currency} (vacío si no se conoce)",
+        value="" if price_minor is None else str(decimal_amount(price_minor, currency)),
+        key=f"{prefix}_price",
+    )
+    url = st.text_input(
+        "Enlace oficial", value=(drop.official_url or "") if drop else "", key=f"{prefix}_url"
+    )
+    notes = st.text_area("Notas", value=(drop.notes or "") if drop else "", key=f"{prefix}_notes")
+    verified = st.checkbox("Acabo de comprobarlo en la fuente", key=f"{prefix}_verified")
+
+    def read() -> dict[str, Any]:
+        if hour and not day:
+            raise ValueError("Has puesto una hora sin fecha: indica también el día.")
+        values = {
+            "source_id": source_id,
+            "release_status": status,
+            "release_at": local_to_utc(day, hour, timezone),
+            "release_time_known": hour is not None,
+            "retail_price_minor": (
+                amount(price, "Precio oficial", currency) if price.strip() else None
+            ),
+            "official_url": url.strip() or None,
+            "notes": notes.strip() or None,
+        }
+        # Sin marcar la casilla se conserva la última verificación.
+        return values | ({"last_verified_at": datetime.now(UTC)} if verified else {})
+
+    return read
+
+
+@st.dialog("Editar lanzamiento")
+def _edit(page: Page, drop_id: int) -> None:
+    # Se ejecuta aparte de la página, cuando su sesión ya está cerrada.
+    with page.sessions() as session:
+        drop = drops.get_drop(session, drop_id)
+        st.text(f"{drop.product.brand} {drop.product.name}")
+        with st.form(f"edit_drop_{drop_id}", border=False):
+            sources = {s.id: s for s in drops.list_sources(session)}
+            read = _drop_fields(page, sources, f"edit_drop_{drop_id}", drop)
+            if st.form_submit_button("Guardar cambios", type="primary"):
+
+                def save() -> str:
+                    drops.update_drop(session, drop_id, read())
+                    return "Lanzamiento actualizado."
+
+                submit(session, save)

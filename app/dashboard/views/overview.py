@@ -225,7 +225,7 @@ def _confirmed_drops(page: Page) -> None:
             [
                 {
                     "Producto": f"{d.product.brand} {d.product.name}",
-                    "Fecha": local_time(d.release_at, page.settings.timezone),
+                    "Fecha": drops.release_text(d, page.settings.timezone),
                     "Precio oficial": money(d.retail_price_minor, d.currency),
                 }
                 for d in found[:MAX_ROWS]

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.application import flags
 from app.application.alerts import ALERT_WARNING
 from app.application.capital import capital_status
+from app.application.drops import release_text
 from app.application.inventory import inventory_summary, list_lots
 from app.application.notifications import tag_simulation
 from app.application.opportunities import RECOMMENDATION_LABELS, list_opportunities
@@ -106,7 +107,7 @@ def _drops(session: Session, settings: Settings, now: datetime) -> str:
         return "No hay lanzamientos próximos con fecha."
     lines = ["Lanzamientos próximos:"]
     for drop in found[:MAX_ITEMS]:
-        when = f"{drop.release_at.astimezone(settings.timezone):%d/%m/%Y %H:%M}"
+        when = release_text(drop, settings.timezone)
         status = RELEASE_LABELS[ReleaseStatus(drop.release_status)]
         price = _money(drop.retail_price_minor, drop.currency)
         lines.append(
