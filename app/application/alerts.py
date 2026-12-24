@@ -85,6 +85,7 @@ def _retail_price(session: Session, variant: Variant) -> str:
         .where(
             MarketObservation.variant_id == variant.id,
             MarketObservation.observation_type == ObservationType.OFFICIAL_RETAIL.value,
+            MarketObservation.discard_reason.is_(None),
         )
         .order_by(MarketObservation.observed_at.desc())
         .limit(1)

@@ -5,18 +5,22 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.application.errors import RuleViolation
 from app.application.market_data import (
+    MAX_REASON,
     DataOrigin,
     DataStatus,
     ImportRowRejected,
     PriceAges,
     data_status,
+    discard_observation,
     import_observations,
     latest_observation,
     observation_history,
     price_ages,
     record_observation,
 )
+from app.application.opportunities import load_price_points
 from app.domain.models import Condition, ObservationInput, ObservationType
 from app.infrastructure.connectors.manual_csv import parse_observations_csv
 from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
@@ -163,3 +167,36 @@ def test_price_ages_count_demo_prices_apart(session: Session) -> None:
         )
     session.commit()
     assert price_ages(session, since) == PriceAges(recent=2, older=1, demo=2)
+
+
+def test_a_discarded_price_stays_but_does_not_count(session: Session) -> None:
+    wrong = record_observation(session, _obs(price_minor=150))
+    right = record_observation(session, _obs(observed_at=datetime(2026, 10, 1, tzinfo=UTC)))
+    since = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def used() -> list[int]:
+        points, _ = load_price_points(session, wrong.variant_id, since, NOW)
+        return sorted(p.price_minor for p in points)
+
+    discard_observation(session, wrong.id, " Faltaban  dos ceros ")
+    assert wrong.discard_reason == "Faltaban dos ceros"
+    assert used() == [15000]
+    kind = ObservationType.ACTIVE_LISTING
+    assert latest_observation(session, wrong.variant_id, kind) is right
+    assert observation_history(session, wrong.variant_id, kind) == [right]
+    assert price_ages(session, since) == PriceAges(recent=1, older=0, demo=0)
+    # Volver a importar el mismo archivo no lo cuela otra vez.
+    with pytest.raises(ImportRowRejected, match="descartada"):
+        record_observation(session, _obs(price_minor=150))
+
+    discard_observation(session, wrong.id, None)
+    assert used() == [150, 15000]
+    assert session.scalar(select(func.count(MarketObservation.id))) == 2
+
+
+@pytest.mark.parametrize("reason", ["  ", "x" * (MAX_REASON + 1)])
+def test_discarding_needs_a_reason_that_fits(session: Session, reason: str) -> None:
+    wrong = record_observation(session, _obs())
+    with pytest.raises(RuleViolation):
+        discard_observation(session, wrong.id, reason)
+    assert wrong.discard_reason is None

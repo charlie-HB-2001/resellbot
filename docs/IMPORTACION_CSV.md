@@ -46,7 +46,7 @@ Las observaciones importadas a mano se guardan como **no verificadas**.
   observación y condición.
 - Una fila es **duplicada** si ya existe una observación con la misma variante,
   fuente, fecha, tipo, condición, precio, moneda, región y referencia. Reimportar el
-  mismo archivo no crea duplicados.
+  mismo archivo no crea duplicados. Tampoco recupera un precio que hayas descartado en el panel.
 - Al terminar se imprime un informe con las filas importadas y cada fila
   rechazada con su número de línea y motivo. Si hay rechazos, el código de
   salida es 2. Ningún error se descarta en silencio.

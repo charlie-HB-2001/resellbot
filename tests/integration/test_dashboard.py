@@ -1955,6 +1955,55 @@ def test_opportunities_export_follows_the_filters_and_marks_demo(
     )
 
 
+def test_a_wrong_price_is_discarded_and_recovered(panel: AppTest, session: Session) -> None:
+    variant = _sales_history(session, 3)
+    for days in (3, 4):
+        _add_price(
+            session,
+            variant,
+            20000,
+            observed_at=datetime.now(UTC) - timedelta(days=days),
+            observation_type=ObservationType.COMPLETED_SALE,
+        )
+    wrong = market_data.add_manual_observation(
+        session,
+        variant_id=variant.id,
+        source="Fuente",
+        observed_at=datetime.now(UTC) - timedelta(minutes=5),
+        price_minor=99900,
+        observation_type=ObservationType.COMPLETED_SALE,
+        condition=Condition.NEW,
+    )
+    opportunities.calculate_opportunity(
+        session, variant.id, AcquisitionCosts(12000), SellingCosts(1000, 700)
+    )
+    session.commit()
+
+    def estimate() -> int:
+        session.expire_all()
+        (found,) = opportunities.list_opportunities(session)
+        return found.estimated_sale_price_minor
+
+    before = estimate()
+    panel.run()
+    _go(panel, "Producto")
+    # El precio más reciente es la primera fila.
+    key = next(k for t in panel.dataframe if (k := t.key) and k.startswith("observation_"))
+    _open_row(panel, key)
+    next(b for b in panel.button if b.label == "Descartar este precio").click().run()
+    assert "El motivo" in panel.error[0].value
+    panel.text_input(key=f"discard_reason_{wrong.id}").input("Lleva un cero de más")
+    _click(panel, "Descartar este precio")
+    assert (before, estimate()) == (20000, 19000)
+    session.refresh(wrong)
+    assert wrong.discard_reason == "Lleva un cero de más"
+    states = next(t.value["Estado"] for t in panel.dataframe if "Enlace original" in t.value)
+    assert list(states).count("Descartado") == 1
+    _click(panel, "Recuperar este precio")
+    session.refresh(wrong)
+    assert wrong.discard_reason is None and estimate() == before
+
+
 def test_months_are_listed_and_exported(
     panel: AppTest,
     session: Session,

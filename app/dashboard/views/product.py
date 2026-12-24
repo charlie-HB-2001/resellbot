@@ -6,6 +6,7 @@ import csv
 import io
 import logging
 from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
 
 import altair as alt
@@ -13,12 +14,14 @@ import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.application import connectors, drops, products
+from app.application import connectors, drops, opportunities, products
 from app.application.alerts import is_web_url
 from app.application.errors import PERSISTENCE_MESSAGE
 from app.application.market_data import (
+    MAX_REASON,
     ImportReport,
     add_manual_observation,
+    discard_observation,
     import_observations,
     list_observations,
 )
@@ -30,6 +33,7 @@ from app.dashboard.components import (
     chart_theme,
     download_csv,
     empty_state,
+    select_row,
     show_chart,
 )
 from app.dashboard.formatting import (
@@ -91,7 +95,8 @@ def render(page: Page) -> None:
     with right:
         variant = _choose_variant(product.variants, product.id)
     linked_drops = [d for d in drops.list_drops(page.session) if d.product_id == product.id]
-    observations = list_observations(page.session, variant.id) if variant else []
+    recorded = list_observations(page.session, variant.id) if variant else []
+    observations = _in_use(recorded)
     _heading(page, product, linked_drops)
     summary, prices, releases, data, add = st.tabs(
         ["Resumen", "Precios", "Lanzamientos", "Datos", ADD_DATA], key=TABS, on_change="rerun"
@@ -104,10 +109,14 @@ def render(page: Page) -> None:
     with releases:
         _drops_table(page, linked_drops)
     with data:
-        if _has_prices(variant, observations):
-            _observations(page, variant, observations)
+        if _has_prices(variant, recorded):
+            _observations(page, variant, recorded)
     with add:
         _data_entry(page, product, variant)
+
+
+def _in_use(observations: Iterable[MarketObservation]) -> list[MarketObservation]:
+    return [o for o in observations if o.discard_reason is None]
 
 
 def _choose_product(catalog: list[Product]) -> Product:
@@ -204,7 +213,7 @@ def _summary(page: Page, product: Product) -> None:
     if not product.variants:
         st.info(f"Este producto no tiene variantes. Añade la primera en «{ADD_DATA}».")
         return
-    observations = [o for v in product.variants for o in v.observations]
+    observations = [o for v in product.variants for o in _in_use(v.observations)]
     sales = [o for o in observations if o.observation_type == ObservationType.COMPLETED_SALE]
     row = st.container(horizontal=True, gap="medium")
     row.metric("Precios guardados", len(observations), width="content")
@@ -218,8 +227,8 @@ def _summary(page: Page, product: Product) -> None:
                 "SKU": v.sku or "—",
                 "Color": v.colorway or "Desconocido",
                 "Región": v.region or "Desconocida",
-                "Precios": len(v.observations),
-                "Precio más reciente": _last_date(page, v.observations),
+                "Precios": len(_in_use(v.observations)),
+                "Precio más reciente": _last_date(page, _in_use(v.observations)),
             }
             for v in product.variants
         ],
@@ -320,7 +329,7 @@ def _prices(page: Page, variant: Variant, observations: list[MarketObservation])
 def _observations(page: Page, variant: Variant, observations: list[MarketObservation]) -> None:
     st.markdown(f"**De dónde salen los precios de {_variant_text(variant)}**")
     by_source: dict[str, list[MarketObservation]] = {}
-    for o in observations:
+    for o in _in_use(observations):
         by_source.setdefault(o.source.name, []).append(o)
     st.dataframe(
         [
@@ -335,12 +344,16 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
         hide_index=True,
     )
     st.markdown("**Observaciones**")
-    st.dataframe(
+    st.caption("Marca una fila para descartar un precio mal anotado, o para recuperarlo.")
+    chosen = select_row(
+        "observation",
+        [o.id for o in observations],
         [
             {
                 "Fecha": local_time(o.observed_at, page.settings.timezone),
                 "Tipo": label(o.observation_type),
                 "Precio": money(o.price_minor, o.currency),
+                "Estado": "En uso" if o.discard_reason is None else "Descartado",
                 "Condición": label(o.condition),
                 "Región": o.region or "Desconocida",
                 "Fuente": o.source.name,
@@ -351,9 +364,13 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
             }
             for o in observations
         ],
-        hide_index=True,
-        column_config={"Enlace original": st.column_config.LinkColumn()},
+        column_config={
+            "Estado": st.column_config.Column(width=100),
+            "Enlace original": st.column_config.LinkColumn(),
+        },
     )
+    if chosen is not None:
+        _discard_form(page, next(o for o in observations if o.id == chosen))
     download_csv(
         "Descargar estas observaciones (CSV)",
         f"precios_variante_{variant.id}",
@@ -373,10 +390,45 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
                 "origen": label(o.source.source_type),
                 "verificado": "Sí" if o.is_verified else "No",
                 "referencia": o.source_reference or "",
+                "descartado_por": o.discard_reason or "",
             }
             for o in observations
         ],
     )
+
+
+def _discard_form(page: Page, observation: MarketObservation) -> None:
+    session, discarded = page.session, observation.discard_reason is not None
+    price = money(observation.price_minor, observation.currency)
+    with st.container(border=True), st.form(f"discard_{observation.id}", border=False):
+        st.markdown(
+            f"**{price}, {label(observation.observation_type).lower()} del "
+            f"{local_time(observation.observed_at, page.settings.timezone)}**"
+        )
+        if discarded:
+            st.text(f"Descartado: {observation.discard_reason}")
+            st.caption("Al recuperarlo vuelve a contar en las estimaciones.")
+            reason, button = None, "Recuperar este precio"
+        else:
+            st.caption(
+                "Dejará de contar en las estimaciones. No se borra: seguirá en esta lista y podrás "
+                "recuperarlo."
+            )
+            reason = st.text_input(
+                "Motivo", max_chars=MAX_REASON, key=f"discard_reason_{observation.id}"
+            )
+            button = "Descartar este precio"
+        if st.form_submit_button(button):
+
+            def save() -> str:
+                discard_observation(session, observation.id, reason)
+                changed = opportunities.recalculate_variant(
+                    session, observation.variant_id, page.settings.analysis
+                )
+                done = "recuperado" if discarded else "descartado"
+                return f"Precio de {price} {done}. Oportunidades abiertas recalculadas: {changed}."
+
+            submit(session, save)
 
 
 def _price_chart(page: Page, observations: list[MarketObservation], currency: str) -> None:
