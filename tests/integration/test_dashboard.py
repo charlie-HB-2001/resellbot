@@ -296,11 +296,26 @@ def test_tasks_can_be_run_and_paused(panel: AppTest, session: Session) -> None:
     assert _metrics(panel)["Tareas no críticas"] == "En pausa"
     assert panel.button(key="run_task").disabled
     situations = _task_table(panel)["Situación"]
-    # Con el worker detenido, la crítica no está en pausa, pero tampoco aparece como activa.
+    # Con el worker detenido, las críticas no están en pausa, pero tampoco aparecen como activas.
     assert situations.pop("Pedidos sin actualizar") == ["Solo a mano"]
+    assert situations.pop("Copia de seguridad") == ["Solo a mano"]
     assert set(map(tuple, situations.values())) == {("En pausa",)}
     _click(panel, "Reanudar las tareas no críticas")
     assert not panel.button(key="run_task").disabled
+
+
+def test_backups_are_listed_and_can_be_downloaded(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Fuentes y sistema")
+    assert "Todavía no hay ninguna copia automática." in [i.value for i in panel.info]
+    panel.selectbox(key="task").select("Copia de seguridad").run()
+    if confirm := [c for c in panel.checkbox if "onfirm" in c.label or "task" in (c.key or "")]:
+        confirm[0].check().run()
+    _click(panel, "Ejecutar ahora")
+    assert "Copia verificada" in panel.success[0].value
+    (table,) = (t.value for t in panel.dataframe if "Copia" in t.value)
+    assert len(table) == 1
+    assert [b.proto.label for b in panel.get("download_button")] == ["Descargar la última copia"]
 
 
 def _task_table(panel: AppTest) -> dict[str, dict[str, object]]:

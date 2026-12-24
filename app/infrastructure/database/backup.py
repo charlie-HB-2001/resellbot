@@ -7,6 +7,7 @@ esté abierta por otro proceso (a diferencia de copiar el archivo a mano).
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -70,6 +71,53 @@ def backup_database(db_path: Path, backup_dir: Path, now: datetime | None = None
     _copy(db_path, target)
     _check_integrity(target)
     return target
+
+
+def daily_folder(db_path: Path) -> Path:
+    """Carpeta de las copias automáticas. Solo contiene copias que se pueden borrar al caducar."""
+    return db_path.parent / "backups" / "diarias"
+
+
+def daily_backup(
+    db_path: Path,
+    *,
+    keep: int,
+    unarchivable_sources: Sequence[str] = (),
+    now: datetime | None = None,
+) -> Path:
+    """Crea la copia automática y borra las que pasan de ``keep``, de la más antigua a la más nueva.
+
+    La copia no lleva los precios de ``unarchivable_sources``: sus condiciones prohíben
+    conservarlos y una copia los guardaría durante semanas.
+    """
+    folder = daily_folder(db_path)
+    created = backup_database(db_path, folder, now)
+    if unarchivable_sources:
+        _remove_prices(created, unarchivable_sources)
+        _check_integrity(created)
+    for old in list_daily_backups(db_path)[keep:]:
+        old.unlink(missing_ok=True)
+    return created
+
+
+def list_daily_backups(db_path: Path) -> list[Path]:
+    """Copias automáticas, de la más nueva a la más antigua. El nombre lleva la fecha."""
+    return sorted(daily_folder(db_path).glob(f"{db_path.stem}-*.db"), reverse=True)
+
+
+def _remove_prices(path: Path, sources: Sequence[str]) -> None:
+    marks = ", ".join("?" * len(sources))
+    conn = sqlite3.connect(path)
+    try:
+        conn.execute(
+            "DELETE FROM market_observations WHERE source_id IN "
+            f"(SELECT id FROM sources WHERE name IN ({marks}))",
+            tuple(sources),
+        )
+        conn.commit()
+        conn.execute("VACUUM")  # sin esto, lo borrado sigue dentro del archivo
+    finally:
+        conn.close()
 
 
 def restore_database(backup_path: Path, target_path: Path, *, overwrite: bool = False) -> Path:

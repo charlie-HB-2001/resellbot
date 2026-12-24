@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     drop_notice_hours: int = Field(default=24, ge=1, le=24 * 30)
     stale_order_days: int = Field(default=10, ge=1, le=365)
     daily_summary_time: time = time(9)
+    # Copias diarias que se conservan en data/backups/diarias
+    backup_keep: int = Field(default=14, ge=1, le=365)
     # JSON, p. ej. {"send_alerts": 5}. Ver docs/AUTOMATIZACION.md
     task_intervals_minutes: dict[str, PositiveInt] = Field(default_factory=dict)
     connector_intervals_minutes: dict[str, PositiveInt] = Field(default_factory=dict)

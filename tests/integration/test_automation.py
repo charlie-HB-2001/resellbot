@@ -2,11 +2,14 @@
 
 import json
 import socket
+import sqlite3
 import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from datetime import time as clock_time
+from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -27,6 +30,7 @@ from app.application.task_runner import TaskContext, TaskDefinition, run_task
 from app.application.tasks import TaskServices, build_tasks
 from app.config import Settings
 from app.domain.capital import CapitalLimits
+from app.domain.errors import ErrorKind
 from app.domain.models import (
     Condition,
     HypotheticalDecision,
@@ -40,6 +44,7 @@ from app.domain.models import (
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.connectors.base import ConnectorError
 from app.infrastructure.connectors.example_source import DemoConnector
+from app.infrastructure.database.backup import list_daily_backups
 from app.infrastructure.database.models import (
     MarketObservation,
     Notification,
@@ -239,13 +244,15 @@ def test_daily_task_follows_local_time_across_dst() -> None:
     )
 
 
-def test_pause_stops_the_non_critical_tasks(session: Session, sessions, notifier) -> None:
+def test_pause_stops_the_non_critical_tasks(
+    session: Session, sessions, notifier, db_url: str
+) -> None:
     opportunity = _opportunity(session)
-    tasks = _tasks(notifier)
+    tasks = _tasks(notifier, database_url=db_url)
     flags.set_paused(session, True)
     session.commit()
     outcomes = {key: run_task(sessions, task).status for key, task in tasks.items()}
-    assert outcomes.pop("stale_orders") is OK
+    assert outcomes.pop("stale_orders") is outcomes.pop("backup") is OK
     assert set(outcomes.values()) == {TaskStatus.SKIPPED}
     assert notifier.sent == [] and opportunity.alerted_at is None
     flags.set_paused(session, False)
@@ -256,6 +263,48 @@ def test_pause_stops_the_non_critical_tasks(session: Session, sessions, notifier
 
 
 # --- Tareas ----------------------------------------------------------------
+
+
+def test_daily_backup_keeps_the_newest_and_leaves_out_unarchivable_prices(
+    session: Session, sessions, db_url: str, tmp_path: Path
+) -> None:
+    day = timedelta(days=1)
+    variant = _variant(session)
+    _sold(session, variant, 1)
+    kept = session.scalars(select(MarketObservation)).one()
+    other = create_source(session, name="No archivable", source_type=SourceType.MARKETPLACE)
+    _sold(session, variant, 2, price=77777)
+    query = select(MarketObservation).where(MarketObservation.price_minor == 77777)
+    session.scalars(query).one().source_id = other.id
+    session.commit()
+    info = replace(DemoConnector().info, source_name="No archivable", max_retention=day)
+    by_hand = tmp_path / "backups" / "test-20200101T000000Z.db"
+    by_hand.parent.mkdir()
+    by_hand.touch()
+    for days in range(4):
+        tasks = _tasks(
+            None,
+            now=NOW + days * day,
+            connectors={"x": SimpleNamespace(info=info)},
+            database_url=db_url,
+            backup_keep=2,
+        )
+        outcome = run_task(sessions, tasks["backup"])
+        assert outcome.status is OK, outcome.message
+    copies = list_daily_backups(tmp_path / "test.db")
+    names = [f"test-{NOW + days * day:%Y%m%dT%H%M%SZ}.db" for days in (3, 2)]
+    assert [c.name for c in copies] == names
+    assert by_hand.exists()  # las copias que no hizo la tarea no se borran
+    copy = sqlite3.connect(copies[0])
+    assert copy.execute("SELECT id FROM market_observations").fetchall() == [(kept.id,)]
+    copy.close()
+    assert session.scalar(select(func.count()).select_from(MarketObservation)) == 2
+
+
+def test_failed_backup_is_reported(sessions, tmp_path: Path) -> None:
+    missing = f"sqlite:///{tmp_path / 'no-existe.db'}"
+    outcome = run_task(sessions, _tasks(None, database_url=missing)["backup"])
+    assert outcome.status is TaskStatus.FAILED and outcome.error_kind is ErrorKind.PERSISTENCE
 
 
 def test_repeated_tasks_do_not_repeat_alerts(session: Session, sessions, notifier) -> None:
@@ -496,7 +545,7 @@ def test_polling_never_repeats_a_command(session: Session, sessions) -> None:
 
 
 def test_simulation_performs_no_external_action(
-    session: Session, sessions, monkeypatch: pytest.MonkeyPatch
+    session: Session, sessions, db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def forbidden(*args, **kwargs):
         raise AssertionError("La simulación intentó conectarse a la red")
@@ -522,7 +571,7 @@ def test_simulation_performs_no_external_action(
     )
     decisions.record_decision(session, opportunity.id, HypotheticalDecision.BUY, simulation=True)
     session.commit()
-    for task in _tasks(None, simulation_mode=True).values():
+    for task in _tasks(None, simulation_mode=True, database_url=db_url).values():
         assert run_task(sessions, task).status is OK
     assert purchase.is_simulated and sale.inventory_lot.purchase.is_simulated
     assert inventory.list_purchases(session, simulation=False) == []
