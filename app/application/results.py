@@ -1,4 +1,4 @@
-"""Resultados de lo vendido y cobrado: frente a lo estimado al comprar, y por meses.
+"""Resultados de lo vendido y cobrado: frente a lo estimado al comprar, por meses y por grupos.
 
 Solo se comparan ventas completadas y cobradas cuya compra se registró a partir de una
 oportunidad. La estimación es la guardada entonces: no se recalcula con datos de hoy.
@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
+from enum import StrEnum
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
@@ -20,6 +22,7 @@ from app.application.inventory import (
     sale_units_cost,
 )
 from app.domain.models import Recommendation, SaleStatus
+from app.domain.pricing import divide_half_up
 from app.domain.profitability import return_on_cost
 from app.infrastructure.database.models import Opportunity, Sale
 
@@ -116,11 +119,10 @@ def compare_results(session: Session, *, simulation: bool) -> ResultsReport:
 # --- Por meses --------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, slots=True)
-class MonthResult:
-    """Lo cobrado en un mes, en una sola moneda."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Totals:
+    """Lo cobrado en un grupo de ventas, en una sola moneda."""
 
-    month: date  # su primer día
     currency: str
     sales: int
     units: int
@@ -132,6 +134,11 @@ class MonthResult:
     @property
     def roi_basis_points(self) -> int | None:
         return return_on_cost(self.profit_minor, self.units_cost_minor)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MonthResult(Totals):
+    month: date  # su primer día
 
 
 def monthly_results(session: Session, *, simulation: bool, timezone: ZoneInfo) -> list[MonthResult]:
@@ -162,14 +169,70 @@ def _months_back(last: date, first: date) -> Iterator[date]:
 
 
 def _month_result(month: date, currency: str, sales: list[Sale]) -> MonthResult:
+    return MonthResult(month=month, **_totals(currency, sales))
+
+
+def _totals(currency: str, sales: list[Sale]) -> dict[str, Any]:
     gross = sum(s.gross_sale_minor for s in sales)
-    return MonthResult(
-        month=month,
-        currency=currency,
-        sales=len(sales),
-        units=sum(s.quantity for s in sales),
-        gross_minor=gross,
-        selling_costs_minor=gross - sum(sale_net_revenue(s) for s in sales),
-        units_cost_minor=sum(sale_units_cost(s) for s in sales),
-        profit_minor=sum(sale_realized_profit(s) for s in sales),
-    )
+    return {
+        "currency": currency,
+        "sales": len(sales),
+        "units": sum(s.quantity for s in sales),
+        "gross_minor": gross,
+        "selling_costs_minor": gross - sum(sale_net_revenue(s) for s in sales),
+        "units_cost_minor": sum(sale_units_cost(s) for s in sales),
+        "profit_minor": sum(sale_realized_profit(s) for s in sales),
+    }
+
+
+# --- Por marca, producto o marketplace --------------------------------------------------
+
+
+class ResultGroup(StrEnum):
+    BRAND = "brand"
+    PRODUCT = "product"
+    MARKETPLACE = "marketplace"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GroupResult(Totals):
+    name: str | None  # ``None`` si la venta no indica marketplace
+    average_days: int | None  # de la compra a la venta; ``None`` si falta alguna fecha
+
+
+def grouped_results(session: Session, *, by: ResultGroup, simulation: bool) -> list[GroupResult]:
+    """Ventas cobradas por grupo y moneda, de mayor a menor beneficio."""
+    by = ResultGroup(by)
+    groups: dict[tuple[str, str | None], list[Sale]] = {}
+    names: dict[tuple[str, str | None], str | None] = {}
+    for sale in list_sales(session, simulation=simulation):
+        if sale_realized_profit(sale) is not None:
+            name = _group_name(sale, by)
+            key = (sale.currency, name.lower() if name else None)
+            names.setdefault(key, name)
+            groups.setdefault(key, []).append(sale)
+    results = [
+        GroupResult(name=names[key], average_days=_average_days(sales), **_totals(key[0], sales))
+        for key, sales in groups.items()
+    ]
+    return sorted(results, key=lambda r: (r.currency, -r.profit_minor, r.name or ""))
+
+
+def _group_name(sale: Sale, by: ResultGroup) -> str | None:
+    product = sale.inventory_lot.variant.product
+    if by is ResultGroup.BRAND:
+        return product.brand
+    if by is ResultGroup.PRODUCT:
+        return f"{product.brand} {product.name}"
+    return sale.marketplace
+
+
+def _average_days(sales: list[Sale]) -> int | None:
+    """Media por unidad, solo si se conocen todas las fechas."""
+    total = 0
+    for sale in sales:
+        bought = sale.inventory_lot.purchase.purchase_at
+        if bought is None or sale.sold_at is None:
+            return None
+        total += max((sale.sold_at - bought).days, 0) * sale.quantity
+    return divide_half_up(total, sum(s.quantity for s in sales))

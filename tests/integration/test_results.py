@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.application import inventory, opportunities, products
 from app.application.market_data import add_manual_observation
-from app.application.results import compare_results, monthly_results
+from app.application.results import ResultGroup, compare_results, grouped_results, monthly_results
 from app.domain.models import Condition, ObservationType, PurchaseStatus, SaleStatus
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import Opportunity, Variant
@@ -184,3 +184,32 @@ def test_monthly_results_use_the_local_month_and_show_empty_ones(
 
 def test_monthly_results_without_settled_sales(session: Session) -> None:
     assert monthly_results(session, simulation=False, timezone=ZoneInfo("Europe/Madrid")) == []
+
+
+def test_grouped_results_order_by_profit_and_keep_unknowns_apart(
+    session: Session, variant: Variant
+) -> None:
+    small = _buy_and_sell(session, variant, gross=16000)
+    big = _buy_and_sell(session, variant, gross=40000, units=2)
+    unnamed = _buy_and_sell(session, variant, gross=20000)
+    _buy_and_sell(session, variant, gross=90000, simulation=True)
+    for sale, name, days in ((small, "Mercado", 10), (big, "MERCADO", 40), (unnamed, None, 5)):
+        sale.marketplace = name
+        sale.inventory_lot.purchase.purchase_at = sale.sold_at - timedelta(days=days)
+    session.commit()
+
+    def grouped(by: ResultGroup):
+        return grouped_results(session, by=by, simulation=False)
+
+    named, unknown = grouped(ResultGroup.MARKETPLACE)
+    assert named.name.lower() == "mercado" and unknown.name is None
+    assert (named.sales, named.units, named.average_days) == (2, 3, 30)  # (10 + 2 x 40) / 3
+    assert unknown.average_days == 5
+    (brand,) = grouped(ResultGroup.BRAND)
+    assert brand.profit_minor == named.profit_minor + unknown.profit_minor
+    summary = inventory.inventory_summary(session, simulation=False)
+    assert brand.profit_minor == summary[0].realized_profit_minor
+    (product,) = grouped(ResultGroup.PRODUCT)
+    assert product.name == f"{variant.product.brand} {variant.product.name}"
+    big.inventory_lot.purchase.purchase_at = None
+    assert grouped(ResultGroup.BRAND)[0].average_days is None

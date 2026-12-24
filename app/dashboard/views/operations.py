@@ -64,6 +64,13 @@ SALE_COLORS = {
 }
 
 
+GROUPS = {
+    results.ResultGroup.BRAND: "Marca",
+    results.ResultGroup.PRODUCT: "Producto",
+    results.ResultGroup.MARKETPLACE: "Marketplace",
+}
+
+
 def render(page: Page) -> None:
     session, simulation = page.session, page.settings.simulation_mode
     lots = inventory.list_lots(session, simulation=simulation)
@@ -85,6 +92,7 @@ def render(page: Page) -> None:
         sale_status_form(page, sales)
     with monthly:
         _monthly(page)
+        _grouped(page)
     with compared:
         _results(report)
     with returns:
@@ -476,6 +484,42 @@ def _monthly_chart(months: list[results.MonthResult], currency: str) -> None:
         .properties(height=240)
     )
     show_chart(chart)
+
+
+def _grouped(page: Page) -> None:
+    st.subheader("Qué te deja más")
+    group = st.segmented_control(
+        "Agrupar por",
+        list(GROUPS),
+        default=results.ResultGroup.BRAND,
+        required=True,
+        format_func=GROUPS.get,
+        key="results_group",
+    )
+    found = results.grouped_results(
+        page.session, by=group, simulation=page.settings.simulation_mode
+    )
+    if not found:
+        st.info("Aparecerá cuando cobres tu primera venta.")
+        return
+    st.dataframe(
+        [
+            {
+                GROUPS[group]: r.name or "Sin indicar",
+                "Beneficio realizado": money(r.profit_minor, r.currency),
+                "ROI": "—" if r.roi_basis_points is None else percent(r.roi_basis_points),
+                "Unidades": r.units,
+                "Días hasta vender": "—" if r.average_days is None else str(r.average_days),
+                "Importe": money(r.gross_minor, r.currency),
+            }
+            for r in found
+        ],
+        hide_index=True,
+    )
+    st.caption(
+        "Ventas cobradas de todos los meses, de mayor a menor beneficio. Con pocas ventas, una "
+        "sola cambia mucho el resultado."
+    )
 
 
 def _results(report: results.ResultsReport) -> None:

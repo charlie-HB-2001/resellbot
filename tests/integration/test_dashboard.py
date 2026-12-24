@@ -2067,6 +2067,9 @@ def test_months_are_listed_and_exported(
     (table,) = (t.value for t in panel.dataframe if "Coste de las unidades" in t.value)
     assert table["Mes"].iloc[0] == f"{now.astimezone(get_settings().timezone):%m/%Y}"
     assert table["Beneficio realizado"].iloc[0] == "10,00 €"
+    panel.segmented_control(key="results_group").set_value("product").run()
+    (groups,) = (t.value for t in panel.dataframe if "Días hasta vender" in t.value)
+    assert "Producto" in groups.columns and "€" in groups["Beneficio realizado"].iloc[0]
     rows = exported["Descargar los meses (CSV)"]
     assert len(rows) == len(table) >= 2
     assert (rows[0]["beneficio_realizado"], rows[0]["modo"]) == ("10,00", "SIMULADA")
