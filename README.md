@@ -333,6 +333,9 @@ ruff check .
 ruff format --check .
 ```
 
+GitHub ejecuta lo mismo en cada pull request y en `main`, con Python 3.12, 3.13 y 3.14
+(`.github/workflows/pruebas.yml`).
+
 ## Estructura
 
 ```text
