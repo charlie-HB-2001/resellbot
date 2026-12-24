@@ -16,6 +16,7 @@ from app.application.summary import (
     upcoming_drops,
 )
 from app.dashboard.common import Page, open_form
+from app.dashboard.components import page_link
 from app.dashboard.formatting import local_time, money
 from app.dashboard.views import product
 from app.domain.models import OpportunityStatus, ReleaseStatus, SourceType, is_confirmed_release
@@ -41,10 +42,6 @@ def render(page: Page) -> None:
 
 def _units(count: int) -> str:
     return "1 unidad" if count == 1 else f"{count} unidades"
-
-
-def _link(page: Page, title: str) -> None:
-    st.page_link(page.pages[title], label=f"Abrir {title}", icon=":material/arrow_forward:")
 
 
 def _account(page: Page, totals: list[CurrencySummary]) -> None:
@@ -216,7 +213,7 @@ def _opportunities_to_review(page: Page) -> None:
         notes.append(f"En seguimiento: {watching}.")
     if notes:
         st.caption(" ".join(notes))
-    _link(page, "Oportunidades")
+    page_link(page, "Oportunidades")
 
 
 def _confirmed_drops(page: Page) -> None:
@@ -245,7 +242,7 @@ def _confirmed_drops(page: Page) -> None:
         notes.append(f"Con fecha pero sin confirmar: {unconfirmed}.")
     if notes:
         st.caption(" ".join(notes))
-    _link(page, "Lanzamientos")
+    page_link(page, "Lanzamientos")
 
 
 def _data_quality(page: Page) -> None:
@@ -286,4 +283,4 @@ def _data_quality(page: Page) -> None:
                 if flags.active_worker(session)
                 else "**Tareas automáticas:** detenidas. Puedes ejecutarlas a mano."
             )
-        _link(page, "Fuentes y sistema")
+        page_link(page, "Fuentes y sistema")

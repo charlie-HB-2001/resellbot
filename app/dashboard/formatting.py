@@ -6,6 +6,7 @@ Aquí no hay fórmulas de negocio: solo formato.
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from app.domain.money import Money, MoneyError, parse_amount
@@ -56,6 +57,7 @@ LABELS = {
     "official": "Oficial",
     "marketplace": "Marketplace",
     "manual_import": "Entrada manual",
+    "demo": "DEMO (ficticio)",
 }
 
 
@@ -65,6 +67,11 @@ def label(value: str | None) -> str:
 
 def money(amount_minor: int | None, currency: str) -> str:
     return "Desconocido" if amount_minor is None else str(Money(amount_minor, currency))
+
+
+def decimal_amount(amount_minor: int | None, currency: str) -> Decimal | None:
+    """Importe como número, para tablas que se ordenan, gráficos y archivos CSV."""
+    return None if amount_minor is None else Money(amount_minor, currency).to_decimal()
 
 
 def amount(text: str, name: str, currency: str = "EUR") -> int:
@@ -92,6 +99,11 @@ def percent_to_basis_points(text: str, name: str) -> int:
 
 def local_time(value: datetime | None, timezone: ZoneInfo) -> str:
     return "Desconocida" if value is None else f"{value.astimezone(timezone):%d/%m/%Y %H:%M}"
+
+
+def iso_local(value: datetime | None, timezone: ZoneInfo) -> str:
+    """Fecha para un CSV, con su desfase horario; vacía si no se conoce."""
+    return "" if value is None else value.astimezone(timezone).isoformat(timespec="minutes")
 
 
 def local_to_utc(day: date | None, hour: time | None, timezone: ZoneInfo) -> datetime | None:

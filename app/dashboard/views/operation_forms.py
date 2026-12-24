@@ -26,6 +26,7 @@ from app.dashboard.common import (
     texts,
     variant_select,
 )
+from app.dashboard.components import empty_state
 from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
 from app.domain.models import PurchaseStatus, RecordType, SaleStatus
 from app.domain.money import BASE_CURRENCY
@@ -134,7 +135,9 @@ def _mode(simulation: bool) -> str:
 def purchase_form(page: Page) -> None:
     variants = load_variants(page.session)
     if not variants:
-        st.info("Para registrar una compra, añade antes una variante en «Producto».")
+        empty_state(
+            page, "Para registrar una compra, añade antes una variante en «Producto».", "Producto"
+        )
         return
     with form_expander("Registrar una compra", "purchase_expander"):
         draft = st.session_state.get(draft_key("purchase"))

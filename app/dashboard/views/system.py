@@ -21,6 +21,7 @@ from app.application.notifications import DeliveryOutcome, delivery_history, not
 from app.application.task_runner import TaskDefinition
 from app.application.tasks import TaskServices, build_tasks
 from app.dashboard.common import Page, submit
+from app.dashboard.components import state_column
 from app.dashboard.formatting import label, local_time, money
 from app.domain.capital import PROJECT_BUDGET, CapitalStatus
 from app.domain.errors import ErrorKind, error_label
@@ -115,12 +116,6 @@ def _interval_text(interval: timedelta) -> str:
     return f"{minutes // 60} h" if minutes % 60 == 0 else f"{minutes} min"
 
 
-def _state_column(name: str, colors: dict[str, str]) -> object:
-    return st.column_config.MultiselectColumn(
-        name, options=list(colors), color=list(colors.values())
-    )
-
-
 def render(page: Page) -> None:
     session, settings = page.session, page.settings
     services = page.services()
@@ -211,7 +206,7 @@ def _general(
             "Ejecuta las tareas a su hora y lee los comandos de Telegram."
             if running
             else "Worker detenido: ninguna tarea se ejecuta sola. Arráncalo en tu equipo con "
-            "`python scripts/run_worker.py`. Mientras tanto, puedes ejecutarlas a mano."
+            "python scripts/run_worker.py. Mientras tanto, puedes ejecutarlas a mano."
         )
     with cards[2]:
         _telegram(page, services)
@@ -346,7 +341,7 @@ def _tasks(
             for key, definition in definitions.items()
         ],
         hide_index=True,
-        column_config={"Situación": _state_column("Situación", TASK_COLORS)},
+        column_config={"Situación": state_column("Situación", TASK_COLORS)},
     )
     with st.container(border=True):
         key = st.selectbox(
@@ -456,9 +451,7 @@ def _sources(page: Page, sources: list[SourceState]) -> None:
             {
                 "Fuente": s.name,
                 "Estado": [s.situation],
-                "Tipo": "DEMO (ficticio)"
-                if s.source.source_type == SourceType.DEMO
-                else label(s.source.source_type),
+                "Tipo": label(s.source.source_type),
                 "Último error": s.source.last_error_message or "Ninguno",
                 "Fecha del error": local_time(s.source.last_error_at, timezone)
                 if s.source.last_error_at
@@ -467,7 +460,7 @@ def _sources(page: Page, sources: list[SourceState]) -> None:
             for s in others
         ],
         hide_index=True,
-        column_config={"Estado": _state_column("Estado", SOURCE_COLORS)},
+        column_config={"Estado": state_column("Estado", SOURCE_COLORS)},
     )
 
 
@@ -589,7 +582,7 @@ def _errors(
         hide_index=True,
         column_config={
             "Origen": st.column_config.Column(width=210),
-            "Situación": _state_column("Situación", ERROR_COLORS),
+            "Situación": state_column("Situación", ERROR_COLORS),
             "Error": st.column_config.Column(width=230),
             "Qué hacer": st.column_config.Column(width=270),
         },

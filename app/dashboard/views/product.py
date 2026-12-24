@@ -25,9 +25,18 @@ from app.application.market_data import (
 from app.application.summary import upcoming_drops
 from app.config import Settings
 from app.dashboard.common import Page, form_expander, submit, texts
-from app.dashboard.formatting import amount, label, local_time, local_to_utc, money
+from app.dashboard.components import SERIES_COLORS, chart_theme, download_csv, empty_state
+from app.dashboard.formatting import (
+    amount,
+    decimal_amount,
+    iso_local,
+    label,
+    local_time,
+    local_to_utc,
+    money,
+)
 from app.domain.models import Category, Condition, ObservationType, SourceType
-from app.domain.money import CURRENCY_EXPONENTS, Money
+from app.domain.money import CURRENCY_EXPONENTS
 from app.infrastructure.connectors.base import ConnectorError, FetchResult, FetchScope
 from app.infrastructure.connectors.manual_csv import (
     EXPECTED_COLUMNS,
@@ -45,7 +54,6 @@ ADD_DATA = "Añadir datos"
 
 # Un color fijo por tipo de precio, en claro y en oscuro.
 SERIES = ("Venta completada", "Precio pedido", "Precio oficial")
-COLORS = {"light": ("#257de0", "#f47230", "#00b894"), "dark": ("#338ced", "#e76624", "#00a888")}
 SERIES_BY_TYPE = {
     ObservationType.COMPLETED_SALE.value: SERIES[0],
     ObservationType.ACTIVE_LISTING.value: SERIES[1],
@@ -222,9 +230,11 @@ def _last_date(page: Page, observations: list[MarketObservation]) -> str:
 
 def _drops_table(page: Page, linked_drops: list[Drop]) -> None:
     if not linked_drops:
-        st.info("Este producto no tiene lanzamientos. Se registran en «Lanzamientos».")
-        if st.button("Ir a Lanzamientos", key="go_drops"):
-            st.switch_page(page.pages["Lanzamientos"])
+        empty_state(
+            page,
+            "Este producto no tiene lanzamientos. Se registran en «Lanzamientos».",
+            "Lanzamientos",
+        )
         return
     st.dataframe(
         [
@@ -233,7 +243,7 @@ def _drops_table(page: Page, linked_drops: list[Drop]) -> None:
                 "Estado": label(d.release_status),
                 "Precio oficial": money(d.retail_price_minor, d.currency),
                 "Fuente": d.source.name,
-                "Tienda oficial": d.official_url if is_web_url(d.official_url) else None,
+                "Tienda oficial": d.official_url if is_web_url(d.official_url) else "",
             }
             for d in linked_drops
         ],
@@ -310,7 +320,7 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
         [
             {
                 "Fuente": name,
-                "Origen": _origin(found[0]),
+                "Origen": label(found[0].source.source_type),
                 "Precios": len(found),
                 "Más reciente": _last_date(page, found),
             }
@@ -328,9 +338,9 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
                 "Condición": label(o.condition),
                 "Región": o.region or "Desconocida",
                 "Fuente": o.source.name,
-                "Origen": _origin(o),
+                "Origen": label(o.source.source_type),
                 "Verificado": "Sí" if o.is_verified else "No",
-                "Enlace original": o.source_reference if is_web_url(o.source_reference) else None,
+                "Enlace original": o.source_reference if is_web_url(o.source_reference) else "",
                 "Referencia": o.source_reference or "—",
             }
             for o in observations
@@ -338,18 +348,36 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
         hide_index=True,
         column_config={"Enlace original": st.column_config.LinkColumn()},
     )
-
-
-def _origin(observation: MarketObservation) -> str:
-    kind = observation.source.source_type
-    return "DEMO (ficticio)" if kind == SourceType.DEMO else label(kind)
+    download_csv(
+        "Descargar estas observaciones (CSV)",
+        f"precios_variante_{variant.id}",
+        [
+            {
+                "marca": variant.product.brand,
+                "producto": variant.product.name,
+                "talla": variant.size,
+                "sku": variant.sku or "",
+                "fecha": iso_local(o.observed_at, page.settings.timezone),
+                "tipo": label(o.observation_type),
+                "precio": decimal_amount(o.price_minor, o.currency),
+                "moneda": o.currency,
+                "condicion": label(o.condition),
+                "region": o.region or "",
+                "fuente": o.source.name,
+                "origen": label(o.source.source_type),
+                "verificado": "Sí" if o.is_verified else "No",
+                "referencia": o.source_reference or "",
+            }
+            for o in observations
+        ],
+    )
 
 
 def _price_chart(page: Page, observations: list[MarketObservation], currency: str) -> None:
     points = [
         {
             "Fecha": o.observed_at.astimezone(page.settings.timezone).isoformat(),
-            "Precio": float(Money(o.price_minor, o.currency).to_decimal()),
+            "Precio": float(decimal_amount(o.price_minor, o.currency)),
             "Tipo": SERIES_BY_TYPE[o.observation_type],
             "Condición": label(o.condition),
             "Región": o.region or "Desconocida",
@@ -357,7 +385,6 @@ def _price_chart(page: Page, observations: list[MarketObservation], currency: st
         }
         for o in observations
     ]
-    theme = "dark" if st.context.theme.type == "dark" else "light"
     chart = (
         alt.Chart(alt.Data(values=points))
         .mark_point(filled=True, size=90, opacity=0.9)
@@ -368,7 +395,7 @@ def _price_chart(page: Page, observations: list[MarketObservation], currency: st
             y=alt.Y("Precio:Q", title=f"Precio ({currency})", scale=alt.Scale(zero=False)),
             color=alt.Color(
                 "Tipo:N",
-                scale=alt.Scale(domain=SERIES, range=COLORS[theme]),
+                scale=alt.Scale(domain=SERIES, range=SERIES_COLORS[chart_theme()]),
                 legend=alt.Legend(orient="top", title=None, columns=2),
             ),
             shape=alt.Shape(

@@ -9,12 +9,14 @@ import streamlit as st
 from app.application import alerts, opportunities, products
 from app.application.opportunities import OpportunityFilter, OpportunityOrder
 from app.application.tasks import alert_policy
+from app.config import Settings
 from app.dashboard.common import Page, load_variants, recommendation_text, submit
+from app.dashboard.components import download_csv, empty_state, filter_panel, show_active_filters
 from app.dashboard.costs import cost_fields, target_fields
-from app.dashboard.formatting import label
+from app.dashboard.formatting import decimal_amount, iso_local, label
 from app.dashboard.views.opportunity_detail import show_detail
-from app.domain.models import Confidence, OpportunityStatus
-from app.domain.money import BASE_CURRENCY, Money
+from app.domain.models import Confidence, OpportunityStatus, SourceType
+from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
 from app.infrastructure.database.models import Opportunity
 from app.infrastructure.telegram.client import build_notifier
@@ -57,9 +59,11 @@ def render(page: Page) -> None:
     if everything:
         _list(page, everything, now)
     else:
-        st.info(
+        empty_state(
+            page,
             "Todavía no hay oportunidades. Hace falta un producto con una variante y precios de "
-            "mercado, que se añaden en «Producto». Después, calcula una aquí abajo."
+            "mercado, que se añaden en «Producto». Después, calcula una en esta página.",
+            "Producto",
         )
     _calculate(page)
 
@@ -83,6 +87,9 @@ def _list(page: Page, everything: list[Opportunity], now: datetime) -> None:
         + " Marca una fila para abrir su detalle."
     )
     chosen = _table(found, now)
+    download_csv(
+        "Descargar estas oportunidades (CSV)", "oportunidades", _export(found, now, page.settings)
+    )
     if chosen is not None:
         with st.container(border=True):
             show_detail(page, chosen, now)
@@ -92,27 +99,14 @@ def _list(page: Page, everything: list[Opportunity], now: datetime) -> None:
 def _toolbar(
     everything: list[Opportunity],
 ) -> tuple[OpportunityFilter, OpportunityOrder, bool]:
-    active = sum(st.session_state.get(key, empty) != empty for key, empty in NO_FILTERS.items())
     row = st.container(horizontal=True, vertical_alignment="bottom")
-    # Con la clave fija, el panel de filtros no se cierra al cambiar el número del título.
-    with row.popover(
-        f"Filtros ({active})" if active else "Filtros", icon=":material/filter_list:", key="filters"
-    ):
+    with filter_panel("filters", NO_FILTERS, row):
         chosen_filter = _filters(everything)
-        # Dentro del panel: con él cerrado, Streamlit no entera al navegador y el filtro vuelve.
-        st.button(
-            "Limpiar filtros",
-            icon=":material/filter_list_off:",
-            key="clear_filters",
-            on_click=_clear_filters,
-            disabled=not active,
-        )
     order = row.selectbox(
         "Ordenar por", list(ORDERS), format_func=ORDERS.get, key="order", width=220
     )
     include_closed = row.checkbox("Incluir descartadas y cerradas", key="include_closed")
-    if active:
-        st.text(f"Filtros activos: {' · '.join(_active_filters(chosen_filter))}")
+    show_active_filters(_active_filters(chosen_filter))
     return chosen_filter, order, include_closed
 
 
@@ -181,10 +175,6 @@ def _active_filters(chosen: OpportunityFilter) -> list[str]:
     return active
 
 
-def _clear_filters() -> None:
-    st.session_state.update(NO_FILTERS)
-
-
 def _close() -> None:
     st.session_state[OPEN] = None
     st.session_state["table_version"] = st.session_state.get("table_version", 0) + 1
@@ -233,29 +223,57 @@ def _row(opportunity: Opportunity, now: datetime) -> dict[str, object]:
         "Producto": products.variant_label(opportunity.variant),
         "Datos": "FICTICIOS" if opportunity.uses_demo_data else "Reales",
         "Resultado": recommendation_text(opportunity),
-        "Beneficio conservador": _number(opportunities.conservative_profit(opportunity)),
-        "Beneficio base": _number(opportunity.estimated_profit_minor),
+        "Beneficio conservador": decimal_amount(
+            opportunities.conservative_profit(opportunity), BASE_CURRENCY
+        ),
+        "Beneficio base": decimal_amount(opportunity.estimated_profit_minor, BASE_CURRENCY),
         "ROI base": None if roi is None else roi / 100,
         "Puntuación": opportunity.score,
         "Ventas comparables": opportunities.comparable_sales(opportunity),
         "Antigüedad (días)": opportunities.data_age_days(opportunity, now),
         "Confianza": label(opportunity.confidence),
-        "Coste": _number(opportunity.estimated_acquisition_cost_minor),
+        "Coste": decimal_amount(opportunity.estimated_acquisition_cost_minor, BASE_CURRENCY),
         "Estado": label(opportunity.status),
     }
 
 
-def _number(minor: int | None) -> float | None:
-    return None if minor is None else float(Money(minor, BASE_CURRENCY).to_decimal())
+def _export(found: list[Opportunity], now: datetime, settings: Settings) -> list[dict[str, object]]:
+    rows = []
+    for o in found:
+        variant, roi = o.variant, o.estimated_roi_basis_points
+        rows.append(
+            {
+                "oportunidad": o.id,
+                "marca": variant.product.brand,
+                "producto": variant.product.name,
+                "talla": variant.size,
+                "sku": variant.sku or "",
+                "datos": label(SourceType.DEMO) if o.uses_demo_data else "Reales",
+                "resultado": recommendation_text(o),
+                "estado": label(o.status),
+                "beneficio_conservador_estimado": decimal_amount(
+                    opportunities.conservative_profit(o), o.currency
+                ),
+                "beneficio_base_estimado": decimal_amount(o.estimated_profit_minor, o.currency),
+                "coste_estimado": decimal_amount(o.estimated_acquisition_cost_minor, o.currency),
+                "moneda": o.currency,
+                "roi_base_porcentaje": "" if roi is None else roi / 100,
+                "puntuacion": o.score,
+                "confianza": label(o.confidence),
+                "ventas_comparables": opportunities.comparable_sales(o),
+                "antiguedad_datos_dias": opportunities.data_age_days(o, now),
+                "calculada": iso_local(o.calculated_at, settings.timezone),
+            }
+        )
+    return rows
 
 
 def _calculate(page: Page) -> None:
     session, settings = page.session, page.settings
-    st.subheader("Calcular oportunidad")
     variants = load_variants(session)
     if not variants:
-        st.info("Primero crea un producto con una variante o importa datos en «Producto».")
         return
+    st.subheader("Calcular oportunidad")
     with st.form("calculate"):
         variant_id, condition, region = target_fields(variants, "calc")
         costs = cost_fields(session, settings, "calc")

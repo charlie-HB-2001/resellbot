@@ -96,6 +96,10 @@ def _badges(panel: AppTest) -> list[str]:
     return [m.value for m in panel.main.markdown if "-badge[" in m.value]
 
 
+def _links(panel: AppTest) -> list[str]:
+    return [link.proto.label for link in panel.main.get("page_link")]
+
+
 def _listed(panel: AppTest) -> list[str]:
     tables = (t.value for t in panel.dataframe)
     return [name for t in tables if "Ventas comparables" in t for name in t["Producto"]]
@@ -1026,8 +1030,7 @@ def test_inventory_export_has_only_the_filtered_lots(
 def test_empty_inventory_leads_to_what_is_missing(panel: AppTest, session: Session) -> None:
     panel.run()
     _go(panel, "Inventario")
-    _click(panel, "Ir a Producto")
-    assert [t.value for t in panel.title] == ["Producto"]
+    assert _links(panel) == ["Abrir Producto"]
     session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
     session.commit()
     _go(panel, "Inventario")
@@ -1686,3 +1689,109 @@ def test_capital_matches_the_service(
     shown = _metrics(panel)
     assert shown["Comprometido"] == str(Money(status.committed_minor, BASE_CURRENCY))
     assert shown["Disponible"] == str(Money(status.available_minor, BASE_CURRENCY)) == "280.00 EUR"
+
+
+@pytest.mark.parametrize(
+    ("page", "links"),
+    [
+        ("Oportunidades", ["Abrir Producto"]),
+        ("Inventario", ["Abrir Producto"]),
+        ("Operaciones", ["Abrir Producto"]),
+        ("Lanzamientos", ["Abrir Producto"]),
+        ("Backtesting", ["Abrir Producto", "Abrir Oportunidades"]),
+    ],
+)
+def test_empty_pages_link_to_where_the_missing_data_is_added(
+    panel: AppTest, page: str, links: list[str]
+) -> None:
+    panel.run()
+    _go(panel, page)
+    assert panel.info and not panel.error
+    assert _links(panel) == links
+
+
+@pytest.fixture
+def exported(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, str]]]:
+    """Lo último que se descargaría con cada botón."""
+    files: dict[str, list[dict[str, str]]] = {}
+
+    def capture(label: str, data, *_args, **_options) -> None:
+        if isinstance(data, bytes):
+            files[label] = list(csv.DictReader(data.decode("utf-8-sig").splitlines()))
+
+    monkeypatch.setattr("streamlit.download_button", capture)
+    return files
+
+
+def test_opportunities_export_follows_the_filters_and_marks_demo(
+    panel: AppTest, session: Session, exported: dict[str, list[dict[str, str]]]
+) -> None:
+    for cost in (12000, 13000):
+        variant = _sales_history(session, 40)
+        opportunity = opportunities.calculate_opportunity(
+            session, variant.id, AcquisitionCosts(cost), SellingCosts(1000, 700)
+        )
+        variant.product.brand = "Real"
+    variant.product.brand, opportunity.uses_demo_data = "DEMO", True
+    session.commit()
+    panel.run()
+    _go(panel, "Oportunidades")
+    rows = exported["Descargar estas oportunidades (CSV)"]
+    assert {row["datos"] for row in rows} == {"DEMO (ficticio)", "Reales"}
+    panel.selectbox(key="f_data").select(True).run()
+    (row,) = exported["Descargar estas oportunidades (CSV)"]
+    assert (row["marca"], row["datos"], row["moneda"]) == ("DEMO", "DEMO (ficticio)", "EUR")
+    assert row["coste_estimado"] == "130.00"
+
+
+def test_operations_export_has_amounts_and_no_references(
+    panel: AppTest,
+    session: Session,
+    stock: dict[str, int],
+    exported: dict[str, list[dict[str, str]]],
+) -> None:
+    purchase = inventory.list_purchases(session, simulation=True)[0]
+    purchase.order_reference, purchase.retailer = "PEDIDO-PRIVADO", "=HYPERLINK(1)"
+    session.commit()
+    panel.run()
+    _go(panel, "Operaciones")
+    purchases = exported["Descargar las compras (CSV)"]
+    sales = exported["Descargar estas ventas (CSV)"]
+    assert "PEDIDO-PRIVADO" not in str(exported)
+    assert {row["modo"] for row in (*purchases, *sales)} == {"SIMULADA"}
+    saved = {str(p.id): p for p in inventory.list_purchases(session, simulation=True)}
+    assert len(purchases) == len(saved) == 3 and len(sales) == 2
+    for row in purchases:
+        expected = Money(inventory.purchase_total_cost(saved[row["compra"]]), row["moneda"])
+        assert row["coste_total"] == str(expected.to_decimal())
+    # Un texto que parece una fórmula no se ejecuta al abrir el archivo.
+    assert "'=HYPERLINK(1)" in {row["tienda"] for row in purchases}
+    panel.toggle(key="only_waiting").set_value(True).run()
+    (row,) = exported["Descargar estas ventas (CSV)"]
+    assert (row["importe"], row["beneficio_realizado"]) == ("90.00", "")
+
+
+def test_variant_prices_can_be_exported(
+    panel: AppTest, session: Session, exported: dict[str, list[dict[str, str]]]
+) -> None:
+    _sales_history(session, 6)
+    panel.run()
+    _go(panel, "Producto")
+    rows = exported["Descargar estas observaciones (CSV)"]
+    assert len(rows) == 5
+    assert {(r["precio"], r["moneda"], r["origen"]) for r in rows} == {
+        ("180.00", "EUR", "Entrada manual")
+    }
+    assert all(datetime.fromisoformat(r["fecha"]).utcoffset() is not None for r in rows)
+    # Sin enlace, la celda queda vacía en vez de decir «None».
+    table = next(t.value for t in panel.dataframe if "Enlace original" in t.value)
+    assert set(table["Enlace original"]) == {""}
+
+
+def test_an_operation_opens_its_product(panel: AppTest, stock: dict[str, int]) -> None:
+    panel.run()
+    _go(panel, "Operaciones")
+    _open_row(panel, "sales_2_1")
+    _click(panel, "Ver ficha del producto")
+    assert [t.value for t in panel.title] == ["Producto"]
+    assert "Marca 41 Modelo" in [s.value for s in panel.subheader]
