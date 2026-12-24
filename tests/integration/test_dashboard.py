@@ -1465,6 +1465,23 @@ def _sales_history(session: Session, days: int) -> Variant:
     return variant
 
 
+def test_max_price_is_shown_without_a_purchase_price(panel: AppTest, session: Session) -> None:
+    _sales_history(session, 40)
+    panel.run()
+    _go(panel, "Oportunidades")
+    for key, value in (("inbound", "5"), ("fee", "10"), ("outbound", "7")):
+        panel.text_input(key=f"calc_{key}").input(value)
+    _click(panel, "Calcular")
+    (opportunity,) = opportunities.list_opportunities(session)
+    assert opportunity.recommendation == "insufficient_data"
+    assert opportunity.estimated_profit_minor is None
+    panel.number_input(key="target_roi").set_value(30).run()
+    assert not panel.exception
+    (table,) = (t.value for t in panel.dataframe if "Para no perder dinero" in t.value)
+    prices = opportunities.max_purchase_prices(opportunity, 3000)
+    assert list(table["Para un ROI del 30 %"]) == [str(Money(p, "EUR")) for p in prices.values()]
+
+
 def _simulate(panel: AppTest, start: int, end: int, step: int) -> None:
     today = datetime.now(get_settings().timezone).date()
     panel.date_input(key="bt_start").set_value(today - timedelta(days=start))

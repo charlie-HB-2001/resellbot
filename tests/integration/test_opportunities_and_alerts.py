@@ -13,6 +13,7 @@ from app.application.errors import ConflictError, RuleViolation
 from app.application.fees import create_fee_schedule
 from app.application.market_data import record_observation
 from app.application.notifications import NotificationError
+from app.application.opportunities import max_purchase_prices
 from app.domain.models import (
     Condition,
     ObservationInput,
@@ -20,6 +21,7 @@ from app.domain.models import (
     OpportunityStatus,
     SourceType,
 )
+from app.domain.money import Money
 from app.domain.profitability import AcquisitionCosts, Scenario, SellingCosts
 from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.database.models import Opportunity, Product, Variant
@@ -209,12 +211,16 @@ def test_alert_has_every_required_field(session: Session) -> None:
     outcome = _alert(session, opportunity, notifier, dashboard_url="https://panel.example/")
     assert outcome is AlertOutcome.SENT
     (text,), (buttons,) = notifier.sent, notifier.buttons
+    limit = max_purchase_prices(opportunity)[Scenario.CONSERVATIVE]
+    conservative = opportunity.analysis["scenarios"]["conservative"]
+    assert limit == conservative["acquisition_cost_minor"] + conservative["profit_minor"]
     for expected in (
         "Marca Modelo · EU 42 · SKU-1",
         "Precio oficial: 120,00 €",
         "mediana de ventas completadas",
         "Costes incluidos: compra 100,00 €",
         "Costes no incluidos",
+        f"para no perder, conservador: {Money(limit, 'EUR')}",
         "Puntuación",
         "confianza alta",
         "11 ventas comparables, la última de hace 0 días",

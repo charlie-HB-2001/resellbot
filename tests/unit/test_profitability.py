@@ -10,6 +10,7 @@ from app.domain.profitability import (
     allocate_unit_costs,
     estimate_profit,
     estimate_scenarios,
+    max_unit_price,
     missing_costs,
     net_sale_revenue,
     realized_profit,
@@ -114,3 +115,32 @@ def test_realized_profit() -> None:
     net = net_sale_revenue(20000, 2000, 700, 300, 100)
     assert net == 16900
     assert realized_profit(net, 6000, 2) == 4900
+
+
+@pytest.mark.parametrize("sale", [9999, 18000, 100001])
+@pytest.mark.parametrize("roi", [0, 1000, 2000, 15000])
+def test_max_price_is_the_last_one_that_reaches_the_roi(sale: int, roi: int) -> None:
+    selling = SellingCosts(1050, 700, fixed_fee_minor=30, other_costs_minor=20)
+
+    def estimate(price: int | None):
+        return estimate_profit(sale, AcquisitionCosts(price, 500, 300, 200), selling, 300)
+
+    # No depende del precio indicado: también sirve cuando es desconocido.
+    best = max_unit_price(estimate(None), AcquisitionCosts(None, 500, 300, 200), roi)
+    assert best == max_unit_price(estimate(1), AcquisitionCosts(1, 500, 300, 200), roi)
+    at, above = estimate(best), estimate(best + 1)
+    assert at.profit_minor * 10_000 >= roi * at.acquisition_cost_minor
+    assert above.profit_minor * 10_000 < roi * above.acquisition_cost_minor
+
+
+def test_max_price_needs_known_costs_and_some_room() -> None:
+    unknown = SellingCosts(None, 700)
+    free = AcquisitionCosts(None)
+    assert max_unit_price(estimate_profit(18000, free, unknown), free) is None
+    ruinous = estimate_profit(1000, free, SellingCosts(0, 1200))
+    assert max_unit_price(ruinous, free) is None
+    no_inbound = AcquisitionCosts(None, None)
+    fine = estimate_profit(18000, no_inbound, SellingCosts(0, 0))
+    assert max_unit_price(fine, no_inbound) is None
+    with pytest.raises(ProfitabilityError):
+        max_unit_price(fine, free, -1)
