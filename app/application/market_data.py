@@ -40,6 +40,14 @@ class ImportRowRejected(ValueError):
     kind = ErrorKind.INVALID_DATA
 
 
+class AlreadyRecorded(ImportRowRejected):
+    """Ya hay una observación idéntica, contada o descartada."""
+
+
+class DuplicateObservation(RuleViolation):
+    """El precio escrito a mano ya estaba guardado."""
+
+
 class ProductMismatch(ImportRowRejected):
     """La observación contradice un producto ya registrado."""
 
@@ -193,8 +201,8 @@ def record_observation(
     source = _get_or_create_source(session, obs.source, report)
     if (existing := find_duplicate(session, variant.id, source.id, obs)) is not None:
         if existing.discard_reason is not None:
-            raise ImportRowRejected("observación descartada: recupérala en «Producto > Datos»")
-        raise ImportRowRejected("observación duplicada (ya existe una idéntica)")
+            raise AlreadyRecorded("observación descartada: recupérala en «Producto > Datos»")
+        raise AlreadyRecorded("observación duplicada (ya existe una idéntica)")
     observation = MarketObservation(
         variant_id=variant.id,
         source_id=source.id,
@@ -253,6 +261,8 @@ def add_manual_observation(
             variant_id=variant.id,
         )
         return record_observation(session, observation)
+    except AlreadyRecorded as exc:
+        raise DuplicateObservation(f"Observación no guardada: {exc}") from exc
     except (ImportRowRejected, MoneyError) as exc:
         raise RuleViolation(f"Observación no guardada: {exc}") from exc
 

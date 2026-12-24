@@ -254,6 +254,25 @@ def test_manual_price_fee_and_insufficient_data(panel: AppTest, session: Session
     assert "envío de entrada" in text
 
 
+def test_several_prices_are_pasted_at_once(panel: AppTest, session: Session) -> None:
+    session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
+    session.commit()
+    panel.run()
+    _go(panel, "Producto")
+    panel.text_area(key="paste_text_1").input("01/11/2025 180\n02/11/2025 mal")
+    panel.text_input(key="paste_source").input("Mis ventas")
+    next(b for b in panel.button if b.label == "Guardar precios").click().run()
+    assert "ventas completadas o anuncios" in panel.error[0].value
+    panel.selectbox(key="paste_type").select("Venta completada")
+    next(b for b in panel.button if b.label == "Guardar precios").click().run()
+    assert "Línea 2" in panel.error[0].value
+    assert session.scalar(select(MarketObservation)) is None
+    panel.text_area(key="paste_text_1").input("01/11/2025 180\n02/11/2025 185")
+    _click(panel, "Guardar precios")
+    assert ": 2." in panel.success[0].value
+    assert session.scalar(select(func.count()).select_from(MarketObservation)) == 2
+
+
 def test_backtest_shows_the_small_sample_warning(panel: AppTest) -> None:
     panel.run()
     _go(panel, "Producto")

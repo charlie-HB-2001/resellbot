@@ -180,7 +180,7 @@ nada. Al actualizar una tarifa, la anterior se conserva.
 
 ## Oportunidades
 
-1. Añade precios en «Producto» (a mano o con un CSV). Hacen falta al menos 3 ventas
+1. Añade precios en «Producto» (a mano, pegando una lista de fechas y precios, o con un CSV). Hacen falta al menos 3 ventas
    completadas recientes: los anuncios solo sirven de referencia.
 2. Guarda en «Tarifas» la comisión de cada marketplace y región, con la fecha en que la
    comprobaste. ResellBot no incluye ninguna.
