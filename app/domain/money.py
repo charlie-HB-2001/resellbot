@@ -10,6 +10,7 @@ Reglas:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -51,6 +52,20 @@ def validate_currency(code: str) -> str:
     if normalized not in CURRENCY_EXPONENTS:
         raise MoneyError(f"Moneda no admitida: {code!r}")
     return normalized
+
+
+def without_thousands(text: str) -> str:
+    """Quita los puntos de miles de ``"1.234,50"``. ``"1.234"`` puede ser mil o uno: no se adivina.
+
+    Sin esto, quien escribiera mil euros guardaría uno.
+    """
+    text = text.strip()
+    if re.fullmatch(r"-?\d{1,3}[.,]\d{3}", text):
+        plain = re.sub(r"[.,]", "", text)
+        raise MoneyError(f"{text!r} es ambiguo. Escríbelo sin separar los miles: {plain}")
+    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+,\d+", text):
+        return text.replace(".", "")
+    return text
 
 
 def parse_amount(text: str, currency: str) -> int:

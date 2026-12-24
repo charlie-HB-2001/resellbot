@@ -473,10 +473,10 @@ def _csv_import(session: Session) -> None:
             "son válidas. Lo ya guardado no se borra ni se cambia."
         )
         template = io.StringIO()
-        csv.writer(template).writerow((*EXPECTED_COLUMNS, *OPTIONAL_COLUMNS))
+        csv.writer(template, delimiter=";").writerow((*EXPECTED_COLUMNS, *OPTIONAL_COLUMNS))
         st.download_button(
             "Descargar plantilla vacía",
-            template.getvalue(),
+            template.getvalue().encode("utf-8-sig"),
             "plantilla_observaciones.csv",
             "text/csv",
             icon=":material/download:",

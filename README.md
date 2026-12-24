@@ -199,7 +199,8 @@ separado. Con menos de 30 casos avisa de que la muestra es pequeña.
 
 Se pueden descargar las oportunidades y los lotes filtrados, las compras, las ventas y los precios de
 una variante. Cada archivo lleva las filas que se ven, con moneda y fecha, e indica si son datos DEMO o
-simulados. No incluye referencias de pedido ni de venta.
+simulados. Se abren directamente en Excel en español: van separados por punto y coma y con coma
+decimal. No incluye referencias de pedido ni de venta.
 
 ## Fuentes y sistema
 

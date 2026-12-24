@@ -1176,9 +1176,9 @@ def test_inventory_export_has_only_the_filtered_lots(
     panel.run()
     _go(panel, "Inventario")
     panel.multiselect(key="lot_size").select("EU 42").run()
-    header, *rows = csv.DictReader(files[-1].decode("utf-8-sig").splitlines()).reader
+    header, *rows = csv.DictReader(files[-1].decode("utf-8-sig").splitlines(), delimiter=";").reader
     (row,) = [dict(zip(header, values, strict=True)) for values in rows]
-    assert (row["disponibles"], row["coste_del_lote"], row["moneda"]) == ("2", "60.00", "USD")
+    assert (row["disponibles"], row["coste_del_lote"], row["moneda"]) == ("2", "60,00", "USD")
     assert row["modo"] == "SIMULADA"
 
 
@@ -1922,7 +1922,9 @@ def exported(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, str]]]
 
     def capture(label: str, data, *_args, **_options) -> None:
         if isinstance(data, bytes):
-            files[label] = list(csv.DictReader(data.decode("utf-8-sig").splitlines()))
+            files[label] = list(
+                csv.DictReader(data.decode("utf-8-sig").splitlines(), delimiter=";")
+            )
 
     monkeypatch.setattr("streamlit.download_button", capture)
     return files
@@ -1946,8 +1948,11 @@ def test_opportunities_export_follows_the_filters_and_marks_demo(
     panel.selectbox(key="f_data").select(True).run()
     (row,) = exported["Descargar estas oportunidades (CSV)"]
     assert (row["marca"], row["datos"], row["moneda"]) == ("DEMO", "DEMO (ficticio)", "EUR")
-    assert row["coste_estimado"] == "130.00"
-    assert float(row["roi_base_porcentaje"]) == opportunity.estimated_roi_basis_points / 100
+    assert row["coste_estimado"] == "130,00"
+    assert (
+        float(row["roi_base_porcentaje"].replace(",", "."))
+        == opportunity.estimated_roi_basis_points / 100
+    )
 
 
 def test_months_are_listed_and_exported(
@@ -1977,7 +1982,7 @@ def test_months_are_listed_and_exported(
     assert table["Beneficio realizado"].iloc[0] == "10,00 €"
     rows = exported["Descargar los meses (CSV)"]
     assert len(rows) == len(table) >= 2
-    assert (rows[0]["beneficio_realizado"], rows[0]["modo"]) == ("10.00", "SIMULADA")
+    assert (rows[0]["beneficio_realizado"], rows[0]["modo"]) == ("10,00", "SIMULADA")
 
 
 def test_operations_export_has_amounts_and_no_references(
@@ -1999,12 +2004,12 @@ def test_operations_export_has_amounts_and_no_references(
     assert len(purchases) == len(saved) == 3 and len(sales) == 2
     for row in purchases:
         expected = Money(inventory.purchase_total_cost(saved[row["compra"]]), row["moneda"])
-        assert row["coste_total"] == str(expected.to_decimal())
+        assert row["coste_total"] == str(expected.to_decimal()).replace(".", ",")
     # Un texto que parece una fórmula no se ejecuta al abrir el archivo.
     assert "'=HYPERLINK(1)" in {row["tienda"] for row in purchases}
     panel.toggle(key="only_waiting").set_value(True).run()
     (row,) = exported["Descargar estas ventas (CSV)"]
-    assert (row["importe"], row["beneficio_realizado"]) == ("90.00", "")
+    assert (row["importe"], row["beneficio_realizado"]) == ("90,00", "")
 
 
 def test_variant_prices_can_be_exported(
@@ -2016,7 +2021,7 @@ def test_variant_prices_can_be_exported(
     rows = exported["Descargar estas observaciones (CSV)"]
     assert len(rows) == 5
     assert {(r["precio"], r["moneda"], r["origen"]) for r in rows} == {
-        ("180.00", "EUR", "Entrada manual")
+        ("180,00", "EUR", "Entrada manual")
     }
     assert all(datetime.fromisoformat(r["fecha"]).utcoffset() is not None for r in rows)
     # Sin enlace, la celda queda vacía en vez de decir «None».

@@ -5,12 +5,11 @@ Aquí no hay fórmulas de negocio: solo formato.
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from app.domain.money import Money, MoneyError, parse_amount
+from app.domain.money import Money, MoneyError, parse_amount, without_thousands
 
 LABELS = {
     # estados de oportunidad
@@ -80,26 +79,12 @@ def editable_amount(amount_minor: int, currency: str) -> str:
     return str(Money(amount_minor, currency).to_decimal()).replace(".", ",")
 
 
-def _without_thousands(text: str) -> str:
-    """Quita los puntos de miles de ``"1.234,50"``. ``"1.234"`` puede ser mil o uno: no se adivina.
-
-    Sin esto, quien escribiera mil euros guardaría uno.
-    """
-    text = text.strip()
-    if re.fullmatch(r"-?\d{1,3}[.,]\d{3}", text):
-        plain = re.sub(r"[.,]", "", text)
-        raise MoneyError(f"{text!r} es ambiguo. Escríbelo sin separar los miles: {plain}")
-    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+,\d+", text):
-        return text.replace(".", "")
-    return text
-
-
 def amount(text: str, name: str, currency: str = "EUR") -> int:
     """Importe escrito por el usuario (``"12,50"``) en céntimos."""
     if not text.strip():
         raise MoneyError(f"{name}: escribe un importe (0 si no hay)")
     try:
-        value = parse_amount(_without_thousands(text), currency)
+        value = parse_amount(without_thousands(text), currency)
     except MoneyError as exc:
         raise MoneyError(f"{name}: {exc}") from exc
     if value < 0:
