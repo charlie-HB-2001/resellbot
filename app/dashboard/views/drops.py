@@ -14,7 +14,13 @@ import streamlit as st
 from app.application import drops, products
 from app.application.alerts import is_web_url
 from app.dashboard.common import Page, form_expander, submit, texts
-from app.dashboard.components import empty_state, filter_panel, product_button, show_active_filters
+from app.dashboard.components import (
+    empty_state,
+    filter_panel,
+    product_button,
+    select_row,
+    show_active_filters,
+)
 from app.dashboard.formatting import (
     amount,
     editable_amount,
@@ -232,7 +238,9 @@ def _past_table(page: Page, past: list[Drop]) -> None:
         st.caption("Que haya pasado la fecha no confirma que el producto saliera a la venta.")
     st.caption("Marca una fila para editarla.")
     rows = list(reversed(past))
-    event = st.dataframe(
+    chosen = select_row(
+        "past_drop",
+        [d.id for d in rows],
         [
             {
                 "Producto": f"{d.product.brand} {d.product.name}",
@@ -245,15 +253,10 @@ def _past_table(page: Page, past: list[Drop]) -> None:
             }
             for d in rows
         ],
-        hide_index=True,
         column_config={"Tienda oficial": st.column_config.LinkColumn()},
-        on_select="rerun",
-        selection_mode="single-row",
-        key="past_drops_table",
     )
-    chosen = event.selection.rows
-    if chosen and chosen[0] < len(rows):
-        drop = rows[chosen[0]]
+    if chosen is not None:
+        drop = next(d for d in rows if d.id == chosen)
         name = f"{drop.product.brand} {drop.product.name}"
         if st.button(f"Editar {_plain(name)}", icon=":material/edit:", key="edit_past"):
             _edit(page, drop.id)

@@ -31,7 +31,6 @@ from app.domain.models import HypotheticalDecision, Recommendation
 from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
 
-RESULT = "bt_result"  # último informe calculado; se conserva al filtrar o cambiar de página
 MIN_CHART_POINTS = 5
 ESTIMATED, LATER = "Precio estimado", "Precio posterior"
 RIGHT, WRONG = "Acierto", "Error"
@@ -56,6 +55,11 @@ class Run:
     step_days: int
     horizon: timedelta
     only_recorded: bool
+
+
+# Último informe de cada base de datos. En memoria: se conserva al cambiar de página o recargar,
+# hasta que se reinicia el panel.
+_last_run: dict[str, Run] = {}
 
 
 def render(page: Page) -> None:
@@ -236,7 +240,7 @@ def _backtest(page: Page) -> None:
         costs = cost_fields(session, settings, "bt")
         submitted = st.form_submit_button("Simular")
     if submitted:
-        st.session_state.pop(RESULT, None)
+        _last_run.pop(settings.database_url, None)
         try:
             result = backtesting.backtest_variant(
                 session,
@@ -256,7 +260,7 @@ def _backtest(page: Page) -> None:
         except (ApplicationError, ValueError) as exc:
             st.error(str(exc))
             return
-        st.session_state[RESULT] = Run(
+        _last_run[settings.database_url] = Run(
             result=result,
             executed_at=datetime.now(UTC),
             target=" · ".join(
@@ -270,7 +274,7 @@ def _backtest(page: Page) -> None:
             horizon=timedelta(days=int(horizon)),
             only_recorded=only_recorded,
         )
-    if run := st.session_state.get(RESULT):
+    if run := _last_run.get(settings.database_url):
         _report(run, settings)
 
 

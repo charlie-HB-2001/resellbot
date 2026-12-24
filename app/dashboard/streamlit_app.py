@@ -26,6 +26,7 @@ if not getattr(app, "is_current", bool)():
 from app.config import get_settings
 from app.dashboard.access import is_allowed, on_community_cloud
 from app.dashboard.common import Page
+from app.dashboard.components import restore_remembered
 from app.dashboard.header import show_data_status, show_header
 from app.dashboard.views import (
     backtest,
@@ -176,6 +177,7 @@ def main() -> None:
         # Registra las direcciones para que, tras la contraseña, se abra la página pedida.
         st.navigation(menu, position="hidden")
         return
+    restore_remembered()
     st.logo(LOGO, size="large")
     chosen = st.navigation(menu, expanded=True)
     # Un enlace de Telegram (/?producto=3) abre directamente la ficha, solo al entrar.

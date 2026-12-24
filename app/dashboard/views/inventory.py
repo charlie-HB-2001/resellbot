@@ -19,6 +19,8 @@ from app.dashboard.components import (
     empty_state,
     filter_panel,
     product_button,
+    remember,
+    select_row,
     show_active_filters,
 )
 from app.dashboard.formatting import amount, decimal_amount, iso_local, label, local_time, money
@@ -175,6 +177,7 @@ def _toolbar(stock: list[Stock]) -> list[Stock]:
     with filter_panel("lot_filters", NO_FILTERS, row):
         found, applied = _filtered(stock)
     order = row.selectbox("Ordenar por", list(LotOrder), key="lot_order", width=250)
+    remember("lot_order")
     show_active_filters(applied)
     return _sorted(found, order)
 
@@ -226,11 +229,11 @@ def _costs(found: list[Stock]) -> str:
 
 
 def _table(page: Page, found: list[Stock]) -> Stock | None:
-    # Streamlit recuerda la posición de la fila marcada: si cambian las filas, se desmarca.
-    key = f"lots_{'_'.join(str(s.lot.id) for s in found)}"
     only_euros = all(s.lot.currency == BASE_CURRENCY for s in found)
     number_format = "euro" if only_euros else "localized"  # con varias, la moneda va en su columna
-    selection = st.dataframe(
+    chosen = select_row(
+        "lot",
+        [s.lot.id for s in found],
         [
             {
                 "Producto": products.variant_label(s.lot.variant),
@@ -248,18 +251,13 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
             }
             for s in found
         ],
-        hide_index=True,
-        key=key,
-        on_select="rerun",
-        selection_mode="single-row",
         column_config={
             "Producto": st.column_config.Column(width=190),
             "Coste por unidad": st.column_config.NumberColumn(format=number_format),
             "Coste del lote": st.column_config.NumberColumn(format=number_format),
         },
     )
-    rows = selection["selection"]["rows"]
-    return found[rows[0]] if rows else None
+    return next((s for s in found if s.lot.id == chosen), None)
 
 
 def _export(page: Page, found: list[Stock]) -> list[dict[str, object]]:
