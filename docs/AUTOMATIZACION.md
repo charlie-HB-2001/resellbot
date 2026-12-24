@@ -21,6 +21,7 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 | `recalculate`          | Repite las oportunidades abiertas con datos de hoy   | 360 min | No      |
 | `send_alerts`          | Envía las alertas de oportunidades pendientes        | 10 min  | No      |
 | `stale_orders`         | Avisa de pedidos sin novedades                       | 720 min | Sí      |
+| `backup`               | Copia la base de datos en este equipo                | 24 h    | Sí      |
 | `daily_summary`        | Resumen diario                                       | 09:00   | No      |
 
 - **Hoy no hay conectores reales**, así que `refresh_observations` no consulta nada. Los
@@ -30,7 +31,11 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 - **Reintentos:** si falla, a los 1, 5 y 15 minutos; después, a su hora normal. Un error de
   permiso no se reintenta antes de su hora.
 - **Pausa:** la general detiene las tareas no críticas. `stale_orders` sigue porque afecta a
-  dinero ya gastado; se puede pausar aparte en el panel.
+  dinero ya gastado, y `backup` porque protege tus datos; se pueden pausar aparte en el panel.
+- **Copias:** `backup` guarda una copia verificada al día en `backups/diarias`, junto a la base de
+  datos (por defecto, `data/backups/diarias`), y conserva las últimas `BACKUP_KEEP`. Si el equipo
+  estaba apagado, la hace al arrancar. No incluye los precios de fuentes que prohíben archivarlos.
+  Descarga una de vez en cuando desde «Fuentes y sistema > Copias» y guárdala en otro sitio.
 - **Recalcular** solo guarda un cálculo nuevo si cambia el resultado.
 - Se conserva el registro de ejecuciones de los últimos 30 días.
 
@@ -142,5 +147,6 @@ personales en notas ni referencias.
 | `STALE_ORDER_DAYS`            | `10`        | Días sin cambios para avisar de un pedido          |
 | `DASHBOARD_PASSWORD`          | vacío       | Contraseña del panel: [SEGURIDAD.md](SEGURIDAD.md) |
 | `DAILY_SUMMARY_TIME`          | `09:00`     | Hora local del resumen                             |
+| `BACKUP_KEEP`                 | `14`        | Copias diarias que se conservan                    |
 | `TASK_INTERVALS_MINUTES`      | `{}`        | JSON, p. ej. `{"send_alerts": 5}`                  |
 | `CONNECTOR_INTERVALS_MINUTES` | `{}`        | JSON, p. ej. `{"stockx": 720}`                     |

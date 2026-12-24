@@ -29,6 +29,7 @@ from app.domain.errors import ErrorKind, error_label
 from app.domain.models import SourceType, TaskStatus
 from app.domain.money import BASE_CURRENCY
 from app.infrastructure.connectors.base import ConnectorInfo
+from app.infrastructure.database.backup import BackupError, list_daily_backups, sqlite_path_from_url
 from app.infrastructure.database.models import Source, TaskState
 
 TASK_STATUS_LABELS = {
@@ -44,6 +45,7 @@ TASK_EFFECTS = {
     "recalculate": "Vuelve a calcular las oportunidades abiertas con los últimos precios.",
     "send_alerts": "Envía por Telegram las alertas de oportunidades que estén pendientes.",
     "stale_orders": "Avisa por Telegram de los pedidos que llevan días sin novedades.",
+    "backup": "Copia la base de datos en este equipo y borra las copias más antiguas.",
     "daily_summary": "Envía por Telegram el resumen del día.",
 }
 ERROR_ADVICE = {
@@ -133,8 +135,8 @@ def render(page: Page) -> None:
 
     _attention(page, sources, capital)
     _general(page, services, definitions, running, paused)
-    tasks, connectors, errors, limits = st.tabs(
-        ["Tareas", "Fuentes", "Errores", "Capital y límites"], key="system_tabs"
+    tasks, connectors, errors, limits, copies = st.tabs(
+        ["Tareas", "Fuentes", "Errores", "Capital y límites", "Copias"], key="system_tabs"
     )
     with tasks:
         _tasks(page, definitions, states, running, paused)
@@ -144,6 +146,8 @@ def render(page: Page) -> None:
         _errors(page, definitions, states, sources)
     with limits:
         _capital(page, capital)
+    with copies:
+        _backups(page)
 
 
 # --- Estado general -------------------------------------------------------------------
@@ -644,3 +648,54 @@ def _capital(page: Page, status: CapitalStatus) -> None:
             "y 50 € sin comprometer: quedan 300 € para compras."
         )
     st.caption("Se cambian en el archivo .env con las variables CAPITAL__*.")
+
+
+# --- Copias de seguridad --------------------------------------------------------------
+
+
+def _backups(page: Page) -> None:
+    if on_community_cloud():
+        st.write("En la app publicada no se guardan copias: sus datos se pierden al reiniciarse.")
+        return
+    try:
+        path = sqlite_path_from_url(page.settings.database_url)
+    except BackupError as exc:
+        st.info(str(exc))
+        return
+    found = list_daily_backups(path)
+    st.write(
+        f"El worker hace una copia al día y conserva las {page.settings.backup_keep} últimas. "
+        "También puedes hacerla ahora con la tarea «Copia de seguridad»."
+    )
+    if not found:
+        st.info("Todavía no hay ninguna copia automática.")
+        return
+    st.dataframe(
+        [
+            {
+                "Copia": copy.name,
+                "Fecha": local_time(
+                    datetime.fromtimestamp(stat.st_mtime, UTC), page.settings.timezone
+                ),
+                "Tamaño (KB)": stat.st_size // 1024,
+            }
+            for copy in found
+            for stat in (copy.stat(),)
+        ],
+        hide_index=True,
+    )
+    st.caption(
+        f"Están en {found[0].parent}. Si el disco se estropea se pierden también: descarga una de "
+        "vez en cuando y guárdala en otro sitio. No llevan los precios de StockX, porque sus "
+        "condiciones no permiten archivarlos."
+    )
+    st.download_button(
+        "Descargar la última copia",
+        found[0].read_bytes,  # se lee al pulsar, no en cada visita
+        found[0].name,
+        "application/vnd.sqlite3",
+        icon=":material/download:",
+        on_click="ignore",
+        key="download_backup",
+    )
+    st.caption("Para restaurarla, sigue los pasos de «Copias de seguridad» del README.")
