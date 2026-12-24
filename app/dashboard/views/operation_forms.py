@@ -31,7 +31,7 @@ from app.dashboard.formatting import amount, editable_amount, label, local_time,
 from app.domain.models import PurchaseStatus, RecordType, SaleStatus
 from app.domain.money import BASE_CURRENCY
 from app.domain.profitability import AcquisitionCosts, allocate_unit_costs, net_sale_revenue
-from app.infrastructure.database.models import InventoryLot, Purchase, Sale
+from app.infrastructure.database.models import InventoryLot, Purchase, Sale, Variant
 
 IGNORE_LIMITS = "Registrar aunque supere un límite de capital"
 FIELD_LABELS = {
@@ -272,6 +272,7 @@ def _purchase_review(page: Page, data: dict[str, Any]) -> None:
             ignore_limits=ignore,
             idempotency_key=idempotency_key("purchase"),
         )
+        st.session_state["move_purchase"] = purchase.id  # lo siguiente será cambiar su estado
         return _with_warnings(f"Compra {purchase.id} registrada.", purchase)
 
     _review("purchase", "Revisa la compra", facts, notes, "Guardar compra", save, session)
@@ -297,6 +298,10 @@ def can_move_sale(sale: Sale) -> bool:
     return bool(inventory.SALE_TRANSITIONS[SaleStatus(sale.status)])
 
 
+def _movable_text(record: Purchase | Sale, variant: Variant) -> str:
+    return f"{record.id} · {products.variant_label(variant)} · {status_text(record.status)}"
+
+
 def purchase_status_form(page: Page, purchases: list[Purchase]) -> None:
     session, settings = page.session, page.settings
     movable = {p.id: p for p in purchases if can_move_purchase(p)}
@@ -306,9 +311,7 @@ def purchase_status_form(page: Page, purchases: list[Purchase]) -> None:
         purchase_id = st.selectbox(
             "Compra",
             list(movable),
-            format_func=texts(
-                movable, lambda i: f"{i} · {products.variant_label(movable[i].variant)}"
-            ),
+            format_func=texts(movable, lambda i: _movable_text(movable[i], movable[i].variant)),
             key="move_purchase",
         )
         purchase = movable[purchase_id]
@@ -479,6 +482,7 @@ def _sale_review(page: Page, lot: InventoryLot, data: dict[str, Any]) -> None:
             simulation=settings.simulation_mode,
             idempotency_key=idempotency_key("sale"),
         )
+        st.session_state["move_sale"] = sale.id
         kind = "Anuncio" if status == SaleStatus.LISTED else "Venta"
         return f"{kind} {sale.id}: guardado como «{status_text(status)}»."
 
@@ -497,8 +501,7 @@ def sale_status_form(page: Page, sales: list[Sale]) -> None:
             "Venta",
             list(movable),
             format_func=texts(
-                movable,
-                lambda i: f"{i} · {products.variant_label(movable[i].inventory_lot.variant)}",
+                movable, lambda i: _movable_text(movable[i], movable[i].inventory_lot.variant)
             ),
             key="move_sale",
         )
