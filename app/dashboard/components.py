@@ -69,7 +69,58 @@ def product_button(
         st.switch_page(page.pages["Producto"], query_params={"producto": str(product_id)})
 
 
+# --- Listas con detalle -------------------------------------------------------------------
+
+
+def open_row(name: str, record_id: int | None) -> None:
+    """Marca una fila de ``select_row`` desde fuera de la tabla, o cierra su detalle."""
+    st.session_state[f"open_{name}"] = record_id
+    st.session_state[f"{name}_version"] = st.session_state.get(f"{name}_version", 0) + 1
+
+
+def select_row(
+    name: str, ids: Sequence[int], rows: Sequence[Mapping[str, object]], **options: object
+) -> int | None:
+    """Una tabla, y el id de la fila marcada en ella.
+
+    Streamlit recuerda la posición de la fila marcada, no su contenido. Por eso la tabla se
+    renueva cuando cambian las filas o su orden, con el mismo registro marcado si sigue en ella.
+    También se conserva al cambiar de página.
+    """
+    opened, default = f"open_{name}", f"{name}_default"
+    key = f"{name}_{st.session_state.get(f'{name}_version', 0)}_{'_'.join(map(str, ids))}"
+    if key not in st.session_state:
+        chosen = st.session_state.get(opened)
+        st.session_state[default] = [ids.index(chosen)] if chosen in ids else []
+    selection = st.dataframe(
+        rows,
+        hide_index=True,
+        key=key,
+        on_select="rerun",
+        selection_mode="single-row",
+        selection_default={"selection": {"rows": st.session_state[default]}},
+        **options,
+    )
+    marked = selection["selection"]["rows"]
+    st.session_state[opened] = ids[marked[0]] if marked else None
+    return st.session_state[opened]
+
+
 # --- Filtros ----------------------------------------------------------------------------
+
+KEPT = "kept_widgets"  # claves de los filtros que sobreviven a un cambio de página
+
+
+def remember(*keys: str) -> None:
+    """Conserva el valor de estos controles aunque se cambie de página."""
+    st.session_state.setdefault(KEPT, set()).update(keys)
+
+
+def restore_remembered() -> None:
+    """Streamlit olvida los controles que no se dibujan: hay que renovarlos en cada ejecución."""
+    for key in st.session_state.get(KEPT, ()):
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
 
 
 @contextmanager
@@ -80,6 +131,7 @@ def filter_panel(
 
     ``no_filters`` tiene el valor de cada filtro cuando no filtra.
     """
+    remember(*no_filters)
     active = sum(st.session_state.get(name, empty) != empty for name, empty in no_filters.items())
     # Con la clave fija, el panel de filtros no se cierra al cambiar el número del título.
     with (st if row is None else row).popover(

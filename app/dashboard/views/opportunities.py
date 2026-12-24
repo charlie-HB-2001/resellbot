@@ -11,7 +11,15 @@ from app.application.opportunities import OpportunityFilter, OpportunityOrder
 from app.application.tasks import alert_policy
 from app.config import Settings
 from app.dashboard.common import Page, load_variants, recommendation_text, submit
-from app.dashboard.components import download_csv, empty_state, filter_panel, show_active_filters
+from app.dashboard.components import (
+    download_csv,
+    empty_state,
+    filter_panel,
+    open_row,
+    remember,
+    select_row,
+    show_active_filters,
+)
 from app.dashboard.costs import cost_fields, target_fields
 from app.dashboard.formatting import decimal_amount, iso_local, label
 from app.dashboard.views.opportunity_detail import show_detail
@@ -49,7 +57,7 @@ NO_FILTERS = {
     "f_age": None,
     "f_data": None,
 }
-OPEN = "open_opportunity"  # id de la oportunidad con el detalle abierto
+TABLE = "opportunity"
 
 
 def render(page: Page) -> None:
@@ -93,7 +101,13 @@ def _list(page: Page, everything: list[Opportunity], now: datetime) -> None:
     if chosen is not None:
         with st.container(border=True):
             show_detail(page, chosen, now)
-            st.button("Cerrar detalle", icon=":material/close:", key="close", on_click=_close)
+            st.button(
+                "Cerrar detalle",
+                icon=":material/close:",
+                key="close",
+                on_click=open_row,
+                args=(TABLE, None),
+            )
 
 
 def _toolbar(
@@ -106,6 +120,7 @@ def _toolbar(
         "Ordenar por", list(ORDERS), format_func=ORDERS.get, key="order", width=220
     )
     include_closed = row.checkbox("Incluir descartadas y cerradas", key="include_closed")
+    remember("order", "include_closed")
     show_active_filters(_active_filters(chosen_filter))
     return chosen_filter, order, include_closed
 
@@ -138,7 +153,7 @@ def _filters(everything: list[Opportunity]) -> OpportunityFilter:
         placeholder="Todas",
         key="f_confidence",
     )
-    score = left.slider("Puntuación mínima", 0, 100, 0, key="f_score")
+    score = left.slider("Puntuación mínima", 0, 100, key="f_score")
     roi = right.number_input("ROI mínimo (%)", value=None, step=5, key="f_roi")
     age = left.selectbox(
         "Antigüedad máxima de los datos", list(AGES), format_func=AGES.get, key="f_age"
@@ -175,30 +190,12 @@ def _active_filters(chosen: OpportunityFilter) -> list[str]:
     return active
 
 
-def _close() -> None:
-    st.session_state[OPEN] = None
-    st.session_state["table_version"] = st.session_state.get("table_version", 0) + 1
-
-
 def _table(found: list[Opportunity], now: datetime) -> Opportunity | None:
-    """La lista, y la oportunidad marcada en ella.
-
-    Streamlit recuerda la posición de la fila marcada, no su contenido. Por eso la tabla
-    se renueva cuando cambian las filas o su orden, con la misma oportunidad marcada.
-    """
-    ids = [o.id for o in found]
-    version = st.session_state.get("table_version", 0)
-    key = f"opportunities_{version}_{'_'.join(map(str, ids))}"
-    if key not in st.session_state:
-        opened = st.session_state.get(OPEN)
-        st.session_state["table_default"] = [ids.index(opened)] if opened in ids else []
-    selection = st.dataframe(
+    """La lista, y la oportunidad marcada en ella."""
+    chosen = select_row(
+        TABLE,
+        [o.id for o in found],
         [_row(o, now) for o in found],
-        hide_index=True,
-        key=key,
-        on_select="rerun",
-        selection_mode="single-row",
-        selection_default={"selection": {"rows": st.session_state["table_default"]}},
         placeholder="Desconocido",
         column_config={
             "Producto": st.column_config.Column(width=190),
@@ -210,10 +207,7 @@ def _table(found: list[Opportunity], now: datetime) -> Opportunity | None:
             "Puntuación": st.column_config.Column(width=100),
         },
     )
-    rows = selection["selection"]["rows"]
-    chosen = found[rows[0]] if rows else None
-    st.session_state[OPEN] = chosen.id if chosen else None
-    return chosen
+    return next((o for o in found if o.id == chosen), None)
 
 
 def _row(opportunity: Opportunity, now: datetime) -> dict[str, object]:
@@ -296,7 +290,7 @@ def _calculate(page: Page) -> None:
                 config=settings.analysis,
             )
             session.commit()
-            st.session_state[OPEN] = opportunity.id
+            open_row(TABLE, opportunity.id)
             outcome = alerts.alert_opportunity(
                 session,
                 opportunity,

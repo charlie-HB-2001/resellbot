@@ -61,7 +61,8 @@ Riesgos y límites que siguen abiertos:
 
 - En móvil el menú no se cierra al elegir página y las tablas anchas se desplazan de lado.
 - Algunos textos propios de Streamlit salen en inglés.
-- Los filtros se borran al salir de la página.
+- Los filtros se conservan al cambiar de página, pero se borran al recargarla. El último informe de
+  Backtesting se borra al reiniciar el panel.
 - En las tablas que se pueden ordenar, los importes siguen el idioma del navegador.
 
 ## Lo que estas pruebas no demuestran

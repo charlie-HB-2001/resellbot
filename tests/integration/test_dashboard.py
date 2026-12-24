@@ -27,6 +27,7 @@ from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
 from app.dashboard import access, common
 from app.dashboard.views.drops import Group, group_of
+from app.dashboard.views.inventory import LotOrder
 from app.domain.errors import ErrorKind
 from app.domain.models import (
     Condition,
@@ -797,7 +798,7 @@ def test_summary_lists_only_confirmed_drops(panel: AppTest, session: Session) ->
 
 def _mark(panel: AppTest, row: int) -> None:
     """Marca una fila de la tabla de oportunidades, como un clic en el navegador."""
-    key = next(k for t in panel.dataframe if (k := t.key) and k.startswith("opportunities_"))
+    key = next(k for t in panel.dataframe if (k := t.key) and k.startswith("opportunity_"))
     panel.session_state[key] = {"selection": {"rows": [row], "columns": [], "cells": []}}
     panel.run()
     assert not panel.exception
@@ -1039,10 +1040,7 @@ def test_inventory_is_sorted_and_filtered_without_changing_it(
 def _open_lot(panel: AppTest, stock: dict[str, int]) -> None:
     panel.run()
     _go(panel, "Inventario")
-    key = f"lots_{stock['viejo']}_{stock['dolares']}_{stock['nuevo']}"
-    panel.session_state[key] = {"selection": {"rows": [0], "columns": [], "cells": []}}
-    panel.run()
-    assert not panel.exception
+    _open_row(panel, f"lot_0_{stock['viejo']}_{stock['dolares']}_{stock['nuevo']}")
 
 
 def test_lot_detail_tells_listed_from_sold_and_opens_the_operation(
@@ -1084,6 +1082,66 @@ def test_lot_detail_shows_the_lowest_price_worth_accepting(
     assert list(table["Marketplace"]) == ["Barato (ES)", "Caro (ES)"]
     assert list(table["Para no perder dinero"]) == ["28,73 €", "32,46 €"]
     assert table["Para un ROI del 50 %"][0] == "40,23 €"
+
+
+def test_open_lot_survives_filters_order_and_a_page_change(
+    panel: AppTest, stock: dict[str, int]
+) -> None:
+    _open_lot(panel, stock)
+
+    def opened() -> list[str]:
+        return [t.value for t in panel.text if t.value.startswith("Lote: ")]
+
+    (detail,) = opened()
+    panel.selectbox(key="lot_order").select(LotOrder.UNIT_COST).run()
+    assert opened() == [detail]
+    panel.selectbox(key="lot_state").select("Con unidades sin anunciar").run()
+    assert opened() == [detail]
+    _go(panel, "Tarifas")
+    _go(panel, "Inventario")
+    assert opened() == [detail]
+    assert panel.selectbox(key="lot_order").value == LotOrder.UNIT_COST
+    assert panel.selectbox(key="lot_state").value == "Con unidades sin anunciar"
+
+
+def test_filters_survive_a_page_change_and_can_still_be_cleared(
+    panel: AppTest, session: Session
+) -> None:
+    _add_opportunities(session)
+    panel.run()
+    _go(panel, "Oportunidades")
+    panel.multiselect(key="f_brand").set_value(["Alfa"]).run()
+    panel.slider(key="f_score").set_value(5).run()
+    panel.number_input(key="f_roi").set_value(1).run()
+    panel.checkbox(key="include_closed").check().run()
+    shown = _listed(panel)
+    for other in ("Tarifas", "Inventario", "Oportunidades"):
+        _go(panel, other)
+    panel.run()
+    assert _listed(panel) == shown
+    assert panel.multiselect(key="f_brand").value == ["Alfa"]
+    assert panel.slider(key="f_score").value == 5
+    assert panel.number_input(key="f_roi").value == 1
+    assert panel.checkbox(key="include_closed").value
+    panel.button(key="clear_filters").click().run()
+    assert panel.multiselect(key="f_brand").value == []
+    assert panel.slider(key="f_score").value == 0
+
+
+def test_a_remembered_filter_whose_value_is_gone_is_forgotten(
+    panel: AppTest, session: Session
+) -> None:
+    _add_opportunities(session)
+    panel.run()
+    _go(panel, "Oportunidades")
+    panel.multiselect(key="f_brand").set_value(["Alfa"]).run()
+    _go(panel, "Tarifas")
+    alfa = session.scalar(select(Product).filter_by(brand="Alfa"))
+    alfa.brand = "Gama"
+    session.commit()
+    _go(panel, "Oportunidades")
+    assert panel.multiselect(key="f_brand").value == []
+    assert len(_listed(panel)) > 1
 
 
 def test_inventory_export_has_only_the_filtered_lots(
@@ -1157,7 +1215,7 @@ def test_unsettled_sales_are_apart_and_open_with_their_history(
     assert list(table["Beneficio realizado"]) == ["—", "—"]
 
     panel.toggle(key="only_waiting").set_value(True).run()
-    _open_row(panel, "sales_2")
+    _open_row(panel, "sales_0_2")
     assert {m.label: m.value for m in panel.metric}["Beneficio realizado"] == "Todavía no"
     _click(panel, "Actualizar esta venta")
     assert panel.selectbox(key="move_sale").value == 2
@@ -1270,6 +1328,9 @@ def test_drops_filters(panel: AppTest, session: Session) -> None:
     panel.date_input(key="d_range").set_value((today, today + timedelta(days=30))).run()
     assert not panel.exception
     # Quedan fuera lo lejano, lo pasado y lo que no tiene fecha.
+    assert any("Se muestran 4 de 7." in c.value for c in panel.caption)
+    _go(panel, "Resumen")
+    _go(panel, "Lanzamientos")
     assert any("Se muestran 4 de 7." in c.value for c in panel.caption)
 
 
@@ -1566,6 +1627,11 @@ def test_backtest_with_enough_decisions_has_no_small_sample_warning(
     assert int(_metrics(panel)["Comparadas"]) >= 30
     assert "Estimaciones optimistas" in _metrics(panel)
     assert "Muestra insuficiente" not in " ".join(w.value for w in panel.warning)
+    # El informe sigue ahí al recargar la página, que empieza una sesión nueva.
+    reloaded = AppTest.from_file(panel._script_path, default_timeout=30)
+    reloaded.run()
+    _go(reloaded, "Backtesting")
+    assert _metrics(reloaded) == _metrics(panel)
     # Un error borra el informe anterior en vez de dejarlo como si fuera el nuevo.
     panel.date_input(key="bt_start").set_value(date.today())
     next(b for b in panel.button if b.label == "Simular").click().run()
@@ -1909,7 +1975,7 @@ def test_variant_prices_can_be_exported(
 def test_an_operation_opens_its_product(panel: AppTest, stock: dict[str, int]) -> None:
     panel.run()
     _go(panel, "Operaciones")
-    _open_row(panel, "sales_2_1")
+    _open_row(panel, "sales_0_2_1")
     _click(panel, "Ver ficha del producto")
     assert [t.value for t in panel.title] == ["Producto"]
     assert "Marca 41 Modelo" in [s.value for s in panel.subheader]

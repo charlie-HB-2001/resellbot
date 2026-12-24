@@ -9,7 +9,13 @@ import streamlit as st
 from app.application import history, inventory, products, results
 from app.application.summary import pending_sales_profit
 from app.dashboard.common import Page, texts
-from app.dashboard.components import download_csv, product_button, state_column
+from app.dashboard.components import (
+    download_csv,
+    product_button,
+    remember,
+    select_row,
+    state_column,
+)
 from app.dashboard.formatting import decimal_amount, iso_local, local_time, money
 from app.dashboard.views.operation_forms import (
     FIELD_LABELS,
@@ -89,13 +95,10 @@ def _selected[T: (Purchase, Sale)](
     name: str, records: list[T], rows: list[dict[str, object]], colors: dict
 ) -> T | None:
     """La lista, y la operación marcada en ella."""
-    # Streamlit recuerda la posición de la fila marcada: si cambian las filas, se desmarca.
-    selection = st.dataframe(
+    chosen = select_row(
+        name,
+        [r.id for r in records],
         rows,
-        hide_index=True,
-        key=f"{name}_{'_'.join(str(r.id) for r in records)}",
-        on_select="rerun",
-        selection_mode="single-row",
         column_config={
             "Producto": st.column_config.Column(width=190),
             "Estado": state_column(
@@ -103,8 +106,7 @@ def _selected[T: (Purchase, Sale)](
             ),
         },
     )
-    marked = selection["selection"]["rows"]
-    return records[marked[0]] if marked else None
+    return next((r for r in records if r.id == chosen), None)
 
 
 def _purchases(page: Page, purchases: list[Purchase]) -> None:
@@ -251,6 +253,7 @@ def _sales(page: Page, sales: list[Sale], report: results.ResultsReport) -> None
                 "No es beneficio realizado: lo será cuando estén completadas y marcadas como "
                 "cobradas."
             )
+        remember("only_waiting")
         if st.toggle("Ver solo las pendientes de cobro", key="only_waiting"):
             sales = waiting
     st.caption("Marca una fila para ver su detalle y su historial.")

@@ -10,7 +10,13 @@ from app.application import fees
 from app.application.alerts import is_web_url
 from app.config import Settings
 from app.dashboard.common import Page, form_expander, submit, texts
-from app.dashboard.components import filter_panel, list_filters, show_active_filters, state_column
+from app.dashboard.components import (
+    filter_panel,
+    list_filters,
+    select_row,
+    show_active_filters,
+    state_column,
+)
 from app.dashboard.formatting import (
     amount,
     editable_amount,
@@ -94,8 +100,9 @@ def _list(page: Page, current: list[FeeSchedule]) -> None:
     if not found:
         st.info("Ninguna tarifa cumple los filtros.")
         return
-    # Streamlit recuerda la posición de la fila marcada: si cambian las filas, se desmarca.
-    selection = st.dataframe(
+    chosen = select_row(
+        "fee",
+        [f.id for f in found],
         [
             {
                 "Marketplace": f.marketplace,
@@ -111,17 +118,13 @@ def _list(page: Page, current: list[FeeSchedule]) -> None:
             }
             for f in found
         ],
-        hide_index=True,
-        key=f"fees_{'_'.join(str(f.id) for f in found)}",
-        on_select="rerun",
-        selection_mode="single-row",
         column_config={
             "Estado": state_column("Estado", STATE_COLORS),
             "Fuente": st.column_config.LinkColumn(),
         },
     )
-    if marked := selection["selection"]["rows"]:
-        _actions(found[marked[0]])
+    if chosen is not None:
+        _actions(next(f for f in found if f.id == chosen))
 
 
 def _filtered(current: list[FeeSchedule]) -> list[FeeSchedule]:
