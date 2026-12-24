@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
@@ -21,6 +22,7 @@ from app.application.market_data import (
     record_observation,
 )
 from app.application.opportunities import load_price_points
+from app.application.pasted_prices import add_pasted_prices
 from app.domain.models import Condition, ObservationInput, ObservationType
 from app.infrastructure.connectors.manual_csv import parse_observations_csv
 from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
@@ -210,3 +212,48 @@ def test_accented_capitals_match_what_is_already_stored(session: Session) -> Non
     assert session.scalar(select(func.count()).select_from(Product)) == 1
     assert session.scalar(select(func.count()).select_from(Source)) == 1
     assert session.scalar(select(func.count()).select_from(MarketObservation)) == 2
+
+
+def _paste(session: Session, text: str):
+    variant = session.scalar(select(Variant))
+    if variant is None:
+        variant = Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42")
+        session.add(variant)
+        session.flush()
+    return add_pasted_prices(
+        session,
+        text,
+        variant_id=variant.id,
+        source="Mis ventas",
+        observation_type=ObservationType.COMPLETED_SALE,
+        condition=Condition.NEW,
+        timezone=ZoneInfo("Europe/Madrid"),
+        now=NOW,
+    )
+
+
+def test_pasted_prices_are_saved_once(session: Session) -> None:
+    first = _paste(session, "01/11/2026 189,50\n\n02/11/2026\t18:30\t1.234,50 €\n3/11/2026;200")
+    assert (first.saved, first.repeated) == (3, 0)
+    rows = list(session.scalars(select(MarketObservation).order_by(MarketObservation.id)))
+    assert [r.price_minor for r in rows] == [18950, 123450, 20000]
+    assert rows[1].observed_at == datetime(2026, 11, 2, 17, 30, tzinfo=UTC)
+    again = _paste(session, "01/11/2026 189,50\n04/11/2026 210")
+    assert (again.saved, again.repeated) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("line", "reason"),
+    [
+        ("189,50", "escribe la fecha"),
+        ("11/31/2026 189", "fecha no válida"),
+        ("01/01/2030 189", "futuro"),
+        ("01/11/2026 1.200", "ambiguo"),
+        ("01/11/2026 0", "positivo"),
+        ("01/11/2026 189 USD", "no numérico"),
+    ],
+)
+def test_one_wrong_line_saves_nothing(session: Session, line: str, reason: str) -> None:
+    with pytest.raises(RuleViolation, match=f"Línea 2: .*{reason}"):
+        _paste(session, f"01/11/2026 189\n{line}")
+    assert session.scalar(select(func.count()).select_from(MarketObservation)) == 0

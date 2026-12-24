@@ -108,7 +108,8 @@ def _local_datetime(text: str, timezone: tzinfo) -> datetime | None:
     return None
 
 
-def _parse_datetime(text: str, now: datetime, timezone: tzinfo) -> datetime:
+def parse_datetime(text: str, now: datetime, timezone: tzinfo) -> datetime:
+    """Fecha en UTC. Sin zona horaria se entiende local, con el día delante."""
     try:
         value = _local_datetime(text, timezone) or datetime.fromisoformat(text)
     except ValueError as exc:
@@ -144,7 +145,7 @@ def _parse_row(
             reasons.append(str(exc))
     if values.get("observed_at"):
         try:
-            observed_at = _parse_datetime(values["observed_at"], now, timezone)
+            observed_at = parse_datetime(values["observed_at"], now, timezone)
         except ValueError as exc:
             reasons.append(str(exc))
     if values.get("currency"):

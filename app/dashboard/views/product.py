@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.application import connectors, drops, opportunities, products
 from app.application.alerts import is_web_url
-from app.application.errors import PERSISTENCE_MESSAGE
+from app.application.errors import PERSISTENCE_MESSAGE, RuleViolation
 from app.application.market_data import (
     MAX_REASON,
     ImportReport,
@@ -26,6 +26,7 @@ from app.application.market_data import (
     import_observations,
     list_observations,
 )
+from app.application.pasted_prices import add_pasted_prices
 from app.application.summary import upcoming_drops
 from app.config import Settings
 from app.dashboard.common import Page, form_expander, submit, texts
@@ -497,6 +498,7 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
         _variant_form(session, product)
     if variant:
         _observation_form(session, page.settings, variant)
+        _paste_form(session, page.settings, variant)
     if product:
         _edit_product(session, product)
     if variant:
@@ -737,3 +739,53 @@ def _observation_form(session: Session, settings: Settings, variant: Variant) ->
                 return f"Precio guardado en {title}: {price_text}, {label(kind).lower()}."
 
             submit(session, save_observation)
+
+
+def _paste_form(session: Session, settings: Settings, variant: Variant) -> None:
+    title = products.variant_label(variant)
+    with form_expander("Pegar varios precios", "paste_expander"), st.form("paste"):
+        st.text(f"Se guardan en: {title}")
+        st.caption(
+            "Uno por línea, en euros, con la fecha delante. La hora es opcional. Los que ya estén "
+            "guardados se saltan; si hubo dos ventas iguales el mismo día, pon la hora de cada una."
+        )
+        text = st.text_area(
+            "Fechas y precios",
+            # Una por variante: lo pegado para una talla no debe acabar en otra.
+            key=f"paste_text_{variant.id}",
+            height=180,
+            placeholder="31/12/2026 189,50\n30/12/2026 18:30 192",
+        )
+        left, right = st.columns(2)
+        source = left.text_input("Fuente", key="paste_source")
+        kind = left.selectbox(
+            "Tipo",
+            [ObservationType.COMPLETED_SALE, ObservationType.ACTIVE_LISTING],
+            index=None,
+            placeholder="Elige uno",
+            format_func=label,
+            key="paste_type",
+        )
+        condition = right.selectbox(
+            "Condición", [Condition.NEW, Condition.USED], format_func=label, key="paste_condition"
+        )
+        region = right.text_input("Región (vacía si no se conoce)", key="paste_region")
+        if st.form_submit_button("Guardar precios"):
+
+            def save() -> str:
+                if kind is None:
+                    raise RuleViolation("Indica si son ventas completadas o anuncios")
+                result = add_pasted_prices(
+                    session,
+                    text,
+                    variant_id=variant.id,
+                    source=source,
+                    observation_type=kind,
+                    condition=condition,
+                    region=region,
+                    timezone=settings.timezone,
+                )
+                message = f"Precios guardados en {title}: {result.saved}."
+                return message + (f" Repetidos: {result.repeated}." if result.repeated else "")
+
+            submit(session, save)
