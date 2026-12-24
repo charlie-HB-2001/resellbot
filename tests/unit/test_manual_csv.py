@@ -63,3 +63,31 @@ def test_optional_region_and_sample_size() -> None:
     parsed = parse_observations_csv(text, NOW)
     assert [(o.region, o.sample_size) for _, o in parsed.rows] == [("ES", 12), (None, None)]
     assert "sample_size" in parsed.errors[0].reasons[0]
+
+
+def test_file_saved_by_spanish_excel_is_accepted() -> None:
+    text = (FIXTURES / "observaciones_validas.csv").read_text()
+    header, *rows = text.splitlines()
+    excel = "\ufeff" + "\r\n".join(line.replace(",", ";") for line in (header, *rows))
+    parsed = parse_observations_csv(excel, NOW)
+    assert parsed.errors == [] and parsed.rows == parse_observations_csv(text, NOW).rows
+
+
+@pytest.mark.parametrize(("price", "minor"), [("1.234,50", 123450), ("189,5", 18950)])
+def test_spanish_prices(price: str, minor: int) -> None:
+    ((_, row),) = parse_observations_csv(_priced(price), NOW).rows
+    assert row.price_minor == minor
+
+
+@pytest.mark.parametrize("price", ["1.200", "1,200"])
+def test_a_price_that_could_be_a_thousand_or_one_is_rejected(price: str) -> None:
+    (error,) = parse_observations_csv(_priced(price), NOW).errors
+    assert "1200" in " ".join(error.reasons)
+
+
+def _priced(price: str) -> str:
+    return (
+        "brand;product_name;sku;size;source;observed_at;price;currency;observation_type;"
+        "condition;source_reference\n"
+        f"Marca;Modelo;;EU 42;Fuente;2026-11-01T10:00:00Z;{price};EUR;completed_sale;new;\n"
+    )

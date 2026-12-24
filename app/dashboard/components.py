@@ -7,6 +7,7 @@ import io
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import altair as alt
 import streamlit as st
@@ -171,19 +172,20 @@ def show_active_filters(applied: Sequence[str]) -> None:
 
 
 def csv_bytes(rows: Sequence[Mapping[str, object]]) -> bytes:
+    """Como lo espera Excel en español: punto y coma entre columnas y coma decimal."""
     text = io.StringIO()
-    writer = csv.DictWriter(text, list(rows[0]))
+    writer = csv.DictWriter(text, list(rows[0]), delimiter=";")
     writer.writeheader()
-    writer.writerows(
-        {
-            name: f"'{value}"
-            if isinstance(value, str) and value.startswith(FORMULA_STARTS)
-            else value
-            for name, value in row.items()
-        }
-        for row in rows
-    )
+    writer.writerows({name: _csv_cell(value) for name, value in row.items()} for row in rows)
     return text.getvalue().encode("utf-8-sig")  # con marca, para que Excel lea las tildes
+
+
+def _csv_cell(value: object) -> object:
+    if isinstance(value, Decimal | float):
+        return str(value).replace(".", ",")
+    if isinstance(value, str) and value.startswith(FORMULA_STARTS):
+        return f"'{value}"
+    return value
 
 
 def download_csv(label: str, name: str, rows: Sequence[Mapping[str, object]]) -> None:

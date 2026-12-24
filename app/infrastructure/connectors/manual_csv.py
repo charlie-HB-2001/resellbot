@@ -20,7 +20,7 @@ from app.domain.models import (
     SourceType,
     normalize_size,
 )
-from app.domain.money import MoneyError, parse_amount, validate_currency
+from app.domain.money import MoneyError, parse_amount, validate_currency, without_thousands
 from app.infrastructure.connectors.base import (
     Availability,
     ConnectorError,
@@ -131,7 +131,7 @@ def _parse_row(raw: dict[str, str], now: datetime) -> ObservationInput | list[st
             reasons.append(str(exc))
     if values.get("price") and currency:
         try:
-            price_minor = parse_amount(values["price"], currency)
+            price_minor = parse_amount(without_thousands(values["price"]), currency)
         except MoneyError as exc:
             reasons.append(str(exc))
         else:
@@ -187,7 +187,10 @@ def parse_observations_csv(text: str, now: datetime | None = None) -> FetchResul
     ``errors``.
     """
     now = now or datetime.now(UTC)
-    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+    text = text.lstrip("\ufeff")
+    # Excel en español separa con punto y coma. En la cabecera no puede haber otro uso.
+    delimiter = ";" if ";" in text.split("\n", 1)[0] else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     _check_header(reader.fieldnames)
     result = FetchResult()
     for raw in reader:
