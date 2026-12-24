@@ -68,6 +68,38 @@ def tag_simulation(text: str, *, simulation: bool) -> str:
     return f"{SIMULATION_TAG}\n{text}" if simulation else text
 
 
+@dataclass(frozen=True, slots=True)
+class DeliveryHistory:
+    """Últimos envíos guardados: lo único que demuestra si Telegram funciona."""
+
+    last_sent_at: datetime | None
+    last_failed_at: datetime | None
+
+    @property
+    def failing(self) -> bool:
+        if self.last_failed_at is None:
+            return False
+        return self.last_sent_at is None or self.last_failed_at > self.last_sent_at
+
+
+def delivery_history(session: Session) -> DeliveryHistory:
+    failed = Notification.status == NotificationStatus.FAILED.value
+    return DeliveryHistory(
+        session.scalar(
+            select(Notification.sent_at)
+            .where(Notification.sent_at.is_not(None))
+            .order_by(Notification.sent_at.desc())
+            .limit(1)
+        ),
+        session.scalar(
+            select(Notification.last_attempt_at)
+            .where(failed)
+            .order_by(Notification.last_attempt_at.desc())
+            .limit(1)
+        ),
+    )
+
+
 def _rate_limited(session: Session, max_per_hour: int, now: datetime) -> bool:
     recent = session.scalar(
         select(func.count(Notification.id)).where(Notification.sent_at > now - timedelta(hours=1))
