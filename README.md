@@ -101,10 +101,9 @@ para probar con datos de demostración:
   `DASHBOARD_PASSWORD` ([cómo](docs/SEGURIDAD.md#panel)) o restríngela en «App settings > Sharing».
 - **No hay programador** ni comandos de Telegram: las tareas solo se ejecutan a mano desde
   «Fuentes y sistema».
-- Tras una actualización, si el panel dice que la base de datos no está al día, pulsa «Copiar y
-  actualizar la base de datos». Si sigue fallando, reinicia con «Reboot app».
-- Si tras una actualización sale `ImportError`, la aplicación sigue usando código anterior: entra en
-  «Manage app» y pulsa «Reboot app». Hazlo después de cada actualización.
+- Tras una actualización, el panel carga el código nuevo y actualiza la base de datos por su cuenta.
+  Si aun así sale un `ImportError`, o cambian las dependencias, entra en «Manage app» y pulsa
+  «Reboot app».
 
 El panel lo recuerda en todas las páginas cuando se abre desde `*.streamlit.app`. Para llevar tus
 compras y ventas reales, úsalo en tu equipo.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Lock
 
 from alembic import command
 from alembic.config import Config
@@ -13,6 +14,7 @@ from app.infrastructure.database.backup import backup_database, sqlite_path_from
 ROOT = Path(__file__).resolve().parents[3]
 # Columna añadida en la última migración: si existe, el esquema está al día.
 NEWEST_COLUMN = ("sources", "suspended_until")
+_UPGRADING = Lock()
 
 
 def upgrade_schema(database_url: str) -> None:
@@ -48,3 +50,10 @@ def backup_and_upgrade(database_url: str) -> Path:
     backup = backup_database(path, path.parent / "backups")
     upgrade_schema(database_url)
     return backup
+
+
+def upgrade_if_needed(engine: Engine, database_url: str) -> None:
+    """Como ``backup_and_upgrade``, sin repetirlo si dos visitas llegan a la vez."""
+    with _UPGRADING:
+        if can_upgrade(inspect(engine)):
+            backup_and_upgrade(database_url)

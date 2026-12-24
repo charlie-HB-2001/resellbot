@@ -523,6 +523,20 @@ def test_previous_version_can_be_upgraded_from_the_panel(tmp_path: Path, monkeyp
     assert len(list((tmp_path / "backups").glob("*.db"))) == 1
 
 
+def test_published_app_upgrades_its_database_alone(tmp_path: Path, monkeypatch) -> None:
+    url = f"sqlite:///{tmp_path / 'antigua.db'}"
+    config = Config(str(SCRIPT.parents[2] / "alembic.ini"))
+    config.attributes.update(db_url=url, configure_logger=False)
+    command.upgrade(config, "0003")
+    monkeypatch.setenv("DATABASE_URL", url)
+    monkeypatch.setattr(access, "on_community_cloud", lambda: True)
+    panel = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
+    assert not panel.exception and not panel.error and panel.metric
+    assert len(list((tmp_path / "backups").glob("*.db"))) == 1
+    panel.run()
+    assert len(list((tmp_path / "backups").glob("*.db"))) == 1
+
+
 def test_password_protects_every_page(panel: AppTest, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DASHBOARD_PASSWORD", "una-clave-larga")
     monkeypatch.setattr(access, "FAILURE_DELAY_SECONDS", 0)

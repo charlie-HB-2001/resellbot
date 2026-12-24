@@ -47,6 +47,8 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 # Las migraciones las genera Alembic y contienen SQL largo.
 "migrations/versions/*.py" = ["E501"]
+# Descarta el código antiguo antes de importar el resto.
+"app/dashboard/streamlit_app.py" = ["E402"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
