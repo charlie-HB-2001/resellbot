@@ -17,13 +17,14 @@ from app.application import flags
 from app.application.connectors import check_connector
 from app.application.settings_editor import save_settings
 from app.application.telegram_setup import find_private_chat
+from app.application.usage import queries_this_month
 from app.config import get_settings
 from app.dashboard import access
 from app.dashboard.views import settings_page
 from app.domain.models import SourceType
 from app.infrastructure.connectors.base import ConnectorError, RateLimitError
 from app.infrastructure.connectors.goat import GoatConnector
-from app.infrastructure.connectors.packet import PacketConnector
+from app.infrastructure.connectors.packet import PacketConnector, estimated_credits
 from app.infrastructure.connectors.stockx import StockXAuth
 from app.infrastructure.database.models import Product, Source
 from app.infrastructure.database.session import create_session_factory
@@ -331,3 +332,37 @@ def test_back_up_and_restore_from_the_panel(panel: AppTest, session: Session, db
     session.close()
     # Lo de antes de restaurar queda en la lista, y se puede volver a ello.
     assert len(panel.selectbox(key="restore_copy_1").options) == 2
+
+
+# --- Consultas gastadas ---------------------------------------------------------------
+
+
+def test_queries_are_counted_even_if_they_fail(session: Session) -> None:
+    def used(now: datetime = NOW) -> int:
+        return queries_this_month(session, "packet_stockx", now)
+
+    check_connector(session, _packet(lambda _: httpx.Response(200, json={"data": []})), NOW)
+    assert used() == 1
+    check_connector(session, _packet(lambda _: httpx.Response(404)), NOW)
+    assert used() == 2
+    with pytest.raises(ConnectorError):
+        check_connector(session, _packet(lambda _: httpx.Response(500)), NOW)
+    session.rollback()
+    assert used() == 3
+    with pytest.raises(ConnectorError):  # sin permiso no hay consulta que cobrar
+        check_connector(session, _packet(lambda _: httpx.Response(401)), NOW)
+    assert used() == 3
+    assert used(NOW + timedelta(days=31)) == 0  # cada mes empieza de cero
+
+
+def test_estimated_credits() -> None:
+    assert [estimated_credits(n) for n in (0, 1, 5, 248)] == [0, 1, 3, 149]
+
+
+def test_packet_usage_is_shown(panel: AppTest) -> None:
+    save_settings({"PACKET_API_KEY": "clave", "PACKET_TERMS_ACCEPTED": "true"})
+    panel.run()
+    captions = " ".join(c.value for c in panel.caption)
+    assert (
+        "Todavía no se han cargado precios" in captions and "Consultas de este mes: 0" in captions
+    )

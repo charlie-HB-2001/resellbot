@@ -146,6 +146,8 @@ class FetchResult:
 class MarketConnector(ABC):
     """Interfaz que implementa toda fuente de mercado."""
 
+    paid_queries = 0  # las que cobra la fuente, desde que se creó el conector
+
     @property
     @abstractmethod
     def info(self) -> ConnectorInfo:

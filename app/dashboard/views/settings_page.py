@@ -4,24 +4,31 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import time
+from datetime import UTC, datetime, time
 from secrets import token_urlsafe
 
 import streamlit as st
 from pydantic import SecretStr
 
 from app.application import flags
-from app.application.connectors import check_connector, resume_if_suspended, suspended_source
+from app.application.connectors import (
+    check_connector,
+    resume_if_suspended,
+    source_named,
+    suspended_source,
+)
 from app.application.notifications import NotificationError
 from app.application.settings_editor import save_settings
 from app.application.telegram_setup import find_private_chat
+from app.application.usage import queries_this_month
 from app.dashboard.access import settings_locked
 from app.dashboard.backups import show_backups
 from app.dashboard.common import Page, submit
-from app.dashboard.formatting import amount, editable_amount
+from app.dashboard.formatting import amount, editable_amount, local_time
 from app.dashboard.telegram_test import send_test_button
 from app.dashboard.updates import show_version
 from app.domain.money import BASE_CURRENCY
+from app.infrastructure.connectors.packet import FREE_CREDITS_PER_MONTH, estimated_credits
 from app.infrastructure.connectors.stockx import (
     SOURCE_NAME,
     StockXAuth,
@@ -33,6 +40,7 @@ from app.infrastructure.telegram.client import TelegramClient
 READY, INCOMPLETE, EMPTY = "Lista", "Falta un paso", "Sin configurar"
 STATE_COLORS = {READY: "green", INCOMPLETE: "orange", EMPTY: "gray"}
 SAVES = "settings_saves"
+PACKET_KEY = "packet_stockx"
 SAVED_HINT = "Guardada. Escribe otra solo si quieres cambiarla"
 
 
@@ -58,7 +66,7 @@ class Service:
 DOCS = "https://github.com/charlie-HB-2001/resellbot/blob/main/docs"
 SERVICES = (
     Service(
-        "packet_stockx",
+        PACKET_KEY,
         "Packet",
         "El precio pedido más bajo de StockX en EE. UU. Es un servicio ajeno a StockX.",
         "Crea la clave en [pckt.sh](https://pckt.sh), dentro de tu cuenta.",
@@ -201,6 +209,27 @@ def _service(page: Page, service: Service) -> None:
             ):
                 _authorize(page, auth)
             _service_actions(page, service, ready=state == READY)
+            _last_query(page, service)
+
+
+def _last_query(page: Page, service: Service) -> None:
+    connector = page.services().connectors.get(service.key)
+    source = connector and source_named(page.session, connector.info.source_name)
+    if source and source.last_attempt_at:
+        when = local_time(source.last_attempt_at, page.settings.timezone)
+        failed = source.last_success_at is None or source.last_success_at < source.last_attempt_at
+        st.caption(f"Última carga de precios: {when}{', con error' if failed else ''}.")
+        if failed and source.last_error_message:
+            st.caption(source.last_error_message)
+    else:
+        st.caption("Todavía no se han cargado precios de aquí.")
+    if service.key == PACKET_KEY:
+        queries = queries_this_month(page.session, service.key, datetime.now(UTC))
+        st.caption(
+            f"Consultas de este mes: {queries}. Son unos {estimated_credits(queries)} créditos de "
+            f"los {FREE_CREDITS_PER_MONTH} del plan gratuito. Es una estimación: el dato exacto "
+            "está en tu cuenta de Packet."
+        )
 
 
 def _input(page: Page, field: Field) -> str:
