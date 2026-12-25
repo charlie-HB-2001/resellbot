@@ -2249,7 +2249,7 @@ def test_variant_prices_can_be_exported(
     _sales_history(session, 6)
     panel.run()
     _go(panel, "Producto")
-    rows = exported["Descargar estas observaciones (CSV)"]
+    rows = exported["Descargar estos precios (CSV)"]
     assert len(rows) == 5
     assert {(r["precio"], r["moneda"], r["origen"]) for r in rows} == {
         ("180,00", "EUR", "Entrada manual")

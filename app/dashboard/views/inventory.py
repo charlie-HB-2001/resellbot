@@ -313,6 +313,8 @@ def _detail(page: Page, chosen: Stock) -> None:
         "Fecha": local_time(purchase.purchase_at, page.settings.timezone),
         "Antigüedad": chosen.age_band,
     }
+    if page.simple:
+        del facts["Lote"], facts["Compra"]
     st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
     sold = sum(s.quantity for s in lot.sales if s.status in inventory.SOLD_STATUSES)
     row = st.container(horizontal=True, gap="large")

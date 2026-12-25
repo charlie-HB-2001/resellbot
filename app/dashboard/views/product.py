@@ -367,6 +367,17 @@ def _prices(page: Page, variant: Variant, observations: list[MarketObservation])
         st.caption(f"Pujas sin dibujar: {bids}. Están en «Datos».")
 
 
+def _origin(observation: MarketObservation) -> dict[str, str]:
+    reference = observation.source_reference
+    return {
+        "Región": observation.region or "Desconocida",
+        "Origen": label(observation.source.source_type),
+        "Verificado": "Sí" if observation.is_verified else "No",
+        "Enlace original": reference if is_web_url(reference) else "",
+        "Referencia": reference or "—",
+    }
+
+
 def _observations(page: Page, variant: Variant, observations: list[MarketObservation]) -> None:
     st.markdown(f"**De dónde salen los precios de {_variant_text(variant)}**")
     by_source: dict[str, list[MarketObservation]] = {}
@@ -384,7 +395,7 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
         ],
         hide_index=True,
     )
-    st.markdown("**Observaciones**")
+    st.markdown("**Precios guardados**")
     st.caption("Marca una fila para descartar un precio mal anotado, o para recuperarlo.")
     chosen = select_row(
         "observation",
@@ -396,12 +407,8 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
                 "Precio": money(o.price_minor, o.currency),
                 "Estado": "En uso" if o.discard_reason is None else "Descartado",
                 "Condición": label(o.condition),
-                "Región": o.region or "Desconocida",
                 "Fuente": o.source.name,
-                "Origen": label(o.source.source_type),
-                "Verificado": "Sí" if o.is_verified else "No",
-                "Enlace original": o.source_reference if is_web_url(o.source_reference) else "",
-                "Referencia": o.source_reference or "—",
+                **({} if page.simple else _origin(o)),
             }
             for o in observations
         ],
@@ -413,7 +420,7 @@ def _observations(page: Page, variant: Variant, observations: list[MarketObserva
     if chosen is not None:
         _discard_form(page, next(o for o in observations if o.id == chosen))
     download_csv(
-        "Descargar estas observaciones (CSV)",
+        "Descargar estos precios (CSV)",
         f"precios_variante_{variant.id}",
         [
             {
