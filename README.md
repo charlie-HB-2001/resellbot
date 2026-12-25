@@ -161,12 +161,19 @@ puedes anotar [decisiones hipotéticas](docs/AUTOMATIZACION.md#6-decisiones-simu
 ## Producto
 
 Elige el producto (el buscador admite marca, nombre o SKU) y la variante. La ficha se reparte en
-«Resumen», «Precios», «Lanzamientos», «Datos» y «Añadir datos». El gráfico muestra una sola moneda
+«Resumen», «Comparar», «Precios», «Lanzamientos», «Datos» y «Añadir datos». El gráfico muestra una sola moneda
 cada vez y no une los puntos. Un precio mal anotado se descarta con su motivo en «Datos»: deja de
 contar, no se borra y se puede recuperar. Una errata en el producto o en la variante se corrige en
 «Añadir datos» sin perder sus precios ni sus operaciones. Al subir un CSV se ven las filas válidas y
 el motivo de cada rechazo, y no se guarda nada hasta pulsar «Importar filas válidas»
 ([formato](docs/IMPORTACION_CSV.md)).
+
+«Comparar» pone en una tabla cada talla con su precio en cada plataforma, siempre en EUR y de una sola
+condición. «Todo» junta los tres tipos, cada uno en su columna; si eliges ventas completadas (mediana de
+60 días), precio pedido (el más barato) o pujas (la más alta), dice además qué plataforma gana. Puede restar la comisión de cada una con las [tarifas](#tarifas) guardadas.
+Compara lo que ya está en la base: lo que traen las fuentes conectadas y lo que anotes con el nombre de
+la plataforma en «Fuente» ([de dónde salen](docs/FUENTES.md#comparar-plataformas)). No convierte tallas:
+«EU 42» y «US 8.5 M» son filas distintas.
 
 ## Lanzamientos
 

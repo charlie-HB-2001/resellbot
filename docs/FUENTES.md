@@ -29,6 +29,21 @@ Comprobado el 24/12/2026 en la documentación pública de cada una.
 | Vinted | Solo gestiona [tus propios anuncios](https://pro-docs.svc.vinted.com), con precio sugerido, para empresas Vinted Pro admitidas | Sin conector: usa el CSV |
 | eBay | Anuncios activos; las ventas, solo para socios aprobados | Sin conector: su [licencia](https://developer.ebay.com/join/api-license-agreement) prohíbe usar sus datos «to suggest or model prices» |
 
+## Comparar plataformas
+
+«Producto > Comparar» reúne los precios guardados por talla. Lo que aporta cada plataforma:
+
+| Plataforma  | Ventas completadas | Precio pedido y pujas | Cómo entra |
+|-------------|--------------------|-----------------------|------------|
+| StockX      | A mano o CSV       | Conector              | [STOCKX.md](STOCKX.md) |
+| GOAT        | Conector           | A mano o CSV          | [GOAT.md](GOAT.md) |
+| Flight Club | A mano o CSV       | A mano o CSV          | Sin conector |
+| Otras       | A mano o CSV       | A mano o CSV          | Escribe su nombre en «Fuente» |
+
+La idea viene de [Sneaks-API](https://github.com/druv5319/Sneaks-API), pero no se usa su código: consulta
+webs y servicios internos sin permiso, se hace pasar por un navegador y reutiliza cookies de protección
+contra bots. Eso va contra las [reglas del proyecto](01_VISION_Y_REGLAS.md).
+
 ## Añadir una fuente externa
 
 1. Lee su documentación y sus condiciones, y comprueba que permiten este uso.

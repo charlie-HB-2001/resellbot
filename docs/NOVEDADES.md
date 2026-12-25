@@ -2,6 +2,11 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.8.0 (25/12/2026)
+
+- «Producto > Comparar»: cada talla con su precio en cada plataforma, en la misma pantalla. Dice dónde se
+  vende más caro o dónde está más barato, y puede restar la comisión de cada plataforma.
+
 ## 0.7.0 (25/12/2026)
 
 - Conector de GOAT: ventas completadas recientes de tus productos, convertidas a EUR. Está apagado

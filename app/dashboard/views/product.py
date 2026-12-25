@@ -1,4 +1,4 @@
-"""Ficha de producto: resumen, precios, lanzamientos, procedencia y entrada de datos."""
+"""Ficha de producto: resumen, comparación, precios, lanzamientos y entrada de datos."""
 
 from __future__ import annotations
 
@@ -47,6 +47,7 @@ from app.dashboard.formatting import (
     local_to_utc,
     money,
 )
+from app.dashboard.views import comparison
 from app.domain.models import Category, Condition, ObservationType, SourceType
 from app.domain.money import CURRENCY_EXPONENTS
 from app.infrastructure.connectors.base import ConnectorError, FetchResult, FetchScope
@@ -101,11 +102,15 @@ def render(page: Page) -> None:
     recorded = list_observations(page.session, variant.id) if variant else []
     observations = _in_use(recorded)
     _heading(page, product, linked_drops)
-    summary, prices, releases, data, add = st.tabs(
-        ["Resumen", "Precios", "Lanzamientos", "Datos", ADD_DATA], key=TABS, on_change="rerun"
+    summary, compare, prices, releases, data, add = st.tabs(
+        ["Resumen", "Comparar", "Precios", "Lanzamientos", "Datos", ADD_DATA],
+        key=TABS,
+        on_change="rerun",
     )
     with summary:
         _summary(page, product)
+    with compare:
+        comparison.render(page, product, _variant_text)
     with prices:
         if _has_prices(variant, observations):
             _prices(page, variant, observations)
