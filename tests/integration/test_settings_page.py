@@ -348,6 +348,14 @@ def test_choose_another_folder_for_the_backups(panel: AppTest, tmp_path: Path) -
     _press(panel, "backup_now")
     assert len(list(folder.iterdir())) == 1
     assert any("En esa carpeta, la última es" in c.value for c in panel.caption)
+    # La que hizo el programador sin poder llevarla la termina el panel, sin repetirlo sin parar.
+    (copy,) = folder.iterdir()
+    copy.unlink()
+    panel.run()
+    assert not copy.exists()
+    del panel.session_state["backup_folder_next"]
+    panel.run()
+    assert copy.exists()
 
 
 def test_back_up_and_restore_from_the_panel(panel: AppTest, session: Session, db_url: str) -> None:

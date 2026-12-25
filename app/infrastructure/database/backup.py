@@ -118,7 +118,7 @@ def copy_to_folder(backup: Path, folder: Path, keep: int) -> Path:
     Solo toca archivos con el nombre exacto de una copia: la carpeta puede tener otras cosas.
     """
     if not folder.is_dir():
-        raise BackupError(f"No existe la carpeta {folder}")
+        raise BackupError(f"No existe la carpeta {folder}, o no hay permiso para verla")
     if folder.resolve() == backup.parent.resolve():
         raise BackupError("Esa es la carpeta donde ya se guardan las copias: elige otra")
     target = folder / backup.name

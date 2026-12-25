@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import streamlit as st
 
-from app.application.backups import make_backup
+from app.application.backups import finish_backup, make_backup
 from app.application.settings_editor import save_settings
+from app.config import Settings
+from app.dashboard.access import settings_locked
 from app.dashboard.common import Page, submit
 from app.dashboard.formatting import local_time
 from app.infrastructure.database.backup import (
@@ -23,6 +26,23 @@ from app.infrastructure.database.backup import (
 from app.infrastructure.database.migrate import restore_live
 
 RESTORED = "backups_restored"
+NEXT_COPY = "backup_folder_next"
+COPY_EVERY = timedelta(minutes=10)
+logger = logging.getLogger(__name__)
+
+
+def finish_pending_backup(settings: Settings) -> None:
+    """De vez en cuando, con el panel abierto. Si falla se ve en «Ajustes > Copias»."""
+    now = datetime.now(UTC)
+    if settings.backup_folder is None or now < st.session_state.get(NEXT_COPY, now):
+        return
+    st.session_state[NEXT_COPY] = now + COPY_EVERY
+    if settings_locked(settings):
+        return
+    try:
+        finish_backup(settings)
+    except (BackupError, OSError) as exc:
+        logger.warning("Copia sin llevar a la otra carpeta", extra={"error": type(exc).__name__})
 
 
 def show_backups(page: Page) -> None:
@@ -81,7 +101,7 @@ def _other_folder(page: Page, latest: Path | None) -> None:
             key="set_backup_folder",
             placeholder=r"C:\Users\tu nombre\OneDrive\Copias ResellBot",
             help="Una de OneDrive o de otro disco. Tiene que existir ya. Vacío: solo aquí. Lleva "
-            "tus compras y ventas, pero no tus claves.",
+            "tus compras y ventas, pero no tus claves. En Windows se lleva al abrir el panel.",
         ).strip()
         if st.form_submit_button("Guardar carpeta"):
 

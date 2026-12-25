@@ -37,6 +37,7 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
   datos (por defecto, `data/backups/diarias`), y conserva las últimas `BACKUP_KEEP`. Si el equipo
   estaba apagado, la hace al arrancar. No incluye los precios de fuentes que prohíben archivarlos.
   Con `BACKUP_FOLDER` (o en «Ajustes > Copias de seguridad») deja cada copia también en otra carpeta.
+  En Windows el programador no puede escribir en las carpetas de tu usuario: la lleva el panel al abrirlo.
   Si no la eliges, descarga una de vez en cuando y guárdala en otro sitio.
 - **Recalcular** solo guarda un cálculo nuevo si cambia el resultado. También repite el último
   cálculo de una variante si lo descartó el motor, y la oportunidad vuelve a abrirse si ya no sale

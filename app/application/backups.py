@@ -13,6 +13,7 @@ from app.infrastructure.database.backup import (
     BackupError,
     copy_to_folder,
     daily_backup,
+    list_daily_backups,
     sqlite_path_from_url,
 )
 
@@ -45,3 +46,17 @@ def make_backup(
     except BackupError as exc:
         return BackupResult(created, str(exc))
     return BackupResult(created, None)
+
+
+def finish_backup(settings: Settings) -> None:
+    """Lleva a la otra carpeta la última copia, si falta.
+
+    En Windows el programador usa una cuenta sin acceso a las carpetas del usuario, como OneDrive:
+    lo termina el panel, que sí lo tiene.
+    """
+    if settings.backup_folder is None:
+        return
+    folder = Path(settings.backup_folder)
+    copies = list_daily_backups(sqlite_path_from_url(settings.database_url))
+    if copies and not (folder / copies[0].name).exists():
+        copy_to_folder(copies[0], folder, settings.backup_keep)

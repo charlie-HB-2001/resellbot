@@ -26,6 +26,7 @@ if not getattr(app, "is_current", bool)():
 
 from app.config import get_settings
 from app.dashboard.access import is_allowed, on_community_cloud
+from app.dashboard.backups import finish_pending_backup
 from app.dashboard.common import SCROLL_TO, Page, scroll_to_target
 from app.dashboard.components import restore_remembered
 from app.dashboard.first_steps import show_step_reminder
@@ -257,6 +258,7 @@ def main() -> None:
     show_switch(sessions, section, view.title, pages)
     if chosen is not pages[SETTINGS]:
         show_update_notice(settings, pages[SETTINGS])
+    finish_pending_backup(settings)
     status = show_header(
         view.title,
         view.purpose,
