@@ -107,6 +107,7 @@ $code = Invoke-Installer 'actualizar' "`r`n"
 Assert ($code -eq 0) 'actualiza sin errores y sin preguntas'
 Assert ([IO.File]::ReadAllText("$project\.env") -eq $before) 'conserva el archivo .env'
 Assert ((Get-ScheduledTask -TaskName 'ResellBot Worker').State -eq 'Running') 'el programador vuelve a estar en marcha'
-Assert (@(Get-ChildItem "$project\data\backups" -Filter '*.db').Count -ge 1) 'ha guardado una copia antes'
+Assert (@(Get-ChildItem "$project\backups" -Filter '*.db').Count -eq 1) 'ha guardado una copia antes'
+Wait-Until { Test-Panel } 'el panel se vuelve a abrir solo'
 Invoke-Project "from app.config import get_settings`nassert get_settings().alert_min_score == 77"
 Write-Host 'Todo bien.' -ForegroundColor Green

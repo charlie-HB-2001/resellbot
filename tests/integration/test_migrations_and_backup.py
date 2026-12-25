@@ -226,6 +226,20 @@ def test_restore_while_the_database_is_open(tmp_path: Path) -> None:
     assert {p.name for p in (tmp_path / "data").iterdir()} == {"app.db", "backups"}
 
 
+def test_copies_made_before_updating_can_be_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    database = Path("data/app.db")
+    _with_product(tmp_path / database, "Ahora")
+    before = backup.backup_database(database, Path("backups"))  # como hace el instalador
+    daily = backup.daily_backup(database, keep=3)
+    assert {p.resolve() for p in backup.list_backups(database)} == {
+        before.resolve(),
+        daily.resolve(),
+    }
+
+
 def test_restore_keeps_the_current_pause(tmp_path: Path) -> None:
     url = _with_product(tmp_path / "app.db", "Ahora")
     old = create_db_engine(_with_product(tmp_path / "copia.db", "Antes"))

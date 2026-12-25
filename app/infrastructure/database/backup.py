@@ -150,8 +150,13 @@ def copies_in_folder(folder: Path, name: str) -> list[Path]:
 
 
 def list_backups(db_path: Path) -> list[Path]:
-    """Todas las copias de este equipo: las diarias y las que se hacen antes de un cambio."""
-    others = daily_folder(db_path).parent.glob(f"{db_path.stem}-*.db")
+    """Todas las copias de este equipo: las diarias y las que se hacen antes de un cambio.
+
+    ``backup_db.py`` y el instalador, al actualizar, las dejan en la carpeta ``backups`` del
+    proyecto; el panel, junto a la base de datos.
+    """
+    folders = {daily_folder(db_path).parent.resolve(), Path("backups").resolve()}
+    others = [copy for folder in folders for copy in folder.glob(f"{db_path.stem}-*.db")]
     return sorted(
         [*list_daily_backups(db_path), *others], key=lambda p: p.stat().st_mtime, reverse=True
     )
