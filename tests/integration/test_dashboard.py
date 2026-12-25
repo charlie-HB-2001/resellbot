@@ -1342,6 +1342,11 @@ def test_empty_inventory_leads_to_what_is_missing(panel: AppTest, session: Sessi
     _go(panel, "Inventario")
     _click(panel, "Registrar compra")
     assert [e.label for e in panel.expander if e.proto.expanded] == ["Registrar una compra"]
+    _go(panel, "Inventario")
+    _click(panel, "Apuntar lo que ya tengo")
+    assert "Apuntar varias compras de una lista" in [
+        e.label for e in panel.expander if e.proto.expanded
+    ]
 
 
 def test_closing_an_operation_needs_confirmation(

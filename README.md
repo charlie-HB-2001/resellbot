@@ -258,6 +258,7 @@ nunca generan alertas.
   de cada lote calcula el precio mínimo de venta en cada marketplace con tarifa guardada, para no
   perder dinero y para el ROI que elijas.
 - En «Operaciones», cada compra, venta o corrección se revisa en un resumen antes de guardarla.
+  «Apuntar varias compras de una lista» registra de golpe lo que ya se tiene, con lo que costó.
   Cancelar, devolver y reembolsar piden además una confirmación, porque no se pueden deshacer.
 - Un anuncio no descuenta existencias; una venta sí. Cancelar una venta pendiente
   las devuelve.

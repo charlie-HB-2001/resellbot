@@ -101,6 +101,7 @@ PAGES = {
     "Operaciones": PageGuide(
         "Tu cuaderno de compras y ventas.",
         (
+            "¿Ya tienes cosas en casa? Pégalas todas en «Apuntar varias compras de una lista».",
             "«Registrar una compra» cuando ya la hayas hecho en la tienda.",
             "«Cambiar el estado de una compra» cuando te llegue.",
             "«Registrar un anuncio o una venta» y, al recibir el dinero, marcarla como cobrada.",

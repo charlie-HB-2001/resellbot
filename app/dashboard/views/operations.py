@@ -34,6 +34,7 @@ from app.dashboard.views.operation_forms import (
     sale_status_form,
     status_text,
 )
+from app.dashboard.views.purchase_list import purchase_list_form
 from app.domain.models import ChangeKind, PurchaseStatus, RecordType, SaleStatus
 from app.domain.scoring import percent
 from app.infrastructure.database.models import Purchase, Sale
@@ -87,6 +88,7 @@ def render(page: Page) -> None:
     with tabs[PURCHASES]:
         _purchases(page, purchases)
         purchase_form(page)
+        purchase_list_form(page)
         purchase_status_form(page, purchases)
     with tabs[SALES]:
         _sales(page, sales, report)

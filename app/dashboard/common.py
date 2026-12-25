@@ -29,6 +29,14 @@ logger = logging.getLogger(__name__)
 SCROLL_TO = "scroll_to"  # clave del bloque que debe quedar a la vista
 LAST_VARIANT = "last_variant"  # la última talla mirada o calculada
 
+# Numeraciones para una talla escrita solo con su número. Primero, la de aquí.
+SIZE_SYSTEMS = {
+    "EU": "EU (la española)",
+    "US M": "US de hombre",
+    "US W": "US de mujer",
+    "UK": "UK",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Page:

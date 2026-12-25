@@ -184,6 +184,8 @@ def _empty(page: Page) -> None:
             open_form(page, "Operaciones", "purchase_expander")
     else:
         empty_state(page, f"{missing} Antes hace falta un producto con su talla.", "Producto")
+    if st.button("Apuntar lo que ya tengo", icon=":material/playlist_add:", key="stock_list"):
+        open_form(page, "Operaciones", "purchase_list_expander")
 
 
 def _ages(stock: list[Stock]) -> None:

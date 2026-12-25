@@ -31,7 +31,15 @@ from app.application.pasted_products import PlannedVariant, add_products, read_p
 from app.application.price_watches import set_watch, watch_states
 from app.application.summary import upcoming_drops
 from app.config import Settings
-from app.dashboard.common import LAST_VARIANT, SCROLL_TO, Page, form_expander, submit, texts
+from app.dashboard.common import (
+    LAST_VARIANT,
+    SCROLL_TO,
+    SIZE_SYSTEMS,
+    Page,
+    form_expander,
+    submit,
+    texts,
+)
 from app.dashboard.components import (
     SERIES_COLORS,
     download_csv,
@@ -89,13 +97,6 @@ SERIES_BY_TYPE = {
 }
 
 
-# Numeraciones para una talla escrita solo con su número. Primero, la de aquí.
-SIZE_SYSTEMS = {
-    "EU": "EU (la española)",
-    "US M": "US de hombre",
-    "US W": "US de mujer",
-    "UK": "UK",
-}
 SOURCE_EXAMPLE = "Dónde lo has visto: Wallapop, StockX…"
 SKU_HELP = "El código de modelo que viene en la caja, por ejemplo DD1391-100."
 SIMPLE_KINDS = [ObservationType.COMPLETED_SALE, ObservationType.ACTIVE_LISTING]
