@@ -20,6 +20,8 @@ from app.application.drops import release_text
 from app.application.inventory import inventory_summary, list_lots
 from app.application.notifications import tag_simulation
 from app.application.opportunities import RECOMMENDATION_LABELS, list_opportunities
+from app.application.price_lookup import look_up
+from app.application.price_watches import watch_states
 from app.application.products import variant_label
 from app.application.results import monthly_results
 from app.application.selling import cheapest_break_even
@@ -30,7 +32,7 @@ from app.application.summary import (
 )
 from app.application.tasks import RELEASE_LABELS
 from app.config import Settings
-from app.domain.models import Recommendation, ReleaseStatus
+from app.domain.models import Recommendation, ReleaseStatus, WatchDirection
 from app.domain.money import BASE_CURRENCY, Money
 from app.infrastructure.database.models import InventoryLot
 
@@ -38,9 +40,14 @@ logger = logging.getLogger(__name__)
 
 MAX_ITEMS = 5
 MAX_MONTHS = 6
+MAX_WATCHES = 20
 MAX_LENGTH = 4000  # Telegram admite 4096 caracteres
 
-HELP = """Comandos:
+HELP = """Escribe un SKU o un nombre, con la talla si quieres (DD1391-100 42), y te digo
+los precios guardados y cuánto pagar como mucho.
+
+Comandos:
+/watches - precios que vigilas
 /opportunities - oportunidades recientes
 /drops - lanzamientos próximos
 /inventory - inventario, con el precio mínimo para no perder
@@ -50,6 +57,7 @@ HELP = """Comandos:
 /pause - pausar las tareas no críticas
 /resume - reanudarlas
 /help - esta lista"""
+NOT_FOUND = "No tengo ningún producto guardado con ese SKU o nombre."
 START = (
     "Soy ResellBot. Te aviso de oportunidades y lanzamientos y respondo a consultas. "
     "Solo informo: no compro ni vendo.\n\n"
@@ -106,6 +114,28 @@ def _opportunities(session: Session, settings: Settings, _now: datetime) -> str:
             f"beneficio estimado {_money(o.estimated_profit_minor, o.currency)}"
         )
     return "\n".join([*lines, "", ALERT_WARNING])
+
+
+def _watches(session: Session, settings: Settings, now: datetime) -> str:
+    found = watch_states(session, now)
+    if not found:
+        return "No vigilas ningún precio. Se ponen en el panel, en «Producto»."
+    lines = ["Precios que vigilas:"]
+    for state in found[:MAX_WATCHES]:
+        verb = "o menos" if state.watch.direction == WatchDirection.BELOW else "o más"
+        seen = (
+            "sin precio reciente"
+            if state.best is None
+            else f"ahora {_money(state.best.price_minor)} en {state.best.source.name}"
+        )
+        done = "[ALCANZADO] " if state.reached else ""
+        lines.append(
+            f"- {done}{variant_label(state.watch.variant)}: "
+            f"{_money(state.watch.target_minor)} {verb}, {seen}"
+        )
+    if len(found) > MAX_WATCHES:
+        lines.append(f"... y {len(found) - MAX_WATCHES} más")
+    return "\n".join(lines)
 
 
 def _drops(session: Session, settings: Settings, now: datetime) -> str:
@@ -228,6 +258,7 @@ def _resume(session: Session, _settings: Settings, _now: datetime) -> str:
 COMMANDS: dict[str, Callable[[Session, Settings, datetime], str]] = {
     "/start": lambda *_: START + HELP,
     "/help": lambda *_: HELP,
+    "/watches": _watches,
     "/opportunities": _opportunities,
     "/drops": _drops,
     "/inventory": _inventory,
@@ -252,13 +283,14 @@ def handle_command(
     words = command.text.split()
     # En los grupos llega como /comando@nombre_del_bot.
     name = words[0].split("@")[0].lower() if words else ""
+    now = now or datetime.now(UTC)
     if not name.startswith("/"):
-        return None if not command.is_private else HELP
-    action = COMMANDS.get(name)
-    text = (
-        action(session, settings, now or datetime.now(UTC))
-        if action
-        else f"No conozco ese comando.\n\n{HELP}"
-    )
+        if not command.is_private:
+            return None
+        text = look_up(session, settings, command.text, now) or f"{NOT_FOUND}\n\n{HELP}"
+    elif action := COMMANDS.get(name):
+        text = action(session, settings, now)
+    else:
+        text = f"No conozco ese comando.\n\n{HELP}"
     tagged = tag_simulation(text, simulation=settings.simulation_mode)
     return tagged if len(tagged) <= MAX_LENGTH else tagged[: MAX_LENGTH - 1] + "…"

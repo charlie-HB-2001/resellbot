@@ -21,6 +21,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
   restaurar se guarda lo que hay, y si la copia no vale no cambia nada.
 - «Ajustes > Packet» dice cuándo fue la última carga, cuántas consultas llevas este mes y cuántos créditos
   son, más o menos.
+- Escríbele a tu bot un SKU o un nombre, por ejemplo `DD1391-100 42`: te dice a cuánto se vende, a cuánto la
+  piden y cuánto pagar como mucho. `/watches` enseña los precios que vigilas.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
 ## 0.13.0 (25/12/2026)

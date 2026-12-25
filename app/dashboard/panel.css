@@ -107,6 +107,10 @@ h1 {
 [class*="_item_"] [data-testid="stHorizontalBlock"] {
   row-gap: 0.5rem;
 }
+/* Varias cifras en fila: si no caben, la segunda línea va pegada a la primera. */
+[data-testid="stHorizontalBlock"]:has(> * [data-testid="stMetric"]) {
+  row-gap: 1rem;
+}
 [class*="_item_"] [data-testid="stMetricValue"],
 [class*="_item_"] [data-testid="stMetricValue"] p {
   font-size: 1.125rem;

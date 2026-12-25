@@ -373,6 +373,8 @@ def _sale_detail(page: Page, sale: Sale, report: results.ResultsReport) -> None:
         "Referencia": sale.sale_reference or "sin indicar",
         "Cobro": _collection(sale),
     }
+    if page.simple:
+        del facts["Lote"], facts["Compra"]
     st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
     row = st.container(horizontal=True, gap="large")
     profit = inventory.sale_realized_profit(sale)

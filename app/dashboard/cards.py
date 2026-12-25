@@ -10,7 +10,7 @@ import streamlit as st
 from app.dashboard.components import data_badge, open_row
 from app.infrastructure.database.models import Variant
 
-MAX_CARDS = 10
+MAX_CARDS = 5
 
 
 @dataclass(frozen=True, slots=True)
