@@ -23,8 +23,8 @@ def show_header(
 ) -> DeltaGenerator:
     """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada.
 
-    ``brief`` deja solo la etiqueta del modo y, en el móvil, quita el dibujo: es para las páginas
-    que se abren a trabajar, donde lo útil debe quedar a la vista.
+    ``brief`` deja solo la etiqueta del modo: es para las páginas que se abren a trabajar, donde
+    lo útil debe quedar a la vista.
     """
     with st.container(key="page_header_brief" if brief else "page_header"):
         st.title(title)

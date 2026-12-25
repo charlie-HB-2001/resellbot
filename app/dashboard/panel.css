@@ -41,21 +41,53 @@
   scroll-margin-top: 10rem;
 }
 
-/* --- Cabecera con el dibujo de puntos --- */
+/* --- Cabecera con la zapatilla de fondo --- */
 
 h1 {
   letter-spacing: -0.03em;
 }
 
 [class*="st-key-page_header"] {
+  position: relative;
+  isolation: isolate; /* las capas quedan detrás del texto y delante del fondo */
+  overflow: hidden;
   padding: 1.75rem 1.5rem;
   border: 1px solid #2e2e2e;
   border-radius: 0.75rem;
-  background:
-    linear-gradient(90deg, #121212 55%, rgb(18 18 18 / 55%) 75%, rgb(18 18 18 / 10%)),
-    url("app/static/banner.png") right center / auto 288px no-repeat,
-    #121212;
-  image-rendering: pixelated;
+  background: #121212;
+}
+
+/* Dos capas del mismo dibujo, que se desvanecen hacia el texto: una enorme y muy tenue, y otra
+   encima, más nítida. */
+[class*="st-key-page_header"]::before,
+[class*="st-key-page_header"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: url("app/static/cabecera.png") no-repeat;
+  pointer-events: none;
+}
+[class*="st-key-page_header"]::before {
+  background-position: right -4rem top 35%;
+  background-size: 56rem auto;
+  opacity: 0.16;
+  mask-image: linear-gradient(90deg, transparent 5%, #000 60%);
+}
+[class*="st-key-page_header"]::after {
+  background-position: right -1rem top 45%;
+  background-size: 24rem auto;
+  opacity: 0.7;
+  mask-image: linear-gradient(90deg, transparent 50%, rgb(0 0 0 / 50%) 68%, #000 90%);
+}
+[class*="st-key-page_header"] [data-testid="stCaptionContainer"] {
+  color: #cfcfcf;
+  opacity: 1;
+}
+
+/* El icono del enlace al título, aunque no se vea, ocupa sitio y lo parte en dos líneas. */
+[class*="st-key-page_header"] [data-testid="stHeaderActionElements"] {
+  display: none;
 }
 
 /* --- Tarjetas, botones y campos --- */
@@ -181,18 +213,30 @@ h1 {
   image-rendering: pixelated;
 }
 
+/* Con menos ancho, el texto llega hasta el dibujo: se atenúa. */
+@media (max-width: 1100px) {
+  [class*="st-key-page_header"]::after {
+    opacity: 0.28;
+  }
+}
+
 @media (max-width: 640px) {
-  .st-key-page_header {
-    padding: 5.5rem 1rem 1.25rem;
-    background:
-      url("app/static/banner.png") right top / auto 72px no-repeat,
-      #121212;
+  /* El texto ocupa todo el ancho: el dibujo va entero en una franja propia, encima del texto. */
+  [class*="st-key-page_header"] {
+    padding: 7.25rem 1rem 1rem;
   }
-  .st-key-page_header_brief {
-    padding: 1rem;
-    background: #121212;
+  [class*="st-key-page_header"]::before {
+    background-position: right -3rem top -5rem;
+    background-size: 28rem auto;
+    mask-image: linear-gradient(#000 3rem, transparent 8rem);
   }
-  .st-key-page_header_brief h1 {
+  [class*="st-key-page_header"]::after {
+    background-position: right 0.75rem top 0.5rem;
+    background-size: 9.5rem auto;
+    opacity: 0.8;
+    mask-image: none;
+  }
+  [class*="st-key-page_header"] h1 {
     padding: 0;
     font-size: 1.75rem;
   }
