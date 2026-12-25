@@ -20,6 +20,7 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - «Avísame de esta talla», en «Producto > Resumen»: pon a qué precio quieres comprarla o venderla y te
   avisa por Telegram y en «Resumen» cuando un precio guardado llega ahí. No vuelve a avisar si no mejora.
   Para lo que ya tienes en stock, también se pone desde «Inventario».
+- Al registrar una venta «Completada» puedes marcar «Ya la he cobrado»: si vendes en mano, un paso menos.
 - «Ajustes > Copias de seguridad»: haz una copia, descárgala o restaura otra sin parar nada. Antes de
   restaurar se guarda lo que hay, y si la copia no vale no cambia nada.
 - «Ajustes > Packet» dice cuándo fue la última carga, cuántas consultas llevas este mes y cuántos créditos

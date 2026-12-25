@@ -85,6 +85,7 @@ SALE_EFFECTS = {
     SaleStatus.CANCELLED: "La venta se cierra. Si había descontado unidades, vuelven al stock.",
     SaleStatus.REFUNDED: "La venta deja de contar como beneficio realizado y se cierra.",
 }
+SETTLED_EFFECT = "Las unidades salen del stock. Cuenta ya como beneficio realizado."
 
 
 def status_text(status: str) -> str:
@@ -446,6 +447,12 @@ def sale_form(page: Page, lots: list[InventoryLot]) -> None:
                 format="DD/MM/YYYY",
                 help="Vacía: ahora mismo. Un anuncio no lleva fecha de venta.",
             )
+            settled = st.checkbox(
+                "Ya la he cobrado",
+                key="sale_settled",
+                help="Solo con «Completada», como al vender en mano. Se apunta cobrada el día de "
+                "la venta. Si cobras más tarde, márcalo después en «Actualizar una venta».",
+            )
             st.markdown("**Plataforma y referencia**")
             left, right = st.columns(2)
             marketplace = left.text_input("Dónde", key="sale_marketplace")
@@ -457,7 +464,10 @@ def sale_form(page: Page, lots: list[InventoryLot]) -> None:
         try:
             if status == SaleStatus.LISTED and day:
                 raise ValueError("Un anuncio no lleva fecha de venta: déjala vacía")
+            if settled and status != SaleStatus.COMPLETED:
+                raise ValueError("Para marcarla como cobrada, el estado debe ser «Completada»")
             gross_minor = amount(gross, "Importe total", currency)
+            moment = _moment(day, page.settings)
             data = {
                 "inventory_lot_id": lot_id,
                 "quantity": int(quantity),
@@ -466,7 +476,8 @@ def sale_form(page: Page, lots: list[InventoryLot]) -> None:
                 "outbound_shipping_minor": amount(shipping, "Envío", currency),
                 "other_costs_minor": amount(other, "Otros costes", currency),
                 "status": status,
-                "sold_at": _moment(day, page.settings),
+                "sold_at": moment,
+                "settled_at": (moment or datetime.now(UTC)) if settled else None,
                 "marketplace": marketplace,
                 "sale_reference": reference,
             }
@@ -511,6 +522,7 @@ def _sale_review(page: Page, lot: InventoryLot, data: dict[str, Any]) -> None:
             if moment
             else "ahora mismo"
         ),
+        "Cobrada": "sí" if data["settled_at"] else "todavía no",
         "Dónde": data["marketplace"].strip() or "sin indicar",
         "Referencia": data["sale_reference"].strip() or "sin indicar",
         "Modo": _mode(settings.simulation_mode),
@@ -527,9 +539,8 @@ def _sale_review(page: Page, lot: InventoryLot, data: dict[str, Any]) -> None:
         kind = "Anuncio" if status == SaleStatus.LISTED else "Venta"
         return f"{kind} {sale.id}: guardado como «{status_text(status)}»."
 
-    _review(
-        "sale", "Revisa la venta", facts, [SALE_EFFECTS[status]], "Guardar venta", save, session
-    )
+    effect = SETTLED_EFFECT if data["settled_at"] else SALE_EFFECTS[status]
+    _review("sale", "Revisa la venta", facts, [effect], "Guardar venta", save, session)
 
 
 def sale_status_form(page: Page, sales: list[Sale]) -> None:

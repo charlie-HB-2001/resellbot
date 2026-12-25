@@ -829,10 +829,12 @@ def test_estimated_and_realized_profit_side_by_side(panel: AppTest) -> None:
     _click(panel, "Revisar compra")
     _click(panel, "Guardar compra")
     panel.text_input(key="sale_gross").input("130")
+    panel.checkbox(key="sale_settled").check()
+    next(b for b in panel.button if b.label == "Revisar venta").click().run()
+    assert "el estado debe ser «Completada»" in panel.error[0].value
     panel.selectbox(key="sale_status").select("Completada")
     _click(panel, "Revisar venta")
     _click(panel, "Guardar venta")
-    _click(panel, "Guardar cambio")  # marcarla como cobrada
     metrics = {m.label: m.value for m in panel.metric}
     assert metrics["Beneficio realizado"] == "10,00 €"
     assert metrics["Ventas por debajo de lo estimado"] == "1 de 1"

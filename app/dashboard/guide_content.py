@@ -226,8 +226,8 @@ QUESTIONS = (
     ),
     Question(
         "He vendido y el beneficio no sube",
-        "Falta marcar la venta como completada y cobrada, en Operaciones > Ventas > «Actualizar "
-        "una venta».",
+        "Falta marcar la venta como completada y cobrada, al registrarla o después, en "
+        "Operaciones > Ventas > «Actualizar una venta».",
     ),
     Question(
         "He anotado algo mal",
