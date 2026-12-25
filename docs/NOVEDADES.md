@@ -20,7 +20,7 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - Al apuntar una compra puedes poner hasta cuándo la admite la tienda de vuelta. Una semana antes, si sigue sin
   vender, sale en «Pendiente de ti» y en el resumen diario de Telegram.
 - «¿Qué talla compro?», en «Producto > Resumen»: escribe el precio de la tienda y te dice qué tallas dejan
-  dinero, cuánto, y lo máximo que pagar por cada una.
+  dinero, cuánto, y lo máximo que pagar por cada una. Si la compras, la apuntas desde ahí mismo.
 - «Avísame de esta talla», en «Producto > Resumen»: pon a qué precio quieres comprarla o venderla y te
   avisa por Telegram y en «Resumen» cuando un precio guardado llega ahí. No vuelve a avisar si no mejora.
   Para lo que ya tienes en stock, también se pone desde «Inventario».

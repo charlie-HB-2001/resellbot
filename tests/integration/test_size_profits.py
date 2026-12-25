@@ -79,3 +79,9 @@ def test_from_the_panel(
     assert "Ganarías con 1 de 2 tallas. La que más deja es EU 42" in panel.success[0].value
     panel.text_input(key=f"size_price_{product.id}").input("500").run()
     assert "no ganarías con ninguna" in panel.warning[0].value
+    panel.text_input(key="size_inbound").input("4,50").run()
+    panel.button(key="size_buy").click().run()
+    assert not panel.exception
+    assert panel.text_input(key="purchase_price").value == "500,00"
+    assert panel.text_input(key="purchase_inbound").value == "4,50"
+    assert panel.selectbox(key="purchase_variant").value == product.variants[1].id

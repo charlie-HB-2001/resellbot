@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime
 
 import streamlit as st
@@ -11,6 +12,7 @@ from app.application.size_profits import SizeProfit, size_profits
 from app.dashboard.common import Page
 from app.dashboard.components import empty_state
 from app.dashboard.formatting import amount, money
+from app.dashboard.views import operations
 from app.domain.models import ObservationType
 from app.domain.money import BASE_CURRENCY, MoneyError
 from app.domain.profitability import AcquisitionCosts
@@ -67,6 +69,20 @@ def show_size_choice(page: Page, product: Product) -> None:
         f"{page.settings.analysis.sales_window_days} días, tu tarifa que más deja y una reserva "
         "por devoluciones. Es una estimación con artículos nuevos: con pocas ventas, fíate menos."
     )
+    _bought(page, found, acquisition)
+
+
+def _bought(page: Page, found: list[SizeProfit], acquisition: AcquisitionCosts) -> None:
+    sizes = {size.variants[0].id: _names(size) for size in found}
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        chosen = st.selectbox(
+            "Talla que has comprado",
+            list(sizes),
+            format_func=sizes.get,
+            key=f"size_bought_{found[0].variants[0].product_id}",
+        )
+        if st.button("Apuntar la compra", icon=":material/receipt_long:", key="size_buy"):
+            operations.open_purchase(page, chosen, asdict(acquisition), BASE_CURRENCY)
 
 
 def _names(size: SizeProfit) -> str:

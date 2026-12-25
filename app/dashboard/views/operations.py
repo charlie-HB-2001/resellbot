@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 import altair as alt
 import streamlit as st
@@ -10,7 +11,7 @@ import streamlit as st
 from app.application import history, inventory, products, results
 from app.application.summary import pending_sales_profit
 from app.dashboard.cards import show_cards, variant_card
-from app.dashboard.common import Page, texts
+from app.dashboard.common import Page, draft_key, open_form, texts
 from app.dashboard.components import (
     SERIES_COLORS,
     download_csv,
@@ -21,7 +22,7 @@ from app.dashboard.components import (
     show_chart,
     state_column,
 )
-from app.dashboard.formatting import decimal_amount, iso_local, local_time, money
+from app.dashboard.formatting import decimal_amount, editable_amount, iso_local, local_time, money
 from app.dashboard.views.operation_forms import (
     FIELD_LABELS,
     can_move_purchase,
@@ -240,6 +241,26 @@ def _export_sales(page: Page, sales: list[Sale]) -> list[dict[str, object]]:
         }
         for s in sales
     ]
+
+
+def open_purchase(
+    page: Page, variant_id: int, acquisition: Mapping[str, int | None], currency: str
+) -> None:
+    """Abre el registro de una compra con lo que ya se sabe de ella."""
+    fields = {
+        "purchase_price": "unit_price_minor",
+        "purchase_inbound": "inbound_shipping_minor",
+        "purchase_taxes": "taxes_minor",
+        "purchase_other": "other_costs_minor",
+    }
+    for key, name in fields.items():
+        if (minor := acquisition.get(name)) is not None:
+            st.session_state[key] = editable_amount(minor, currency)
+    st.session_state["purchase_quantity"] = acquisition.get("quantity", 1)
+    st.session_state["purchase_variant"] = variant_id
+    st.session_state.pop(draft_key("purchase"), None)
+    st.session_state[TABS] = PURCHASES
+    open_form(page, "Operaciones", "purchase_expander")
 
 
 def _purchase_detail(page: Page, purchase: Purchase) -> None:
