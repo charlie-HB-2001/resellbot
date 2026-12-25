@@ -168,7 +168,7 @@ def _empty(page: Page) -> None:
         if st.button("Registrar compra", icon=":material/receipt_long:", key="stock_purchase"):
             open_form(page, "Operaciones", "purchase_expander")
     else:
-        empty_state(page, f"{missing} Antes hace falta un producto con una variante.", "Producto")
+        empty_state(page, f"{missing} Antes hace falta un producto con su talla.", "Producto")
 
 
 def _ages(stock: list[Stock]) -> None:

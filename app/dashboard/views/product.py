@@ -6,7 +6,7 @@ import csv
 import io
 import logging
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -48,7 +48,13 @@ from app.dashboard.formatting import (
     money,
 )
 from app.dashboard.views import comparison
-from app.domain.models import Category, Condition, ObservationType, SourceType
+from app.domain.models import (
+    Category,
+    Condition,
+    ObservationType,
+    SourceType,
+    size_in_system,
+)
 from app.domain.money import CURRENCY_EXPONENTS
 from app.infrastructure.connectors.base import ConnectorError, FetchResult, FetchScope
 from app.infrastructure.connectors.manual_csv import (
@@ -77,6 +83,14 @@ SERIES_BY_TYPE = {
 }
 
 
+# Numeraciones para una talla escrita solo con su número. Primero, la de aquí.
+SIZE_SYSTEMS = {
+    "EU": "EU (la española)",
+    "US M": "US de hombre",
+    "US W": "US de mujer",
+    "UK": "UK",
+}
+SKU_HELP = "El código de modelo que viene en la caja, por ejemplo DD1391-100."
 SIMPLE_KINDS = [ObservationType.COMPLETED_SALE, ObservationType.ACTIVE_LISTING]
 PERIODS = {
     "30 días": timedelta(days=30),
@@ -135,13 +149,15 @@ def _in_use(observations: Iterable[MarketObservation]) -> list[MarketObservation
 def _choose_product(catalog: list[Product]) -> Product:
     by_id = {p.id: p for p in catalog}
     if (created := st.session_state.pop("created_product", None)) in by_id:
-        # Lo siguiente siempre es su primera variante: se deja el formulario abierto.
+        # Se deja abierto lo siguiente: sus precios o, si se guardó sin talla, la primera.
+        sized = bool(by_id[created].variants)
         st.session_state.update(
             {
                 "product": created,
                 TABS: ADD_DATA,
                 "product_expander": False,
-                "variant_expander": True,
+                "variant_expander": not sized,
+                "paste_expander": sized,
             }
         )
     linked = st.query_params.get("producto")
@@ -224,7 +240,7 @@ def _heading(page: Page, product: Product, linked_drops: list[Drop]) -> None:
 def _summary(page: Page, product: Product) -> None:
     st.text(product.description or "Sin descripción.")
     if not product.variants:
-        st.info(f"Este producto no tiene variantes. Añade la primera en «{ADD_DATA}».")
+        st.info(f"Este producto no tiene tallas. Añade la primera en «{ADD_DATA}».")
         return
     observations = [o for v in product.variants for o in _in_use(v.observations)]
     sales = [o for o in observations if o.observation_type == ObservationType.COMPLETED_SALE]
@@ -283,7 +299,7 @@ def _drops_table(page: Page, linked_drops: list[Drop]) -> None:
 def _has_prices(variant: Variant | None, observations: list[MarketObservation]) -> bool:
     """Explica qué falta cuando todavía no hay precios que enseñar."""
     if variant is None:
-        st.info(f"Los precios se guardan por variante. Añade la primera en «{ADD_DATA}».")
+        st.info(f"Los precios se guardan por talla. Añade la primera en «{ADD_DATA}».")
     elif not observations:
         st.info(f"No hay precios de {_variant_text(variant)}. Anótalos en «{ADD_DATA}».")
     elif any(o.source.source_type == SourceType.DEMO for o in observations):
@@ -488,48 +504,71 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
     with form_expander("Añadir un producto", "product_expander"), st.form("product_form"):
         brand = st.text_input("Marca", key="product_brand")
         name = st.text_input("Nombre", key="product_name")
+        read_size = _size_fields("product")
+        sku = st.text_input("SKU (opcional)", key="product_sku", help=SKU_HELP)
         category = st.selectbox(
             "Categoría", [None, *Category], format_func=label, key="product_category"
         )
         if st.form_submit_button("Guardar producto"):
 
             def save_product() -> str:
+                size = read_size()
+                if sku.strip() and not size:
+                    raise ValueError("El SKU se guarda con la talla: escribe también la talla")
                 new = products.create_product(session, brand=brand, name=name, category=category)
+                saved = f"Producto guardado: {new.brand} {new.name}"
+                if size:
+                    products.create_variant(session, new.id, size=size, sku=sku)
                 st.session_state["created_product"] = new.id
-                return (
-                    f"Producto guardado: {new.brand} {new.name}. Ahora añade su primera variante."
-                )
+                if size:
+                    return f"{saved}, talla {size}. Ahora anota a cuánto se ha vendido."
+                return f"{saved}. Ahora añade su primera talla."
 
             submit(session, save_product)
     if product:
-        _variant_form(session, product)
+        _variant_form(session, product, simple=page.simple)
     if variant:
         _observation_form(session, page.settings, variant, simple=page.simple)
         _paste_form(session, page.settings, variant)
     if product:
         _edit_product(session, product)
     if variant:
-        _edit_variant(session, variant)
+        _edit_variant(session, variant, simple=page.simple)
     if not page.simple:
         _csv_import(session, page.settings)
     _connector_data(session, page.settings)
 
 
-def _variant_form(session: Session, product: Product) -> None:
+def _size_fields(form: str) -> Callable[[], str]:
+    """Los campos de la talla, y cómo leerla al guardar. Vacía si no se ha escrito."""
+    left, right = st.columns(2)
+    size = left.text_input("Talla", key=f"{form}_size", placeholder="42")
+    system = right.selectbox(
+        "Numeración",
+        list(SIZE_SYSTEMS),
+        format_func=SIZE_SYSTEMS.get,
+        key=f"{form}_system",
+        help="Solo cuenta si la talla es un número. También puedes escribir XL, ONE SIZE o US 9 M.",
+    )
+    return lambda: size_in_system(size, system) if size.strip() else ""
+
+
+def _variant_form(session: Session, product: Product, *, simple: bool) -> None:
     title = f"{product.brand} {product.name}"
-    with form_expander("Añadir una variante", "variant_expander"), st.form("variant"):
+    noun = "talla" if simple else "variante"
+    with form_expander(f"Añadir una {noun}", "variant_expander"), st.form("variant"):
         st.text(f"Se añade a: {title}")
-        size = st.text_input("Talla con su sistema (p. ej. EU 42)", key="variant_size")
-        sku = st.text_input("SKU", key="variant_sku")
-        color = st.text_input("Color", key="variant_color")
-        if st.form_submit_button("Guardar variante"):
+        read_size = _size_fields("variant")
+        sku = st.text_input("SKU (opcional)", key="variant_sku", help=SKU_HELP)
+        color = st.text_input("Color (opcional)", key="variant_color")
+        if st.form_submit_button(f"Guardar {noun}"):
 
             def save_variant() -> str:
                 new = products.create_variant(
-                    session, product.id, size=size, sku=sku, colorway=color
+                    session, product.id, size=read_size(), sku=sku, colorway=color
                 )
                 st.session_state["created_variant"] = new.id
-                return f"Variante guardada en {title}: {_variant_text(new)}."
+                return f"{noun.capitalize()} guardada en {title}: {_variant_text(new)}."
 
             submit(session, save_variant)
 
@@ -564,13 +603,14 @@ def _edit_product(session: Session, product: Product) -> None:
             submit(session, save)
 
 
-def _edit_variant(session: Session, variant: Variant) -> None:
+def _edit_variant(session: Session, variant: Variant, *, simple: bool) -> None:
     key = f"edit_variant_{variant.id}"
-    with form_expander("Corregir esta variante", "edit_variant_expander"), st.form(key):
+    noun = "talla" if simple else "variante"
+    with form_expander(f"Corregir esta {noun}", "edit_variant_expander"), st.form(key):
         st.text(f"Se corrige: {products.variant_label(variant)}")
         st.caption(
             "Para una errata. Sus precios y operaciones se conservan: si es otra talla distinta, "
-            "añade una variante nueva."
+            f"añade una {noun} nueva."
         )
         fields = {
             "size": ("Talla con su sistema (p. ej. EU 42)", variant.size),
@@ -582,11 +622,11 @@ def _edit_variant(session: Session, variant: Variant) -> None:
             name: st.text_input(title, value or "", key=f"{key}_{name}")
             for name, (title, value) in fields.items()
         }
-        if st.form_submit_button("Guardar cambios de la variante"):
+        if st.form_submit_button(f"Guardar cambios de la {noun}"):
 
             def save() -> str:
                 changed = products.update_variant(session, variant.id, changes)
-                return f"Variante corregida: {products.variant_label(changed)}."
+                return f"{noun.capitalize()} corregida: {products.variant_label(changed)}."
 
             submit(session, save)
 

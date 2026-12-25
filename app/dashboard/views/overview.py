@@ -159,7 +159,7 @@ def _quick_actions(page: Page) -> None:
     if not catalog:
         st.caption("Empieza por añadir un producto: lo demás lo necesita.")
     elif not has_variants:
-        st.caption("Para registrar una compra, añade antes una variante en «Producto».")
+        st.caption("Para registrar una compra, añade antes un producto con su talla en «Producto».")
 
 
 def _results(page: Page, totals: list[CurrencySummary]) -> None:

@@ -136,7 +136,9 @@ def purchase_form(page: Page) -> None:
     variants = load_variants(page.session)
     if not variants:
         empty_state(
-            page, "Para registrar una compra, añade antes una variante en «Producto».", "Producto"
+            page,
+            "Para registrar una compra, añade antes un producto con su talla en «Producto».",
+            "Producto",
         )
         return
     with form_expander("Registrar una compra", "purchase_expander"):
