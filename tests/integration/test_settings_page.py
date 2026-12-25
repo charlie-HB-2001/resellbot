@@ -22,6 +22,7 @@ from app.config import get_settings
 from app.dashboard import access
 from app.dashboard.views import settings_page
 from app.domain.models import SourceType
+from app.domain.sources import PACKET_STOCKX
 from app.infrastructure.connectors.base import ConnectorError, RateLimitError
 from app.infrastructure.connectors.goat import GoatConnector
 from app.infrastructure.connectors.packet import PacketConnector, estimated_credits
@@ -268,6 +269,31 @@ def test_stockx_permission_from_the_panel(
     assert session.scalar(select(Source)).suspended_at is None
     assert not panel.button(key="check_stockx").disabled
     assert "stockx_state" not in panel.session_state
+
+    # El permiso es de la aplicación con la que se dio: no vale con otra ni al quitarla.
+    permission = Path(get_settings().stockx_token_file)
+    _submit(panel, "form_stockx")
+    assert permission.exists()
+    _field(panel, "STOCKX_CLIENT_ID").input("otra")
+    _submit(panel, "form_stockx")
+    assert not permission.exists()
+    permission.write_text('{"refresh_token": "r"}', encoding="utf-8")
+    panel.run()
+    _press(panel, "remove_StockX")
+    assert not permission.exists()
+
+
+def test_a_new_key_resumes_a_suspended_source(panel: AppTest, session: Session) -> None:
+    source = Source(name=PACKET_STOCKX, source_type=SourceType.MARKETPLACE, suspended_at=NOW)
+    session.add(source)
+    session.commit()
+    _submit(panel, "form_packet_stockx")  # sin escribir ninguna clave
+    session.refresh(source)
+    assert source.suspended_at is not None
+    _field(panel, "PACKET_API_KEY").input("nueva")
+    _submit(panel, "form_packet_stockx")
+    session.refresh(source)
+    assert source.suspended_at is None
 
 
 # --- Versión nueva --------------------------------------------------------------------

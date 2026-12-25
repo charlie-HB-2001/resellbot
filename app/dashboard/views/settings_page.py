@@ -9,6 +9,7 @@ from secrets import token_urlsafe
 
 import streamlit as st
 from pydantic import SecretStr
+from streamlit.delta_generator import DeltaGenerator
 
 from app.application import flags
 from app.application.connectors import (
@@ -28,6 +29,7 @@ from app.dashboard.formatting import amount, editable_amount, local_time
 from app.dashboard.telegram_test import send_test_button
 from app.dashboard.updates import show_version
 from app.domain.money import BASE_CURRENCY
+from app.domain.sources import PACKET_STOCKX
 from app.infrastructure.connectors.packet import FREE_CREDITS_PER_MONTH, estimated_credits
 from app.infrastructure.connectors.stockx import (
     SOURCE_NAME,
@@ -54,6 +56,7 @@ class Field:
 @dataclass(frozen=True, slots=True)
 class Service:
     key: str  # la del conector
+    source: str  # el nombre de su fuente en la base de datos
     name: str
     gives: str
     where: str
@@ -67,6 +70,7 @@ DOCS = "https://github.com/charlie-HB-2001/resellbot/blob/main/docs"
 SERVICES = (
     Service(
         PACKET_KEY,
+        PACKET_STOCKX,
         "Packet",
         "El precio pedido más bajo de StockX en EE. UU. Es un servicio ajeno a StockX.",
         "Crea la clave en [pckt.sh](https://pckt.sh), dentro de tu cuenta.",
@@ -78,6 +82,7 @@ SERVICES = (
     Service(
         "goat",
         "GOAT",
+        "GOAT",
         "Las ventas recientes de cada talla, con la API de alias.",
         "El token te lo da el equipo de alias.",
         (Field("GOAT_API_TOKEN", "Token"),),
@@ -87,6 +92,7 @@ SERVICES = (
     ),
     Service(
         "stockx",
+        SOURCE_NAME,
         "StockX",
         "Lo que piden y lo que ofrecen por cada talla, con su API oficial.",
         "Los cuatro datos salen de tu aplicación en "
@@ -131,9 +137,16 @@ def _key(name: str) -> str:
     return f"{name}_{st.session_state.get(SAVES, 0)}"
 
 
-def _save(page: Page, changes: Mapping[str, str], message: str) -> None:
+def _save(
+    page: Page,
+    changes: Mapping[str, str],
+    message: str,
+    after: Callable[[], None] | None = None,
+) -> None:
     def action() -> str:
         save_settings(changes)
+        if after is not None:
+            after()
         st.session_state[SAVES] = st.session_state.get(SAVES, 0) + 1
         return message
 
@@ -202,14 +215,39 @@ def _service(page: Page, service: Service) -> None:
         if submitted:
             changes = {name: text for name, text in written.items() if text.strip()}
             changes[service.terms] = "true" if agreed else "false"
-            _save(page, changes, f"{service.name}: guardado.")
+            renewed = any(
+                field.secret or changes[field.variable] != _stored(page, field.variable)
+                for field in service.fields
+                if field.variable in changes
+            )
+            _save(
+                page,
+                changes,
+                f"{service.name}: guardado.",
+                (lambda: _start_over(page, service, auth)) if renewed else None,
+            )
         if filled:
             if auth is not None and (
                 not auth.connected or suspended_source(page.session, SOURCE_NAME)
             ):
                 _authorize(page, auth)
-            _service_actions(page, service, ready=state == READY)
+            _service_actions(page, service, auth, ready=state == READY)
             _last_query(page, service)
+
+
+def _start_over(page: Page, service: Service, auth: StockXAuth | None) -> None:
+    """Lo que dejó la clave anterior no vale para la nueva: ni su permiso ni su suspensión."""
+    if auth is not None:
+        try:
+            auth.forget()
+        except OSError as exc:
+            raise ValueError(
+                f"Claves guardadas, pero no se pudo borrar el permiso anterior de "
+                f"{service.name} ({type(exc).__name__}). Vuelve a intentarlo"
+            ) from exc
+    source = suspended_source(page.session, service.source)
+    if source is not None and source.suspended_until is None:  # si pidió esperar, se espera
+        resume_if_suspended(page.session, service.source)
 
 
 def _last_query(page: Page, service: Service) -> None:
@@ -270,7 +308,7 @@ def _authorize(page: Page, auth: StockXAuth) -> None:
     submit(page.session, connect)
 
 
-def _service_actions(page: Page, service: Service, *, ready: bool) -> None:
+def _service_actions(page: Page, service: Service, auth: StockXAuth | None, *, ready: bool) -> None:
     connector = page.services().connectors.get(service.key)
     row = st.container(horizontal=True)
     if row.button(
@@ -281,11 +319,23 @@ def _service_actions(page: Page, service: Service, *, ready: bool) -> None:
         help="Hace una consulta de prueba. En Packet gasta créditos como cualquier otra.",
     ):
         submit(page.session, lambda: check_connector(page.session, connector))
-    _remove_button(page, service.name, [f.variable for f in service.fields], service.terms, row)
+    _remove_button(
+        page,
+        service.name,
+        [f.variable for f in service.fields],
+        service.terms,
+        row,
+        lambda: _start_over(page, service, auth),
+    )
 
 
 def _remove_button(
-    page: Page, name: str, variables: Sequence[str], terms: str | None, row: object
+    page: Page,
+    name: str,
+    variables: Sequence[str],
+    terms: str | None,
+    row: DeltaGenerator,
+    after: Callable[[], None] | None = None,
 ) -> None:
     with row.popover("Quitar", icon=":material/delete:"):
         st.write(
@@ -295,7 +345,7 @@ def _remove_button(
             changes = dict.fromkeys(variables, "")
             if terms is not None:
                 changes[terms] = "false"
-            _save(page, changes, f"{name}: conexión quitada.")
+            _save(page, changes, f"{name}: conexión quitada.", after)
 
 
 # --- Avisos -----------------------------------------------------------------------------

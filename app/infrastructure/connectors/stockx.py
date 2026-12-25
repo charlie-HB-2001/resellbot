@@ -91,6 +91,9 @@ class TokenStore:
             json.dump({"refresh_token": token}, file)
         temporary.replace(self._path)
 
+    def forget(self) -> None:
+        self._path.unlink(missing_ok=True)
+
 
 class StockXAuth:
     """OAuth de StockX: el usuario autoriza una vez y después se renueva solo."""
@@ -136,6 +139,10 @@ class StockXAuth:
         if not tokens.get("refresh_token"):
             raise PermissionDeniedError("StockX no ha dado un token de renovación")
         self._store.save(tokens["refresh_token"])
+
+    def forget(self) -> None:
+        """Borra el permiso guardado: es de la aplicación con la que se dio."""
+        self._store.forget()
 
     def access_token(self) -> str:
         refresh = self._store.load()
