@@ -13,7 +13,7 @@ from app.application.connectors import RunStatus, run_connector, tracked_variant
 from app.application.opportunities import load_price_points
 from app.config import Settings
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
-from app.domain.sources import KICKSDB_STOCKX
+from app.domain.sources import PACKET_STOCKX
 from app.infrastructure.connectors.base import FetchResult, FetchScope
 from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.database.migrate import upgrade_schema
@@ -185,12 +185,12 @@ def test_connecting_again_lifts_the_suspension(db_url: str) -> None:
 class Backup(Marketplace):
     @property
     def info(self):
-        return replace(super().info, key="respaldo", source_name=KICKSDB_STOCKX, is_backup=True)
+        return replace(super().info, key="respaldo", source_name=PACKET_STOCKX, is_backup=True)
 
     def fetch(self, scope: FetchScope) -> FetchResult:
         rows = super().fetch(scope).rows
         return FetchResult(
-            rows=[(n, replace(o, source=KICKSDB_STOCKX, price_minor=9000)) for n, o in rows]
+            rows=[(n, replace(o, source=PACKET_STOCKX, price_minor=9000)) for n, o in rows]
         )
 
 
@@ -215,4 +215,4 @@ def test_backup_only_fills_what_stockx_and_goat_do_not_have(session: Session) ->
         v: [p.source for p in load_price_points(session, v.id, since, later)[0]]
         for v in (covered, missing)
     }
-    assert points == {covered: ["StockX"], missing: [KICKSDB_STOCKX]}
+    assert points == {covered: ["StockX"], missing: [PACKET_STOCKX]}
