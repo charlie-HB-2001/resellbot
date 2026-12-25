@@ -1,4 +1,4 @@
-# Prueba el instalador de principio a fin. SOLO para un Windows de usar y tirar, como el de GitHub:
+﻿# Prueba el instalador de principio a fin. SOLO para un Windows de usar y tirar, como el de GitHub:
 # instala ResellBot en C:\ResellBot, crea su tarea programada y cambia la energía.
 param([Parameter(Mandatory)][string]$Commit)
 $ErrorActionPreference = 'Stop'
@@ -96,7 +96,10 @@ made = make_backup(settings, ())
 assert made.folder_error is None, made.folder_error
 print('copia anterior:', restore_live(made.path, settings.database_url).name)
 "@
-Assert (@(Get-ChildItem $copies -Filter '*.db').Count -eq 1) 'la copia llega también a la otra carpeta'
+Get-ChildItem $copies, "$project\data\backups\diarias" | Out-Host
+Get-WorkerLog | Select-String 'Copia verificada[^"]*' -AllMatches | ForEach-Object { $_.Matches.Value } | Out-Host
+$last = Get-ChildItem "$project\data\backups\diarias" | Sort-Object Name | Select-Object -Last 1
+Assert (Test-Path (Join-Path $copies $last.Name)) 'la copia llega también a la otra carpeta'
 
 # --- Actualización con el botón del panel --------------------------------------
 $before = [IO.File]::ReadAllText("$project\.env")
