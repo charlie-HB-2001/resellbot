@@ -18,6 +18,7 @@ from app.application.summary import (
 )
 from app.dashboard.common import Page, open_form
 from app.dashboard.components import page_link
+from app.dashboard.first_steps import show_next_step
 from app.dashboard.formatting import local_time, money
 from app.dashboard.views import product
 from app.domain.models import OpportunityStatus, ReleaseStatus, SourceType, is_confirmed_release
@@ -30,6 +31,9 @@ NARROW_PRODUCT = {"Producto": st.column_config.Column(width=180)}
 
 def render(page: Page) -> None:
     totals = inventory.inventory_summary(page.session, simulation=page.settings.simulation_mode)
+    if page.simple:
+        _simple(page, totals)
+        return
     _account(page, totals)
     _attention(page)
     _quick_actions(page)
@@ -40,6 +44,15 @@ def render(page: Page) -> None:
     with right:
         _confirmed_drops(page)
     _data_quality(page)
+
+
+def _simple(page: Page, totals: list[CurrencySummary]) -> None:
+    show_next_step(page)
+    _attention(page)
+    _account(page, totals)
+    _pending(page)
+    _quick_actions(page)
+    _opportunities_to_review(page)
 
 
 def _units(count: int) -> str:
@@ -58,24 +71,31 @@ def _account(page: Page, totals: list[CurrencySummary]) -> None:
     cards = [column.container(border=True, height="stretch") for column in columns]
     with cards[0]:
         st.metric(
-            "Capital disponible",
+            "Puedes gastar" if page.simple else "Capital disponible",
             "Sin definir" if available is None else money(available, BASE_CURRENCY),
         )
         st.caption(
-            "Configura CAPITAL__TOTAL_BUDGET_MINOR para calcularlo."
+            (
+                "Sin presupuesto."
+                if page.simple
+                else "Configura CAPITAL__TOTAL_BUDGET_MINOR para calcularlo."
+            )
             if available is None
             else "Presupuesto menos lo comprometido y la reserva."
         )
     with cards[1]:
-        st.metric("Capital comprometido", money(status.committed_minor, BASE_CURRENCY))
+        st.metric(
+            "Tienes invertido" if page.simple else "Capital comprometido",
+            money(status.committed_minor, BASE_CURRENCY),
+        )
         st.caption("Pedidos en camino, stock y ventas sin cobrar, a precio de coste.")
         if status.other_currencies:
             st.caption(f"No incluye lo comprometido en {', '.join(status.other_currencies)}.")
     with cards[2]:
+        name = "Has ganado" if page.simple else "Beneficio realizado"
         if not totals:
-            st.metric("Beneficio realizado", "Sin ventas")
+            st.metric(name, "Sin ventas")
         for total in totals:
-            name = "Beneficio realizado"
             st.metric(
                 name if len(totals) == 1 else f"{name} ({total.currency})",
                 money(total.realized_profit_minor, total.currency),
@@ -112,7 +132,7 @@ def _quick_actions(page: Page) -> None:
             "product_expander",
             "El formulario ya está abierto en la pestaña «Añadir datos».",
         )
-    if row.button("Importar CSV", icon=":material/upload_file:", key="go_csv"):
+    if not page.simple and row.button("Importar CSV", icon=":material/upload_file:", key="go_csv"):
         st.session_state[product.TABS] = product.ADD_DATA
         open_form(
             page,
@@ -127,14 +147,14 @@ def _quick_actions(page: Page) -> None:
         disabled=not has_variants,
     ):
         open_form(page, "Operaciones", "purchase_expander")
-    if row.button(
+    if not page.simple and row.button(
         "Añadir lanzamiento", icon=":material/event:", key="go_drop", disabled=not catalog
     ):
         # Un lanzamiento necesita una fuente: sin ninguna, se empieza por crearla.
         has_sources = bool(drops.list_sources(page.session))
         open_form(page, "Lanzamientos", "drop_expander" if has_sources else "source_expander")
     if not catalog:
-        st.caption("Empieza por añadir un producto o importar un CSV: lo demás lo necesita.")
+        st.caption("Empieza por añadir un producto: lo demás lo necesita.")
     elif not has_variants:
         st.caption("Para registrar una compra, añade antes una variante en «Producto».")
 
@@ -147,7 +167,11 @@ def _results(page: Page, totals: list[CurrencySummary]) -> None:
         _realized(totals, simulation=simulation)
     with right.container(border=True, height="stretch"):
         _estimated(page)
-    pending = pending_sales_profit(page.session, simulation=simulation)
+    _pending(page)
+
+
+def _pending(page: Page) -> None:
+    pending = pending_sales_profit(page.session, simulation=page.settings.simulation_mode)
     if pending:
         with st.container(border=True):
             st.markdown("**Vendido, pendiente de cobro**")
@@ -212,8 +236,8 @@ def _opportunities_to_review(page: Page) -> None:
                     "Producto": products.variant_label(o.variant),
                     "Datos": "FICTICIOS" if o.uses_demo_data else "Reales",
                     "Beneficio estimado": money(o.estimated_profit_minor, o.currency),
-                    "Puntuación": o.score,
                 }
+                | ({} if page.simple else {"Puntuación": o.score})
                 for o in found[:MAX_ROWS]
             ],
             hide_index=True,

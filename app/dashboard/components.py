@@ -70,6 +70,13 @@ def product_button(
         st.switch_page(page.pages["Producto"], query_params={"producto": str(product_id)})
 
 
+def mode_tabs(names: Sequence[str], key: str) -> dict[str, DeltaGenerator]:
+    """Pestañas que dependen del modo: si la abierta ya no está, se vuelve a la primera."""
+    if st.session_state.get(key) not in names:
+        st.session_state.pop(key, None)
+    return dict(zip(names, st.tabs(names, key=key, on_change="rerun"), strict=True))
+
+
 # --- Listas con detalle -------------------------------------------------------------------
 
 

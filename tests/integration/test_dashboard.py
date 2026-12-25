@@ -26,7 +26,7 @@ from app.application.capital import capital_status
 from app.application.notifications import NotificationError
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
-from app.dashboard import access, common
+from app.dashboard import access, common, mode
 from app.dashboard.views import comparison as comparison_view
 from app.dashboard.views.drops import Group, group_of
 from app.dashboard.views.inventory import LotOrder
@@ -72,14 +72,24 @@ PAGES = (
     "Tarifas",
     "Backtesting",
     "Fuentes y sistema",
+    "Cómo funciona",
 )
 SCRIPT = Path(__file__).resolve().parents[2] / "app" / "dashboard" / "streamlit_app.py"
 
 
 @pytest.fixture
-def panel(engine: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch) -> AppTest:
+def simple_panel(engine: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch) -> AppTest:
+    """El panel como lo ve alguien la primera vez, en modo sencillo."""
     monkeypatch.setenv("DATABASE_URL", db_url)
     return AppTest.from_file(str(SCRIPT), default_timeout=30)
+
+
+@pytest.fixture
+def panel(simple_panel: AppTest, session: Session) -> AppTest:
+    """El panel en modo Pro, que lo enseña todo."""
+    flags.set_flag(session, mode.FLAG, mode.Mode.PRO.value)
+    session.commit()
+    return simple_panel
 
 
 def _click(panel: AppTest, text: str) -> None:
@@ -102,7 +112,9 @@ def _badges(panel: AppTest) -> list[str]:
 
 
 def _links(panel: AppTest) -> list[str]:
-    return [link.proto.label for link in panel.main.get("page_link")]
+    """Sin el enlace a la guía, que está en la cabecera de todas."""
+    labels = [link.proto.label for link in panel.main.get("page_link")]
+    return [label for label in labels if label != "Abrir «Cómo funciona»"]
 
 
 def _listed(panel: AppTest) -> list[str]:

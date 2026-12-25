@@ -13,6 +13,7 @@ import streamlit as st
 from pydantic import ValidationError
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session, sessionmaker
+from streamlit.navigation.page import StreamlitPage
 
 import app
 
@@ -27,12 +28,15 @@ from app.config import get_settings
 from app.dashboard.access import is_allowed, on_community_cloud
 from app.dashboard.common import Page
 from app.dashboard.components import restore_remembered
+from app.dashboard.guide_content import GUIDE
 from app.dashboard.header import show_data_status, show_header
+from app.dashboard.mode import Mode, current_mode, show_switch
 from app.dashboard.views import (
     backtest,
     calculator,
     drops,
     fees,
+    guide,
     inventory,
     operations,
     opportunities,
@@ -64,6 +68,7 @@ class View:
     url_path: str
     purpose: str
     render: Callable[[Page], None]
+    pro_only: bool = False  # en el modo sencillo no sale en el menú, pero se puede abrir
 
 
 SECTIONS = {
@@ -94,6 +99,7 @@ SECTIONS = {
             "lanzamientos",
             "Fechas de salida, con su fuente y su grado de confirmación.",
             drops.render,
+            pro_only=True,
         ),
     ),
     "Cartera": (
@@ -116,6 +122,7 @@ SECTIONS = {
             "backtesting",
             "Comprueba cuánto se habrían equivocado las estimaciones.",
             backtest.render,
+            pro_only=True,
         ),
     ),
     "Configuración": (
@@ -125,6 +132,15 @@ SECTIONS = {
             "sistema",
             "Tareas, fuentes de datos, errores y límites de capital.",
             system.render,
+            pro_only=True,
+        ),
+    ),
+    "Ayuda": (
+        View(
+            GUIDE,
+            "guia",
+            "Qué hace ResellBot, por dónde empezar y qué significa cada cosa.",
+            guide.render,
         ),
     ),
 }
@@ -165,6 +181,23 @@ def _show_invalid_settings(exc: ValidationError) -> None:
         st.markdown(f"- {name + ': ' if name else ''}{error['msg']}")
 
 
+def _pages(views: dict[str, tuple[str, View]], *, simple: bool) -> dict[str, StreamlitPage]:
+    return {
+        title: st.Page(
+            view.render,
+            title=title,
+            url_path=view.url_path,
+            default=not view.url_path,
+            visibility="hidden" if simple and view.pro_only else "visible",
+        )
+        for title, (_, view) in views.items()
+    }
+
+
+def _menu(pages: dict[str, StreamlitPage]) -> dict[str, list[StreamlitPage]]:
+    return {section: [pages[v.title] for v in group] for section, group in SECTIONS.items()}
+
+
 def main() -> None:
     try:
         settings = get_settings()
@@ -175,18 +208,16 @@ def main() -> None:
     prefix = "[SIMULACIÓN] " if settings.simulation_mode else ""
     st.set_page_config(page_title=f"{prefix}ResellBot", layout="wide")
     views = {view.title: (section, view) for section, group in SECTIONS.items() for view in group}
-    pages = {
-        title: st.Page(view.render, title=title, url_path=view.url_path, default=not view.url_path)
-        for title, (_, view) in views.items()
-    }
-    menu = {section: [pages[v.title] for v in group] for section, group in SECTIONS.items()}
     if not is_allowed(settings):
         # Registra las direcciones para que, tras la contraseña, se abra la página pedida.
-        st.navigation(menu, position="hidden")
+        st.navigation(_menu(_pages(views, simple=False)), position="hidden")
         return
+    sessions = _session_factory(settings.database_url)
+    simple = current_mode(sessions) is Mode.SIMPLE
+    pages = _pages(views, simple=simple)
     restore_remembered()
     st.logo(LOGO, size="large")
-    chosen = st.navigation(menu, expanded=True)
+    chosen = st.navigation(_menu(pages), expanded=True)
     # Un enlace de Telegram (/?producto=3) abre directamente la ficha, solo al entrar.
     linked = st.query_params.get("producto")
     if not st.session_state.get("entered"):
@@ -197,14 +228,15 @@ def main() -> None:
     st.set_page_config(page_title=f"{prefix}{view.title} · ResellBot")
     if settings.simulation_mode:
         st.sidebar.warning("**SIMULACIÓN**")
+    show_switch(sessions, section, view.title, pages)
     status = show_header(
-        section,
         view.title,
         view.purpose,
         simulation=settings.simulation_mode,
         cloud=on_community_cloud(),
     )
-    sessions = _session_factory(settings.database_url)
+    if simple and view.pro_only:
+        st.info("Esta página es del modo Pro: tiene más detalle y no sale en el menú sencillo.")
     with sessions() as session:
         _stop_if_outdated(session, settings.database_url)
         show_data_status(status, session, settings.timezone)
@@ -215,7 +247,7 @@ def main() -> None:
             st.toast(flash.splitlines()[0], icon=":material/check:")
         elif hint := st.session_state.pop("hint", None):
             notice.info(hint)
-        view.render(Page(session, settings, sessions, pages))
+        view.render(Page(session, settings, sessions, pages, simple))
 
 
 main()

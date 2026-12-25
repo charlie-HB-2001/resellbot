@@ -2,6 +2,15 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.10.0 (25/12/2026)
+
+- Dos modos, con el botón «Sencillo | Pro» de arriba. Sencillo enseña lo esencial en lenguaje claro; Pro
+  es el panel completo de siempre. Los datos y los cálculos son los mismos. La primera vez se abre en
+  Sencillo y después recuerda el último que elegiste.
+- «Tu siguiente paso»: en modo Sencillo, «Resumen» dice qué toca hacer hasta tu primera venta cobrada.
+- «Cómo funciona»: una guía con los primeros pasos, cada página, un ejemplo con números, las palabras
+  raras y las dudas más comunes. El botón «Ayuda» explica la página en la que estás.
+
 ## 0.9.0 (25/12/2026)
 
 - Convertidor de tallas EU, US y UK en «Calculadora», con las guías de Nike, adidas y New Balance.

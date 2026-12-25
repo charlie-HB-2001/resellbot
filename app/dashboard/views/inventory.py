@@ -38,6 +38,10 @@ AGE_BANDS = (*(name for _, name in AGE_LIMITS), OLDEST, NO_DATE)
 STATES = ("Con unidades anunciadas", "Con unidades sin anunciar")
 
 
+# Lo que la tabla no enseña en el modo sencillo.
+PRO_COLUMNS = ("Antigüedad", "Anunciadas", "Coste del lote", "Condición", "Fecha de compra", "Lote")
+
+
 class LotOrder(StrEnum):
     AGE = "Más antiguo primero"
     UNIT_COST = "Mayor coste por unidad"
@@ -89,9 +93,13 @@ def render(page: Page) -> None:
         )
         for lot in inventory.list_lots(page.session, simulation=simulation)
     ]
-    _summary(inventory.inventory_summary(page.session, simulation=simulation), stock)
+    totals = inventory.inventory_summary(page.session, simulation=simulation)
+    _summary(totals, stock, simple=page.simple)
     if not stock:
         _empty(page)
+        return
+    if page.simple:
+        _simple_list(page, stock)
         return
     _ages(stock)
     st.subheader("Lotes")
@@ -115,7 +123,14 @@ def render(page: Page) -> None:
             _detail(page, chosen)
 
 
-def _summary(totals: list[CurrencySummary], stock: list[Stock]) -> None:
+def _simple_list(page: Page, stock: list[Stock]) -> None:
+    st.caption("Lo más antiguo, primero. Marca una fila para ver a cuánto venderla.")
+    if chosen := _table(page, _sorted(stock, LotOrder.AGE)):
+        with st.container(border=True):
+            _detail(page, chosen)
+
+
+def _summary(totals: list[CurrencySummary], stock: list[Stock], *, simple: bool) -> None:
     for total in totals:
         own = [s for s in stock if s.lot.currency == total.currency]
         old = [s for s in own if s.age_band == OLDEST]
@@ -128,12 +143,15 @@ def _summary(totals: list[CurrencySummary], stock: list[Stock]) -> None:
             row.metric(
                 "Coste del stock", money(total.stock_cost_minor, total.currency), width="content"
             )
-            row.metric(
-                f"Coste con {OLDEST.lower()}",
-                money(_cost(old, total.currency), total.currency),
-                width="content",
-            )
+            if not simple:
+                row.metric(
+                    f"Coste con {OLDEST.lower()}",
+                    money(_cost(old, total.currency), total.currency),
+                    width="content",
+                )
             row.metric("Unidades sin anunciar", sum(s.unlisted for s in own), width="content")
+            if simple:
+                continue
             row.metric(
                 "Ventas sin liquidar",
                 total.unsettled_sales,
@@ -255,6 +273,8 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
             "Producto": st.column_config.Column(width=190),
             "Coste por unidad": st.column_config.NumberColumn(format=number_format),
             "Coste del lote": st.column_config.NumberColumn(format=number_format),
+            **(dict.fromkeys(PRO_COLUMNS) if page.simple else {}),
+            **({"Moneda": None} if page.simple and only_euros else {}),
         },
     )
     return next((s for s in found if s.lot.id == chosen), None)
@@ -348,14 +368,16 @@ def _selling_price(page: Page, chosen: Stock) -> None:
     st.markdown("**Precio mínimo de venta por unidad**")
     left, right = st.columns(2)
     shipping = left.text_input(f"Envío que pagarías tú ({lot.currency})", key="sell_shipping")
-    target = right.number_input(
-        "ROI que quieres conseguir (%)",
-        min_value=0,
-        max_value=1000,
-        value=20,
-        step=5,
-        key="sell_roi",
-    )
+    target = 0
+    if not page.simple:
+        target = right.number_input(
+            "ROI que quieres conseguir (%)",
+            min_value=0,
+            max_value=1000,
+            value=20,
+            step=5,
+            key="sell_roi",
+        )
     if not shipping.strip():
         st.caption("Escribe el envío para calcularlo (0 si lo paga quien compra).")
         return
@@ -383,8 +405,8 @@ def _selling_price(page: Page, chosen: Stock) -> None:
                 "Marketplace": f"{option.fee.marketplace} ({option.fee.region})",
                 "Comisión": percent(option.fee.fee_basis_points),
                 "Para no perder dinero": shown(option.break_even_minor),
-                f"Para un ROI del {target} %": shown(option.target_minor),
             }
+            | ({} if page.simple else {f"Para un ROI del {target} %": shown(option.target_minor)})
             for option in options
         ],
         hide_index=True,

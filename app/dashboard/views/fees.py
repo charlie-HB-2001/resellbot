@@ -47,7 +47,8 @@ def render(page: Page) -> None:
     if current:
         _warnings(page, current)
         _list(page, current)
-        _preview(current)
+        if not page.simple:
+            _preview(current)
     else:
         st.info(
             "No hay tarifas guardadas. Comprueba la comisión en la página oficial de tu "
@@ -92,7 +93,7 @@ def _warnings(page: Page, current: list[FeeSchedule]) -> None:
 def _list(page: Page, current: list[FeeSchedule]) -> None:
     now, timezone = datetime.now(UTC), page.settings.timezone
     st.subheader("Tarifas vigentes")
-    found = _filtered(current)
+    found = current if page.simple else _filtered(current)
     st.caption(
         f"Se muestran {len(found)} de {len(current)}. Marca una fila para abrir su fuente o "
         "actualizarla."

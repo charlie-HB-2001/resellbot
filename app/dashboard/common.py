@@ -35,6 +35,7 @@ class Page:
     settings: Settings
     sessions: sessionmaker[Session]
     pages: Mapping[str, StreamlitPage]
+    simple: bool  # modo sencillo: solo lo esencial de cada página
 
     def services(self) -> TaskServices:
         return TaskServices(
@@ -106,9 +107,9 @@ def load_variants(session: Session) -> dict[int, Variant]:
     return {v.id: v for product in products.list_products(session) for v in product.variants}
 
 
-def variant_select(variants: dict[int, Variant], key: str) -> int | None:
+def variant_select(variants: dict[int, Variant], key: str, name: str = "Variante") -> int | None:
     return st.selectbox(
-        "Variante",
+        name,
         list(variants),
         format_func=texts(variants, lambda i: products.variant_label(variants[i])),
         key=key,

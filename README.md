@@ -72,8 +72,14 @@ Para probarlo sin datos propios, abre «Producto», ve a «Añadir datos» si ya
 alguno y pulsa «Cargar datos de esta fuente»: añade productos **ficticios** marcados como DEMO.
 
 Páginas: Inicio (Resumen), Mercado (Calculadora, Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
-Operaciones), Análisis (Backtesting) y Configuración (Tarifas, Fuentes y sistema). La cabecera
+Operaciones), Análisis (Backtesting), Configuración (Tarifas, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
+
+El botón «Sencillo | Pro» cambia cuánto se enseña, no los cálculos ni los datos. Sencillo es el que sale la
+primera vez: quita del menú Lanzamientos, Backtesting y Fuentes y sistema (sus enlaces siguen abriendo) y
+deja lo esencial en las demás. Lo que sigue describe el modo Pro. «Cómo funciona» es la guía para quien
+empieza, y «Ayuda» explica la página abierta. Los textos están en `app/dashboard/guide_content.py`: al
+cambiar una página, revisa también el suyo.
 
 «Resumen» avisa en «Pendiente de ti» de pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
 más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no

@@ -17,7 +17,10 @@ IMPOSSIBLE = "Ni gratis"
 
 
 def render(page: Page) -> None:
-    _quick(page)
+    if page.simple:
+        _simple(page)
+    else:
+        _quick(page)
     st.divider()
     _sizes()
 
@@ -59,6 +62,66 @@ def _sizes() -> None:
     )
 
 
+def _simple(page: Page) -> None:
+    """Las mismas cuentas con cinco datos y una respuesta directa."""
+    left, right = st.columns(2)
+    price = left.text_input("Lo que te cuesta (EUR)", key="quick_price")
+    sale = right.text_input("Por cuánto la venderías (EUR)", key="quick_sale")
+    left, right = st.columns(2)
+    inbound = left.text_input("Envío e impuestos al comprar (EUR)", "0", key="quick_inbound")
+    outbound = right.text_input("Envío que pagas al vender (EUR)", "0", key="quick_outbound")
+    fee = st.text_input(
+        "Comisión de la plataforma (%)",
+        key="quick_fee",
+        help="Lo que se queda la web donde vendes. Tus tarifas guardadas se comparan solas.",
+    )
+    remember("quick_price", "quick_sale", "quick_inbound", "quick_outbound", "quick_fee")
+    st.caption(
+        "Pon el precio al que se ha vendido de verdad, no el que piden los anuncios. "
+        "Aquí no se guarda nada."
+    )
+    quotes = _quotes(page, price, sale, inbound, outbound, fee, target=0)
+    if not quotes:
+        return
+    best = quotes[0]
+    profit = best.estimate.profit_minor
+    limit = _limit(best.break_even_minor)
+    with st.container(border=True):
+        if profit is None:
+            st.markdown("**Hasta aquí puedes pagar**")
+        elif profit > 0:
+            st.success("Con estos datos, ganarías dinero.", icon=":material/check:")
+        elif profit < 0:
+            st.error("Con estos datos, perderías dinero.", icon=":material/close:")
+        else:
+            st.warning("Con estos datos, ni ganas ni pierdes.")
+        row = st.container(horizontal=True, gap="large")
+        if profit is not None:
+            row.metric("Te quedaría", money(profit, BASE_CURRENCY), width="content")
+        row.metric("Paga como máximo", limit, width="content")
+        st.text(f"Vendiendo en: {best.name}. Si pagas más que el máximo, pierdes dinero.")
+    if len(quotes) > 1:
+        st.markdown("**Según dónde la vendas**")
+        st.dataframe(
+            [
+                {
+                    "Dónde": q.name,
+                    "Te quedaría": "—"
+                    if q.estimate.profit_minor is None
+                    else money(q.estimate.profit_minor, BASE_CURRENCY),
+                    "Paga como máximo": _limit(q.break_even_minor),
+                }
+                for q in quotes
+            ],
+            hide_index=True,
+        )
+    reserve = percent(page.settings.analysis.return_reserve_basis_points)
+    st.caption(
+        f"Es una estimación. Ya guarda un {reserve} de la venta por si te devuelven el producto. "
+        "No incluye impuestos sobre tu beneficio."
+    )
+
+
 def _quick(page: Page) -> None:
     left, right = st.columns(2)
     price = left.text_input("Lo que te cuesta (EUR)", key="quick_price")
@@ -88,9 +151,25 @@ def _quick(page: Page) -> None:
         "Usa como precio de venta el de ventas completadas, no el de anuncios. Sin precio de "
         "compra verás cuánto podrías pagar como máximo. Aquí no se guarda nada."
     )
+    quotes = _quotes(page, price, sale, inbound, outbound, fee, target)
+    if not quotes:
+        return
+    _best(quotes[0])
+    _table(quotes, target)
+    reserve = percent(page.settings.analysis.return_reserve_basis_points)
+    st.caption(
+        f"Estimación, no beneficio realizado. Descuenta un {reserve} de la venta como reserva por "
+        "devoluciones, igual que las oportunidades. No incluye impuestos sobre tu beneficio."
+    )
+
+
+def _quotes(
+    page: Page, price: str, sale: str, inbound: str, outbound: str, fee: str, target: int
+) -> list[Quote]:
+    """Las cuentas con lo escrito. Si falta algo o está mal, lo dice y no devuelve nada."""
     if not sale.strip():
         st.info("Escribe por cuánto la venderías.")
-        return
+        return []
     try:
         acquisition = AcquisitionCosts(
             unit_price_minor=optional_amount(price, "Lo que te cuesta"),
@@ -110,18 +189,11 @@ def _quick(page: Page) -> None:
         )
     except ValueError as exc:
         st.error(str(exc))
-        return
+        return []
     if not quotes:
         st.info("Falta la comisión: escríbela a mano o guarda una tarifa.")
         page_link(page, "Tarifas")
-        return
-    _best(quotes[0])
-    _table(quotes, target)
-    reserve = percent(page.settings.analysis.return_reserve_basis_points)
-    st.caption(
-        f"Estimación, no beneficio realizado. Descuenta un {reserve} de la venta como reserva por "
-        "devoluciones, igual que las oportunidades. No incluye impuestos sobre tu beneficio."
-    )
+    return quotes
 
 
 def _best(quote: Quote) -> None:

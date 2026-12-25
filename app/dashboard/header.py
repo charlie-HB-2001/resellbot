@@ -18,11 +18,8 @@ ORIGINS = (
 )
 
 
-def show_header(
-    section: str, title: str, purpose: str, *, simulation: bool, cloud: bool
-) -> DeltaGenerator:
+def show_header(title: str, purpose: str, *, simulation: bool, cloud: bool) -> DeltaGenerator:
     """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada."""
-    st.caption(f"ResellBot · {section}")
     st.title(title)
     st.write(purpose)
     status = st.container(horizontal=True, vertical_alignment="center")
