@@ -16,6 +16,7 @@ from app.application.notifications import NotificationError
 from app.application.settings_editor import save_settings
 from app.application.telegram_setup import find_private_chat
 from app.dashboard.access import settings_locked
+from app.dashboard.backups import show_backups
 from app.dashboard.common import Page, submit
 from app.dashboard.formatting import amount, editable_amount
 from app.dashboard.telegram_test import send_test_button
@@ -111,6 +112,8 @@ def render(page: Page) -> None:
     _alerts(page)
     st.subheader("Presupuesto")
     _budget(page)
+    st.subheader("Copias de seguridad")
+    show_backups(page)
     st.subheader("Versión")
     show_version(page.settings)
 

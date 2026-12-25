@@ -7,6 +7,8 @@ from pathlib import Path
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
@@ -23,7 +25,7 @@ from app.infrastructure.connectors.base import ConnectorError, RateLimitError
 from app.infrastructure.connectors.goat import GoatConnector
 from app.infrastructure.connectors.packet import PacketConnector
 from app.infrastructure.connectors.stockx import StockXAuth
-from app.infrastructure.database.models import Source
+from app.infrastructure.database.models import Product, Source
 from app.infrastructure.database.session import create_session_factory
 from app.infrastructure.updates import UpdateWatch
 from app.worker import Worker
@@ -303,3 +305,29 @@ def test_published_app_does_not_look_for_versions(
     panel._page_hash = next(k for k, info in pages if info["page_name"] == "Inventario")
     panel.run()
     assert not panel.sidebar.info
+
+
+# --- Copias ---------------------------------------------------------------------------
+
+
+def test_back_up_and_restore_from_the_panel(panel: AppTest, session: Session, db_url: str) -> None:
+    config = Config(str(SCRIPT.parents[2] / "alembic.ini"))
+    config.attributes.update({"db_url": db_url, "configure_logger": False})
+    command.stamp(config, "head")
+    session.add(Product(brand="Marca", name="De antes"))
+    session.commit()
+    _press(panel, "backup_now")
+    assert panel.success[0].value == "Copia hecha y comprobada."
+    session.add(Product(brand="Marca", name="De después"))
+    session.commit()
+    assert panel.button(key="restore").disabled
+    copies = panel.selectbox(key="restore_copy_0")
+    copies.select_index(0).run()
+    panel.checkbox(key="restore_sure_0").check().run()
+    _press(panel, "restore")
+    assert not panel.error, panel.error[0].value
+    assert panel.success[0].value.startswith("Copia restaurada")
+    assert session.scalars(select(Product.name)).all() == ["De antes"]
+    session.close()
+    # Lo de antes de restaurar queda en la lista, y se puede volver a ello.
+    assert len(panel.selectbox(key="restore_copy_1").options) == 2

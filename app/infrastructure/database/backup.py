@@ -7,11 +7,14 @@ esté abierta por otro proceso (a diferencia de copiar el archivo a mano).
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
+
+LOCK_SECONDS = 15.0
 
 
 class BackupError(RuntimeError):
@@ -105,6 +108,14 @@ def list_daily_backups(db_path: Path) -> list[Path]:
     return sorted(daily_folder(db_path).glob(f"{db_path.stem}-*.db"), reverse=True)
 
 
+def list_backups(db_path: Path) -> list[Path]:
+    """Todas las copias de este equipo: las diarias y las que se hacen antes de un cambio."""
+    others = daily_folder(db_path).parent.glob(f"{db_path.stem}-*.db")
+    return sorted(
+        [*list_daily_backups(db_path), *others], key=lambda p: p.stat().st_mtime, reverse=True
+    )
+
+
 def _remove_prices(path: Path, sources: Sequence[str]) -> None:
     marks = ", ".join("?" * len(sources))
     conn = sqlite3.connect(path)
@@ -149,6 +160,28 @@ def restore_database(backup_path: Path, target_path: Path, *, overwrite: bool = 
     finally:
         ready.unlink(missing_ok=True)
     return target_path
+
+
+def overwrite_live(source: Path, target: Path) -> None:
+    """Sustituye el contenido de una base que otros programas tienen abierta.
+
+    SQLite lo hace de una vez: los demás ven la base de antes o la nueva, nunca una mezcla.
+    """
+    deadline = time.monotonic() + LOCK_SECONDS
+
+    def give_up(status: int, _remaining: int, _total: int) -> None:
+        # Sin esto, espera para siempre a que otro programa suelte la base.
+        if status != sqlite3.SQLITE_DONE and time.monotonic() > deadline:
+            raise BackupError("La base de datos está ocupada. Vuelve a intentarlo en un momento")
+
+    src, dst = sqlite3.connect(source), sqlite3.connect(target)
+    try:
+        src.backup(dst, progress=give_up, sleep=0.1)
+    except sqlite3.Error as exc:
+        raise BackupError(f"No se pudo restaurar ({type(exc).__name__}). No ha cambiado") from exc
+    finally:
+        dst.close()
+        src.close()
 
 
 def _set_aside(path: Path) -> Path:

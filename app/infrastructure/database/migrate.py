@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 
 from alembic import command
 from alembic.config import Config
+from alembic.util import CommandError
 from sqlalchemy import Engine, Inspector, inspect
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
 
-from app.infrastructure.database.backup import backup_database, sqlite_path_from_url
+from app.infrastructure.database.backup import (
+    BackupError,
+    backup_database,
+    overwrite_live,
+    restore_database,
+    sqlite_path_from_url,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 # Columna añadida en la última migración: si existe, el esquema está al día.
-NEWEST_COLUMN = ("fee_schedules", "retired_at")
+NEWEST_COLUMN = ("price_watches", "notified_minor")
 _UPGRADING = Lock()
 
 
@@ -50,6 +60,29 @@ def backup_and_upgrade(database_url: str) -> Path:
     backup = backup_database(path, path.parent / "backups")
     upgrade_schema(database_url)
     return backup
+
+
+def restore_live(backup_path: Path, database_url: str) -> Path:
+    """Restaura una copia sin parar el panel ni el programador. Devuelve la copia de lo que había.
+
+    La copia se comprueba y se pone al día aparte: si algo falla, la base en uso no cambia.
+    """
+    path = sqlite_path_from_url(database_url)
+    with TemporaryDirectory(
+        dir=path.parent, prefix="restaurando-", ignore_cleanup_errors=True
+    ) as folder:
+        ready = restore_database(backup_path, Path(folder) / path.name)
+        ready_url = make_url(database_url).set(database=str(ready))
+        try:
+            upgrade_schema(ready_url.render_as_string(hide_password=False))
+        except (CommandError, SQLAlchemyError) as exc:
+            raise BackupError(
+                "Esa copia no se puede usar con esta versión de ResellBot. Si es de una versión "
+                "más nueva, actualiza antes"
+            ) from exc
+        previous = backup_database(path, path.parent / "backups")
+        overwrite_live(ready, path)
+    return previous
 
 
 def upgrade_if_needed(engine: Engine, database_url: str) -> None:

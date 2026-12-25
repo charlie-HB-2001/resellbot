@@ -17,6 +17,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
   hoja de cálculo. Enseña qué se va a guardar antes de hacerlo y se salta lo que ya estaba.
 - «Avísame de esta talla», en «Producto > Resumen»: pon a qué precio quieres comprarla o venderla y te
   avisa por Telegram y en «Resumen» cuando un precio guardado llega ahí. No vuelve a avisar si no mejora.
+- «Ajustes > Copias de seguridad»: haz una copia, descárgala o restaura otra sin parar nada. Antes de
+  restaurar se guarda lo que hay, y si la copia no vale no cambia nada.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
 ## 0.13.0 (25/12/2026)

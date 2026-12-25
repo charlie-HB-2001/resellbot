@@ -677,4 +677,4 @@ def _backups(page: Page) -> None:
         on_click="ignore",
         key="download_backup",
     )
-    st.caption("Para restaurarla, sigue los pasos de «Copias de seguridad» del README.")
+    st.caption("Para hacer una ahora o restaurarla, ve a «Ajustes».")
