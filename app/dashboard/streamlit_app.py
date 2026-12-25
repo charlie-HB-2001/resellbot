@@ -232,7 +232,7 @@ def main() -> None:
     simple = current_mode(sessions) is Mode.SIMPLE
     pages = _pages(views, simple=simple)
     restore_remembered()
-    st.logo(LOGO)
+    st.logo(LOGO, size="large")
     chosen = st.navigation(_menu(pages), expanded=True)
     # Un enlace de Telegram (/?producto=3) abre directamente la ficha, solo al entrar.
     linked = st.query_params.get("producto")

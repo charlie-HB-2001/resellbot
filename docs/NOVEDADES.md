@@ -2,6 +2,11 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.13.0 (25/12/2026)
+
+- Tus dibujos en el panel: una zapatilla junto al nombre ResellBot y otra en la cabecera de cada página,
+  también en el móvil.
+
 ## 0.12.0 (25/12/2026)
 
 - Añadir un producto y su talla en un solo formulario. Basta con escribir `42`: se entiende como EU, y al

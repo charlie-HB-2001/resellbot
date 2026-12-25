@@ -41,21 +41,23 @@
   scroll-margin-top: 10rem;
 }
 
-/* --- Cabecera con el dibujo de puntos --- */
+/* --- Cabecera con la zapatilla --- */
 
 h1 {
   letter-spacing: -0.03em;
 }
 
 [class*="st-key-page_header"] {
-  padding: 1.75rem 1.5rem;
+  --shoe: min(32%, 16rem);
+  padding: 1.75rem calc(var(--shoe) + 2.5rem) 1.75rem 1.5rem; /* el texto nunca pisa el dibujo */
   border: 1px solid #2e2e2e;
   border-radius: 0.75rem;
-  background:
-    linear-gradient(90deg, #121212 55%, rgb(18 18 18 / 55%) 75%, rgb(18 18 18 / 10%)),
-    url("app/static/banner.png") right center / auto 288px no-repeat,
-    #121212;
-  image-rendering: pixelated;
+  background: url("app/static/cabecera.png") right 1.25rem center / var(--shoe) auto no-repeat #121212;
+}
+
+/* El icono del enlace al título, aunque no se vea, ocupa sitio y lo parte en dos líneas. */
+[class*="st-key-page_header"] [data-testid="stHeaderActionElements"] {
+  display: none;
 }
 
 /* --- Tarjetas, botones y campos --- */
@@ -182,18 +184,16 @@ h1 {
 }
 
 @media (max-width: 640px) {
-  .st-key-page_header {
-    padding: 5.5rem 1rem 1.25rem;
-    background:
-      url("app/static/banner.png") right top / auto 72px no-repeat,
-      #121212;
-  }
-  .st-key-page_header_brief {
+  /* Junto al título, sin alargar la cabecera. */
+  [class*="st-key-page_header"] {
     padding: 1rem;
-    background: #121212;
+    background-position: right 0.75rem top 0.75rem;
+    background-size: 5rem auto;
   }
-  .st-key-page_header_brief h1 {
-    padding: 0;
+  [class*="st-key-page_header"] h1 {
+    align-content: center;
+    min-height: 3.5rem;
+    padding: 0 5.5rem 0 0;
     font-size: 1.75rem;
   }
   .login-art {
