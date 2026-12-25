@@ -14,6 +14,7 @@ from app.application.alerts import is_web_url
 from app.dashboard.common import Page, recommendation_text, submit
 from app.dashboard.components import chart_theme, data_badge, product_button, show_chart
 from app.dashboard.formatting import decimal_amount, label, local_time, money
+from app.dashboard.guide_content import RESULT_MEANINGS
 from app.domain.models import HypotheticalDecision, OpportunityStatus, Recommendation
 from app.domain.pricing import PriceBasis
 from app.domain.profitability import Scenario
@@ -72,6 +73,60 @@ def show_detail(page: Page, opportunity: Opportunity, now: datetime) -> None:
     with explanation:
         st.text(opportunity.explanation or "Sin explicación guardada")
     _actions(page, opportunity)
+
+
+def show_simple_detail(page: Page, opportunity: Opportunity, now: datetime) -> None:
+    """Qué hacer y por qué, sin escenarios ni puntuaciones. El modo Pro tiene el resto."""
+    analysis, currency = opportunity.analysis, opportunity.currency
+    _heading(page, opportunity, json.loads(opportunity.calculation_inputs or "{}"))
+    if analysis is None:
+        st.info("Este cálculo es antiguo. Vuelve a calcularlo aquí debajo.")
+        return
+    st.markdown(f"**{RESULT_MEANINGS[Recommendation(opportunity.recommendation)]}**")
+    for reason in analysis["reasons"]:
+        st.markdown(f"- {reason}")
+    if warnings := opportunities.data_warnings(opportunity, now):
+        st.warning(" ".join(warnings))
+    scenarios = analysis["scenarios"]
+    if scenarios:
+        row = st.container(horizontal=True, gap="large")
+        row.metric(
+            "Beneficio si se vende como siempre",
+            money(scenarios[Scenario.BASE]["profit_minor"], currency),
+            width="content",
+        )
+        row.metric(
+            "Beneficio si se vende barato",
+            money(scenarios[Scenario.CONSERVATIVE]["profit_minor"], currency),
+            help="Con un precio de venta de los más bajos que has guardado y más gastos.",
+            width="content",
+        )
+        if analysis["price"]["basis"] == PriceBasis.ASKING_PRICES:
+            st.caption("Sin ventas guardadas: sale de un anuncio, que es solo lo que piden.")
+    _simple_max_price(opportunity)
+    with st.expander("Qué podría salir mal", key="simple_risks"):
+        _risks(analysis)
+    _actions(page, opportunity)
+
+
+def _simple_max_price(opportunity: Opportunity) -> None:
+    if not opportunities.comparable_sales(opportunity) or _selling_costs_unknown(opportunity):
+        return
+    limit = opportunities.max_purchase_prices(opportunity)[Scenario.CONSERVATIVE]
+    if limit is None:
+        st.markdown("**No compensa a ningún precio** si al final se vende barato.")
+        return
+    st.markdown(
+        f"**Paga como máximo {money(limit, opportunity.currency)}.** Por debajo no perderías ni "
+        "vendiendo barato, según las ventas guardadas."
+    )
+
+
+def _selling_costs_unknown(opportunity: Opportunity) -> bool:
+    return all(
+        s["fees_minor"] is None or s["shipping_minor"] is None
+        for s in opportunity.analysis["scenarios"].values()
+    )
 
 
 def _heading(page: Page, opportunity: Opportunity, inputs: dict[str, Any]) -> None:
@@ -157,10 +212,7 @@ def _max_price(opportunity: Opportunity) -> None:
             "No compensa a ningún precio" if price is None else money(price, opportunity.currency)
         )
 
-    if all(
-        s["fees_minor"] is None or s["shipping_minor"] is None
-        for s in opportunity.analysis["scenarios"].values()
-    ):
+    if _selling_costs_unknown(opportunity):
         st.caption("Para calcularlo hacen falta la comisión y el envío de salida.")
         return
     st.dataframe(
@@ -389,7 +441,7 @@ def _risks(analysis: dict[str, Any] | None) -> None:
 
 
 def _actions(page: Page, opportunity: Opportunity) -> None:
-    if page.settings.simulation_mode:
+    if page.settings.simulation_mode and not page.simple:
         _hypothetical_decision(page, opportunity)
     actions = STATUS_ACTIONS.get(OpportunityStatus(opportunity.status))
     if not actions:

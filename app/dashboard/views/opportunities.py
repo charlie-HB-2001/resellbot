@@ -23,7 +23,7 @@ from app.dashboard.components import (
 )
 from app.dashboard.costs import cost_fields, target_fields
 from app.dashboard.formatting import decimal_amount, iso_local, label
-from app.dashboard.views.opportunity_detail import show_detail
+from app.dashboard.views.opportunity_detail import show_detail, show_simple_detail
 from app.domain.models import Confidence, OpportunityStatus, SourceType
 from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
@@ -65,7 +65,9 @@ def render(page: Page) -> None:
     now = datetime.now(UTC)
     st.caption(opportunities.ESTIMATE_WARNING)
     everything = opportunities.list_opportunities(page.session, include_closed=True)
-    if everything:
+    if everything and page.simple:
+        _simple_list(page, everything, now)
+    elif everything:
         _list(page, everything, now)
     elif data_status(page.session).origins:
         st.info("Ya tienes precios guardados. Calcula aquí debajo tu primera oportunidad.")
@@ -111,6 +113,42 @@ def _list(page: Page, everything: list[Opportunity], now: datetime) -> None:
                 on_click=open_row,
                 args=(TABLE, None),
             )
+
+
+def _simple_list(page: Page, everything: list[Opportunity], now: datetime) -> None:
+    """Las abiertas, de mejor a peor, con lo justo para decidir."""
+    found = opportunities.sort_opportunities(
+        [o for o in everything if o.status in opportunities.OPEN_STATUSES],
+        OpportunityOrder.SCORE,
+        now,
+    )
+    if not found:
+        st.info("No hay oportunidades abiertas. Calcula una aquí debajo.")
+        return
+    st.caption("De mejor a peor. Marca una fila para ver por qué y cuánto pagar.")
+    chosen = select_row(
+        TABLE,
+        [o.id for o in found],
+        [
+            {
+                "Producto": products.variant_label(o.variant),
+                "Resultado": recommendation_text(o),
+                "Beneficio estimado": decimal_amount(o.estimated_profit_minor, BASE_CURRENCY),
+                "Te cuesta": decimal_amount(o.estimated_acquisition_cost_minor, BASE_CURRENCY),
+                "Datos": "FICTICIOS" if o.uses_demo_data else "Reales",
+            }
+            for o in found
+        ],
+        placeholder="Desconocido",
+        column_config={
+            "Producto": st.column_config.Column(width=190),
+            "Beneficio estimado": st.column_config.NumberColumn(format="euro"),
+            "Te cuesta": st.column_config.NumberColumn(format="euro"),
+        },
+    )
+    if opened := next((o for o in found if o.id == chosen), None):
+        with st.container(border=True):
+            show_simple_detail(page, opened, now)
 
 
 def _toolbar(
@@ -272,12 +310,14 @@ def _calculate(page: Page) -> None:
         return
     st.subheader("Calcular oportunidad")
     st.caption(
-        "Sin precio de compra no hay beneficio ni puntuación, pero el detalle dirá cuánto podrías "
-        "pagar como máximo."
+        "Elige qué comprarías y a qué precio. ResellBot lo compara con las ventas que has guardado."
+        if page.simple
+        else "Sin precio de compra no hay beneficio ni puntuación, pero el detalle dirá cuánto "
+        "podrías pagar como máximo."
     )
     with st.form("calculate"):
-        variant_id, condition, region = target_fields(variants, "calc")
-        costs = cost_fields(session, settings, "calc")
+        variant_id, condition, region = target_fields(variants, "calc", simple=page.simple)
+        costs = cost_fields(session, settings, "calc", simple=page.simple)
         submitted = st.form_submit_button("Calcular")
     if submitted:
 
@@ -301,11 +341,13 @@ def _calculate(page: Page) -> None:
                 alert_policy(settings),
             )
             message = f"Resultado: {recommendation_text(opportunity).lower()}."
-            if opportunity.score is not None:
+            if opportunity.score is not None and not page.simple:
                 message += f" Puntuación {opportunity.score}/100."
             if opportunity.status == OpportunityStatus.DISMISSED:
                 reasons = " ".join(opportunity.analysis["reasons"])
-                message += f" {reasons} Marca «Incluir descartadas» para ver el detalle."
+                message += f" {reasons}"
+                if not page.simple:
+                    message += " Marca «Incluir descartadas» para ver el detalle."
             return " ".join(filter(None, (message, ALERT_MESSAGES.get(outcome))))
 
         submit(session, calculate)

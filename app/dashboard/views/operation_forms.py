@@ -149,7 +149,11 @@ def purchase_form(page: Page) -> None:
             st.markdown("**Producto**")
             left, right = st.columns([3, 1])
             with left:
-                variant_id = variant_select(variants, "purchase_variant")
+                variant_id = variant_select(
+                    variants,
+                    "purchase_variant",
+                    "Producto y talla" if page.simple else "Variante",
+                )
             quantity = right.number_input("Unidades", min_value=1, value=1, key="purchase_quantity")
             st.markdown("**Importe y costes**")
             left, right = st.columns(2)

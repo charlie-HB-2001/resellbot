@@ -35,6 +35,7 @@ from app.dashboard.components import (
     chart_theme,
     download_csv,
     empty_state,
+    mode_tabs,
     select_row,
     show_chart,
 )
@@ -65,6 +66,7 @@ logger = logging.getLogger(__name__)
 # Con esta clave, otra página puede abrir la ficha por una pestaña concreta.
 TABS = "product_tabs"
 ADD_DATA = "Añadir datos"
+PRO_TABS = ("Comparar", "Lanzamientos")
 
 # Un color fijo por tipo de precio, en claro y en oscuro.
 SERIES = ("Venta completada", "Precio pedido", "Precio oficial")
@@ -76,6 +78,7 @@ SERIES_BY_TYPE = {
 }
 
 
+SIMPLE_KINDS = [ObservationType.COMPLETED_SALE, ObservationType.ACTIVE_LISTING]
 PERIODS = {
     "30 días": timedelta(days=30),
     "90 días": timedelta(days=90),
@@ -88,8 +91,11 @@ def render(page: Page) -> None:
     catalog = products.list_products(page.session)
     if not catalog:
         st.info(
-            "Todavía no hay productos. Añade uno, importa un CSV con precios o carga los datos "
-            "de demostración."
+            "Todavía no hay productos. Añade el primero o carga los datos de demostración para "
+            "probar."
+            if page.simple
+            else "Todavía no hay productos. Añade uno, importa un CSV con precios o carga los "
+            "datos de demostración."
         )
         _data_entry(page, None, None)
         return
@@ -97,29 +103,29 @@ def render(page: Page) -> None:
     with left:
         product = _choose_product(catalog)
     with right:
-        variant = _choose_variant(product.variants, product.id)
+        variant = _choose_variant(product.variants, product.id, simple=page.simple)
     linked_drops = [d for d in drops.list_drops(page.session) if d.product_id == product.id]
     recorded = list_observations(page.session, variant.id) if variant else []
     observations = _in_use(recorded)
     _heading(page, product, linked_drops)
-    summary, compare, prices, releases, data, add = st.tabs(
-        ["Resumen", "Comparar", "Precios", "Lanzamientos", "Datos", ADD_DATA],
-        key=TABS,
-        on_change="rerun",
-    )
-    with summary:
+    names = ["Resumen", "Comparar", "Precios", "Lanzamientos", "Datos", ADD_DATA]
+    if page.simple:
+        names = [name for name in names if name not in PRO_TABS]
+    tabs = mode_tabs(names, TABS)
+    with tabs["Resumen"]:
         _summary(page, product)
-    with compare:
-        comparison.render(page, product, _variant_text)
-    with prices:
+    if not page.simple:
+        with tabs["Comparar"]:
+            comparison.render(page, product, _variant_text)
+        with tabs["Lanzamientos"]:
+            _drops_table(page, linked_drops)
+    with tabs["Precios"]:
         if _has_prices(variant, observations):
             _prices(page, variant, observations)
-    with releases:
-        _drops_table(page, linked_drops)
-    with data:
+    with tabs["Datos"]:
         if _has_prices(variant, recorded):
             _observations(page, variant, recorded)
-    with add:
+    with tabs[ADD_DATA]:
         _data_entry(page, product, variant)
 
 
@@ -173,7 +179,7 @@ def _choose_product(catalog: list[Product]) -> Product:
     return product
 
 
-def _choose_variant(variants: list[Variant], product_id: int) -> Variant | None:
+def _choose_variant(variants: list[Variant], product_id: int, *, simple: bool) -> Variant | None:
     """La variante elegida vale para todas las pestañas."""
     if not variants:
         return None
@@ -182,7 +188,7 @@ def _choose_variant(variants: list[Variant], product_id: int) -> Variant | None:
     if (created := st.session_state.pop("created_variant", None)) in by_id:
         st.session_state[key] = created
     variant_id = st.selectbox(
-        "Variante",
+        "Talla" if simple else "Variante",
         list(by_id),
         format_func=texts(by_id, lambda i: _variant_text(by_id[i])),
         key=key,
@@ -280,10 +286,7 @@ def _has_prices(variant: Variant | None, observations: list[MarketObservation]) 
     if variant is None:
         st.info(f"Los precios se guardan por variante. Añade la primera en «{ADD_DATA}».")
     elif not observations:
-        st.info(
-            f"No hay precios de {_variant_text(variant)}. Anota uno a mano o importa un CSV "
-            f"en «{ADD_DATA}»."
-        )
+        st.info(f"No hay precios de {_variant_text(variant)}. Anótalos en «{ADD_DATA}».")
     elif any(o.source.source_type == SourceType.DEMO for o in observations):
         st.warning("Incluye DATOS FICTICIOS de demostración.")
     return bool(observations)
@@ -502,13 +505,14 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
     if product:
         _variant_form(session, product)
     if variant:
-        _observation_form(session, page.settings, variant)
+        _observation_form(session, page.settings, variant, simple=page.simple)
         _paste_form(session, page.settings, variant)
     if product:
         _edit_product(session, product)
     if variant:
         _edit_variant(session, variant)
-    _csv_import(session, page.settings)
+    if not page.simple:
+        _csv_import(session, page.settings)
     _connector_data(session, page.settings)
 
 
@@ -704,14 +708,17 @@ def _connector_data(session: Session, settings: Settings) -> None:
             submit(session, run)
 
 
-def _observation_form(session: Session, settings: Settings, variant: Variant) -> None:
+def _observation_form(
+    session: Session, settings: Settings, variant: Variant, *, simple: bool
+) -> None:
     title = products.variant_label(variant)
     with form_expander("Añadir un precio a mano", "price_expander"), st.form("observation"):
         st.text(f"Se guarda en: {title}")
         st.caption("Un anuncio es un precio pedido. Usa «Venta completada» solo si se vendió.")
         left, right = st.columns(2)
         source = left.text_input("Fuente", key="obs_source")
-        kind = left.selectbox("Tipo", list(ObservationType), format_func=label, key="obs_type")
+        kinds = SIMPLE_KINDS if simple else list(ObservationType)
+        kind = left.selectbox("Tipo", kinds, format_func=label, key="obs_type")
         price = left.text_input("Precio", key="obs_price")
         currency = left.selectbox("Moneda", list(CURRENCY_EXPONENTS), key="obs_currency")
         condition = right.selectbox(
@@ -722,9 +729,11 @@ def _observation_form(session: Session, settings: Settings, variant: Variant) ->
         )
         now = datetime.now(settings.timezone)
         day = right.date_input("Fecha", now.date(), key="obs_day")
-        hour = right.time_input(f"Hora ({settings.app_timezone})", time(0), key="obs_hour")
-        region = right.text_input("Región (vacía si no se conoce)", key="obs_region")
-        reference = st.text_input("Enlace o referencia", key="obs_reference")
+        hour, region, reference = time(0), "", ""
+        if not simple:
+            hour = right.time_input(f"Hora ({settings.app_timezone})", time(0), key="obs_hour")
+            region = right.text_input("Región (vacía si no se conoce)", key="obs_region")
+            reference = st.text_input("Enlace o referencia", key="obs_reference")
         if st.form_submit_button("Guardar precio"):
 
             def save_observation() -> str:

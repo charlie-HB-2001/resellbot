@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 
 import altair as alt
 import streamlit as st
@@ -14,6 +15,7 @@ from app.dashboard.components import (
     SERIES_COLORS,
     chart_theme,
     download_csv,
+    mode_tabs,
     product_button,
     remember,
     select_row,
@@ -39,8 +41,10 @@ from app.infrastructure.database.models import Purchase, Sale
 
 # Con esta clave, «Inventario» puede abrir la pestaña de ventas.
 TABS = "operations_tabs"
+PURCHASES = "Compras"
 SALES = "Ventas"
 CORRECT = "Corregir"
+PRO_TABS = ("Por meses", "Estimado y real", "Devoluciones", "Costes")
 CHANGE_LABELS = {
     ChangeKind.STATUS: "Cambio de estado",
     ChangeKind.CORRECTION: "Corrección",
@@ -77,37 +81,42 @@ def render(page: Page) -> None:
     purchases = inventory.list_purchases(session, simulation=simulation)
     sales = inventory.list_sales(session, simulation=simulation)
     report = results.compare_results(session, simulation=simulation)
-    buying, selling, monthly, compared, returns, costs, corrections = st.tabs(
-        ["Compras", SALES, "Por meses", "Estimado y real", "Devoluciones", "Costes", CORRECT],
-        key=TABS,
-        on_change="rerun",
-    )
-    with buying:
+    names = [PURCHASES, SALES, "Por meses", "Estimado y real", "Devoluciones", "Costes", CORRECT]
+    if page.simple:
+        names = [name for name in names if name not in PRO_TABS]
+    tabs = mode_tabs(names, TABS)
+    with tabs[PURCHASES]:
         _purchases(page, purchases)
         purchase_form(page)
         purchase_status_form(page, purchases)
-    with selling:
+    with tabs[SALES]:
         _sales(page, sales, report)
         sale_form(page, lots)
         sale_status_form(page, sales)
-    with monthly:
+    with tabs[CORRECT]:
+        _corrections(page, purchases, sales)
+    if page.simple:
+        return
+    with tabs["Por meses"]:
         _monthly(page)
         _grouped(page)
-    with compared:
+    with tabs["Estimado y real"]:
         _results(report)
-    with returns:
+    with tabs["Devoluciones"]:
         _returns_table(purchases, sales)
-    with costs:
+    with tabs["Costes"]:
         _costs_table(purchases, sales)
-    with corrections:
-        _corrections(page, purchases, sales)
 
 
 # --- Listas y detalle ---------------------------------------------------------
 
 
 def _selected[T: (Purchase, Sale)](
-    name: str, records: list[T], rows: list[dict[str, object]], colors: dict
+    name: str,
+    records: list[T],
+    rows: list[dict[str, object]],
+    colors: dict,
+    hidden: Sequence[str] = (),
 ) -> T | None:
     """La lista, y la operación marcada en ella."""
     chosen = select_row(
@@ -115,6 +124,7 @@ def _selected[T: (Purchase, Sale)](
         [r.id for r in records],
         rows,
         column_config={
+            **dict.fromkeys(hidden),
             "Producto": st.column_config.Column(width=190),
             "Estado": state_column(
                 "Estado", {status_text(status): color for status, color in colors.items()}
@@ -147,8 +157,10 @@ def _purchases(page: Page, purchases: list[Purchase]) -> None:
             for p in purchases
         ],
         PURCHASE_COLORS,
+        hidden=("Compra", "Tienda", "Modo") if page.simple else (),
     )
-    download_csv("Descargar las compras (CSV)", "compras", _export_purchases(page, purchases))
+    if not page.simple:
+        download_csv("Descargar las compras (CSV)", "compras", _export_purchases(page, purchases))
     if chosen:
         with st.container(border=True):
             _purchase_detail(page, chosen)
@@ -292,8 +304,11 @@ def _sales(page: Page, sales: list[Sale], report: results.ResultsReport) -> None
                 "Modo": "SIMULADA" if sale.inventory_lot.purchase.is_simulated else "Real",
             }
         )
-    chosen = _selected("sales", sales, rows, SALE_COLORS)
-    download_csv("Descargar estas ventas (CSV)", "ventas", _export_sales(page, sales))
+    chosen = _selected(
+        "sales", sales, rows, SALE_COLORS, hidden=("Venta", "Modo") if page.simple else ()
+    )
+    if not page.simple:
+        download_csv("Descargar estas ventas (CSV)", "ventas", _export_sales(page, sales))
     if chosen:
         with st.container(border=True):
             _sale_detail(page, chosen, report)
