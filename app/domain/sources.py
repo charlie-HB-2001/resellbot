@@ -6,10 +6,9 @@ from collections.abc import Callable, Iterable
 
 # Su palabra vale más: las demás solo dan la referencia si faltan estas.
 PREFERRED = frozenset({"stockx", "goat"})
-KICKSDB_STOCKX = "StockX (KicksDB)"
-KICKSDB_GOAT = "GOAT (KicksDB)"
+PACKET_STOCKX = "StockX (Packet)"
 # Copias de otro servicio: no cuentan si hay dato propio de StockX o GOAT.
-_BACKUPS = frozenset({KICKSDB_STOCKX.lower(), KICKSDB_GOAT.lower()})
+_BACKUPS = frozenset({PACKET_STOCKX.lower()})
 
 
 def without_replaced_backups[T](items: Iterable[T], source: Callable[[T], str]) -> list[T]:

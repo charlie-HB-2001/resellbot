@@ -6,7 +6,7 @@ márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 
 > Estado: funciones de la versión 1.0 implementadas. Los datos se
 > escriben a mano, entran por CSV o son de demostración. Los conectores de
-> [StockX](docs/STOCKX.md), [GOAT](docs/GOAT.md) y su respaldo, [KicksDB](docs/KICKSDB.md), están apagados hasta que pongas tus credenciales. [Novedades](docs/NOVEDADES.md).
+> [StockX](docs/STOCKX.md), [GOAT](docs/GOAT.md) y su respaldo, [Packet](docs/PACKET.md), están apagados hasta que pongas tus credenciales. [Novedades](docs/NOVEDADES.md).
 
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
 límites, y Telegram solo envía información. Ver
@@ -283,8 +283,8 @@ en la fuente y no afecta al resto; si se repite, [se suspende](docs/FUENTES.md#c
 2. Implementa la interfaz con pruebas y añádela a `registry.py`.
 
 Las fuentes estudiadas y su situación están en [docs/FUENTES.md](docs/FUENTES.md); cómo conectar
-StockX, GOAT y KicksDB, en [docs/STOCKX.md](docs/STOCKX.md), [docs/GOAT.md](docs/GOAT.md) y
-[docs/KICKSDB.md](docs/KICKSDB.md).
+StockX, GOAT y Packet, en [docs/STOCKX.md](docs/STOCKX.md), [docs/GOAT.md](docs/GOAT.md) y
+[docs/PACKET.md](docs/PACKET.md).
 
 ## Modelo de datos
 
@@ -388,7 +388,7 @@ app/
 │                      # oportunidades, alertas, inventario, capital y tareas
 ├── infrastructure/
 │   ├── database/      # tablas, sesión y copias de seguridad
-│   ├── connectors/    # interfaz común, CSV manual, demostración, StockX, GOAT y KicksDB
+│   ├── connectors/    # interfaz común, CSV manual, demostración, StockX, GOAT y Packet
 │   ├── telegram/      # envío de mensajes y lectura de comandos
 │   ├── scheduler.py   # APScheduler
 │   └── logging.py     # logs JSON saneados

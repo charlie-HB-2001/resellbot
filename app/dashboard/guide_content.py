@@ -198,7 +198,7 @@ QUESTIONS = (
     ),
     Question(
         "¿De dónde salen los precios?",
-        "De lo que anotes tú o importes, y de StockX, GOAT o KicksDB si has puesto sus claves en "
+        "De lo que anotes tú o importes, y de StockX, GOAT o Packet si has puesto sus claves en "
         "tu equipo. Sin claves, esas conexiones están apagadas.",
     ),
     Question(
