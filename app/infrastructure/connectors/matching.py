@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 
+_GOLDEN = (5**0.5 - 1) / 2
 _GENDERS = frozenset({"M", "W"})
 _SYSTEMS = frozenset({"EU", "US", "UK", "JP", "CM"})
 
@@ -25,9 +26,13 @@ def style_key(style: str) -> str:
 
 
 def take_turns[T](items: list[T], maximum: int, now: datetime, every: timedelta) -> list[T]:
-    """Como mucho ``maximum``; si hay más, cada carga sigue por donde toca."""
+    """Como mucho ``maximum``; si hay más, cada carga empieza en un punto distinto.
+
+    El salto es irracional a propósito: con uno fijo, quien enciende el equipo una vez al día
+    caería siempre en los mismos y el resto no se consultaría nunca.
+    """
     if len(items) <= maximum:
         return items
     turn = int(now.timestamp() // every.total_seconds())
-    start = turn * maximum % len(items)
+    start = int(turn * _GOLDEN % 1 * len(items))
     return (items[start:] + items[:start])[:maximum]

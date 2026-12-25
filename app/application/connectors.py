@@ -272,6 +272,8 @@ def run_connector(
         info = connector.info
         key = info.key
         source = _ensure_source(session, info)
+        # Caducan aunque hoy no se consulte la fuente, por ejemplo si está suspendida.
+        expired = _drop_expired(session, source, info, now)
         session.commit()
         source_id = source.id
         if not info.permission_verified:
@@ -300,7 +302,7 @@ def run_connector(
             return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
         result = _only_own_source(connector.fetch(scope), info)
         report = import_observations(session, result, repeats_expected=True)
-        report.expired = _drop_expired(session, source, info, now)
+        report.expired = expired + _drop_expired(session, source, info, now)
         source.last_success_at = now
         _clear_failures(source)
         session.commit()
