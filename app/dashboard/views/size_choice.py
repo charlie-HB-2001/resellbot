@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import streamlit as st
 
 from app.application.fees import list_fee_schedules
-from app.application.size_profits import SizeProfit, size_profits
+from app.application.size_profits import SizeProfit, size_names, size_profits
 from app.dashboard.common import Page
 from app.dashboard.components import empty_state
 from app.dashboard.formatting import amount, money
@@ -63,7 +63,8 @@ def show_size_choice(page: Page, product: Product) -> None:
         st.info("Ninguna talla tiene ventas recientes en euros con las que calcular.")
         return
     _verdict(found)
-    st.dataframe([_row(size, simple=page.simple) for size in found], hide_index=True)
+    rows = zip(size_names(found), found, strict=True)
+    st.dataframe([_row(name, size, simple=page.simple) for name, size in rows], hide_index=True)
     st.caption(
         "Con la mediana de las ventas de los últimos "
         f"{page.settings.analysis.sales_window_days} días, tu tarifa que más deja y una reserva "
@@ -73,7 +74,8 @@ def show_size_choice(page: Page, product: Product) -> None:
 
 
 def _bought(page: Page, found: list[SizeProfit], acquisition: AcquisitionCosts) -> None:
-    sizes = {size.variants[0].id: _names(size) for size in found}
+    ids = [size.variants[0].id for size in found]
+    sizes = dict(zip(ids, size_names(found), strict=True))
     with st.container(horizontal=True, vertical_alignment="bottom"):
         chosen = st.selectbox(
             "Talla que has comprado",
@@ -85,10 +87,6 @@ def _bought(page: Page, found: list[SizeProfit], acquisition: AcquisitionCosts) 
             operations.open_purchase(page, chosen, asdict(acquisition), BASE_CURRENCY)
 
 
-def _names(size: SizeProfit) -> str:
-    return " / ".join(dict.fromkeys(v.size for v in size.variants))
-
-
 def _verdict(found: list[SizeProfit]) -> None:
     winning = [size for size in found if size.profit_minor > 0]
     demo = "DATOS FICTICIOS. " if any(size.is_demo for size in found) else ""
@@ -98,7 +96,7 @@ def _verdict(found: list[SizeProfit]) -> None:
     best = winning[0]
     sales = "1 venta" if best.sales == 1 else f"{best.sales} ventas"
     few = f" Ojo: solo hay {sales}." if best.sales < FEW_SALES else ""
-    profit = f"{_names(best)}: {money(best.profit_minor, BASE_CURRENCY)}"
+    profit = f"{size_names(found)[0]}: {money(best.profit_minor, BASE_CURRENCY)}"
     if len(found) == 1:
         st.success(f"{demo}Ganarías con la talla {profit}.{few}")
         return
@@ -108,9 +106,9 @@ def _verdict(found: list[SizeProfit]) -> None:
     )
 
 
-def _row(size: SizeProfit, *, simple: bool) -> dict[str, object]:
+def _row(name: str, size: SizeProfit, *, simple: bool) -> dict[str, object]:
     row = {
-        "Talla": _names(size),
+        "Talla": name,
         "Ganarías": money(size.profit_minor, BASE_CURRENCY),
         "Se vende por": money(size.sale_price_minor, BASE_CURRENCY),
         "Ventas": size.sales,

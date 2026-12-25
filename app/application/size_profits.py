@@ -27,6 +27,17 @@ class SizeProfit:
     max_price_minor: int | None  # lo máximo que se puede pagar sin perder
 
 
+def size_names(found: Sequence[SizeProfit]) -> list[str]:
+    """Cómo llamar a cada talla. Si se repite, con su color y SKU para no confundirlas."""
+    names = [" / ".join(dict.fromkeys(v.size for v in s.variants)) for s in found]
+    return [
+        name
+        if names.count(name) == 1
+        else " · ".join(filter(None, (name, s.variants[0].colorway, s.variants[0].sku)))
+        for name, s in zip(names, found, strict=True)
+    ]
+
+
 def size_profits(
     session: Session,
     product: Product,

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.application.calculator import quote_sale
 from app.application.comparison import PriceKind, SizeComparison, compare_platforms
 from app.application.products import list_products
-from app.application.size_profits import size_profits
+from app.application.size_profits import size_names, size_profits
 from app.config import Settings
 from app.domain.money import BASE_CURRENCY, Money, MoneyError, parse_amount, without_thousands
 from app.domain.profitability import AcquisitionCosts, SellingCosts
@@ -108,8 +108,7 @@ def _profits(
             "No puedo calcularlo: hacen falta ventas recientes guardadas y una tarifa en el panel."
         )
         return "\n".join(lines)
-    for row in found[:MAX_SIZES]:
-        names = "/".join(dict.fromkeys(v.size for v in row.variants))
+    for name, row in list(zip(size_names(found), found, strict=True))[:MAX_SIZES]:
         if row.profit_minor > 0:
             result = f"ganarías {_money(row.profit_minor)}"
         elif row.profit_minor < 0:
@@ -118,7 +117,7 @@ def _profits(
             result = "ni ganas ni pierdes"
         sales = "1 venta" if row.sales == 1 else f"{row.sales} ventas"
         demo = ", DATOS FICTICIOS" if row.is_demo else ""
-        lines.append(f"{names}: {result} ({sales}{demo})")
+        lines.append(f"{name}: {result} ({sales}{demo})")
     if len(found) > MAX_SIZES:
         lines.append(f"... y {len(found) - MAX_SIZES} tallas más en el panel")
     lines += [

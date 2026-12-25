@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
 from app.application import fees
-from app.application.size_profits import size_profits
+from app.application.size_profits import size_names, size_profits
 from app.domain.analysis_config import AnalysisConfig
 from app.domain.models import SourceType
 from app.domain.profitability import AcquisitionCosts
@@ -61,6 +61,9 @@ def test_sizes_go_from_best_to_worst(session: Session, product: Product) -> None
     assert (best.sale_price_minor, best.sales, best.profit_minor) == (210_00, 3, 50_70)
     assert best.max_price_minor == 170_70
     assert worst.profit_minor == -45_00
+    assert size_names([best, worst]) == ["EU 42", "EU 41"]
+    best.variants[0].sku = "AB1"
+    assert size_names([best, best]) == ["EU 42 · AB1"] * 2
 
 
 def test_from_the_panel(
