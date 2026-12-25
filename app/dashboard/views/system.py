@@ -44,6 +44,7 @@ TASK_EFFECTS = {
     "check_drops": "Avisa por Telegram de los lanzamientos próximos que no son rumores.",
     "refresh_observations": "Consulta los conectores automáticos y guarda los precios nuevos.",
     "recalculate": "Vuelve a calcular las oportunidades con los últimos precios.",
+    "price_watches": "Avisa por Telegram cuando una talla llega al precio que has puesto.",
     "send_alerts": "Envía por Telegram las alertas de oportunidades que estén pendientes.",
     "stale_orders": "Avisa por Telegram de los pedidos que llevan días sin novedades.",
     "backup": "Copia la base de datos en este equipo y borra las copias más antiguas.",

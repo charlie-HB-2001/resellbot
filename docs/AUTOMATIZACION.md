@@ -19,6 +19,7 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 | `check_drops`          | Avisa de lanzamientos esperados o confirmados próximos | 60 min | No    |
 | `refresh_observations` | Consulta los conectores reales                       | 60 min  | No      |
 | `recalculate`          | Repite las oportunidades con datos de hoy            | 360 min | No      |
+| `price_watches`        | Avisa cuando una talla llega al precio que vigilas   | 30 min  | No      |
 | `send_alerts`          | Envía las alertas de oportunidades pendientes        | 10 min  | No      |
 | `stale_orders`         | Avisa de pedidos sin novedades                       | 720 min | Sí      |
 | `backup`               | Copia la base de datos en este equipo                | 24 h    | Sí      |

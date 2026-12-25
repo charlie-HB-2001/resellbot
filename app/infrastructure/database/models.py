@@ -49,6 +49,7 @@ from app.domain.models import (
     SaleStatus,
     SourceType,
     TaskStatus,
+    WatchDirection,
 )
 from app.infrastructure.database.base import Base, UTCDateTime, enum_values, utc_now
 
@@ -230,6 +231,27 @@ class MarketObservation(Base):
 
     variant: Mapped[Variant] = relationship(back_populates="observations")
     source: Mapped[Source] = relationship()
+
+
+class PriceWatch(Base):
+    """Precio al que el usuario quiere que se le avise. Siempre en EUR."""
+
+    __tablename__ = "price_watches"
+    __table_args__ = (
+        CheckConstraint(f"direction IN ({enum_values(WatchDirection)})", name="direction_valid"),
+        CheckConstraint("target_minor > 0", name="target_positive"),
+        Index("uq_price_watches_variant_direction", "variant_id", "direction", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    variant_id: Mapped[int] = mapped_column(_fk("variants.id"))
+    direction: Mapped[str] = mapped_column(String(5))
+    target_minor: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    # Último precio avisado. NULL si no se ha avisado o el precio dejó de cumplirse.
+    notified_minor: Mapped[int | None] = mapped_column(BigInteger)
+
+    variant: Mapped[Variant] = relationship()
 
 
 class Opportunity(Base):

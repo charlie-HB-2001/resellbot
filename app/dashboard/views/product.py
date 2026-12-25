@@ -28,6 +28,7 @@ from app.application.market_data import (
 )
 from app.application.pasted_prices import add_pasted_prices
 from app.application.pasted_products import PlannedVariant, add_products, read_products
+from app.application.price_watches import set_watch, watch_states
 from app.application.summary import upcoming_drops
 from app.config import Settings
 from app.dashboard.common import LAST_VARIANT, SCROLL_TO, Page, form_expander, submit, texts
@@ -42,6 +43,7 @@ from app.dashboard.components import (
 from app.dashboard.formatting import (
     amount,
     decimal_amount,
+    editable_amount,
     iso_local,
     label,
     local_time,
@@ -54,9 +56,10 @@ from app.domain.models import (
     Condition,
     ObservationType,
     SourceType,
+    WatchDirection,
     size_in_system,
 )
-from app.domain.money import CURRENCY_EXPONENTS
+from app.domain.money import BASE_CURRENCY, CURRENCY_EXPONENTS
 from app.infrastructure.connectors.base import ConnectorError, FetchResult, FetchScope
 from app.infrastructure.connectors.manual_csv import (
     EXPECTED_COLUMNS,
@@ -130,7 +133,7 @@ def render(page: Page) -> None:
         names = [name for name in names if name not in PRO_TABS]
     tabs = mode_tabs(names, TABS)
     with tabs["Resumen"]:
-        _summary(page, product)
+        _summary(page, product, variant)
     if not page.simple:
         with tabs["Comparar"]:
             comparison.render(page, product, _variant_text)
@@ -248,7 +251,7 @@ def _heading(page: Page, product: Product, linked_drops: list[Drop]) -> None:
         st.link_button("Abrir la página oficial", urls[0], icon=":material/open_in_new:")
 
 
-def _summary(page: Page, product: Product) -> None:
+def _summary(page: Page, product: Product, variant: Variant | None) -> None:
     if product.description or not page.simple:
         st.text(product.description or "Sin descripción.")
     if not product.variants:
@@ -281,6 +284,57 @@ def _summary(page: Page, product: Product) -> None:
         ],
         hide_index=True,
     )
+    if variant:
+        _watch_form(page, variant)
+
+
+def _watch_form(page: Page, variant: Variant) -> None:
+    """A qué precio avisar de esta talla: uno para comprar y otro para vender."""
+    states = {
+        s.watch.direction: s
+        for s in watch_states(page.session, datetime.now(UTC), variant_id=variant.id)
+    }
+
+    def saved(direction: WatchDirection) -> str:
+        state = states.get(direction)
+        return "" if state is None else editable_amount(state.watch.target_minor, BASE_CURRENCY)
+
+    st.markdown("**Avísame de esta talla**")
+    st.text(products.variant_label(variant))
+    for state in states.values():
+        if state.reached:
+            verb = "Lo piden por" if state.watch.direction == WatchDirection.BELOW else "Lo pagan a"
+            price = money(state.best.price_minor, state.best.currency)
+            st.success(f"Precio alcanzado. {verb} {price} en {state.best.source.name}.")
+    with st.form(f"watch_{variant.id}"):
+        left, right = st.columns(2)
+        below = left.text_input(
+            "Si la piden por este precio o menos (EUR)",
+            saved(WatchDirection.BELOW),
+            key=f"watch_below_{variant.id}",
+        )
+        above = right.text_input(
+            "Si la pagan a este precio o más (EUR)",
+            saved(WatchDirection.ABOVE),
+            key=f"watch_above_{variant.id}",
+        )
+        st.caption(
+            "Vacío: sin aviso. Cuentan los precios de artículos nuevos guardados en las últimas "
+            "48 horas, sin envío ni comisiones."
+            + ("" if page.settings.telegram_enabled else " Sin Telegram, sale solo en «Resumen».")
+        )
+        if st.form_submit_button("Guardar avisos"):
+
+            def save() -> str:
+                for direction, text in (
+                    (WatchDirection.BELOW, below),
+                    (WatchDirection.ABOVE, above),
+                ):
+                    target = amount(text, "El precio") if text.strip() else None
+                    set_watch(page.session, variant.id, direction, target)
+                return f"Avisos guardados: {products.variant_label(variant)}."
+
+            submit(page.session, save)
 
 
 def _last_date(page: Page, observations: list[MarketObservation]) -> str:

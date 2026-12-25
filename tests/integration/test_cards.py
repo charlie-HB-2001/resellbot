@@ -3,14 +3,14 @@
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
 from app.application import inventory
 from app.dashboard.cards import MAX_CARDS
 from app.domain.models import PurchaseStatus
-from app.infrastructure.database.models import Product, Variant
+from app.infrastructure.database.models import PriceWatch, Product, Variant
 
 
 @pytest.fixture
@@ -116,3 +116,23 @@ def test_paste_a_list_of_products(session: Session, panel: AppTest) -> None:
     assert not panel.exception
     assert panel.success[0].value.endswith("Productos nuevos: 1. Tallas nuevas: 2.")
     assert text().value == ""
+
+
+def test_watch_a_price_from_the_product_page(session: Session, panel: AppTest) -> None:
+    variant = Variant(product=Product(brand="Marca", name="Air"), size="EU 42")
+    session.add(variant)
+    session.commit()
+    panel.run()
+    _go(panel, "Producto")
+
+    def save(text: str) -> None:
+        panel.text_input(key=f"watch_below_{variant.id}").input(text)
+        next(b for b in panel.button if b.form_id == f"watch_{variant.id}").click().run()
+        assert not panel.exception
+
+    save("99,50")
+    assert session.scalar(select(PriceWatch)).target_minor == 9950
+    save("nada")
+    assert panel.error
+    save("")
+    assert session.scalar(select(PriceWatch)) is None

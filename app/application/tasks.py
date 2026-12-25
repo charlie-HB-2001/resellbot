@@ -24,12 +24,13 @@ from app.application.opportunities import (
     recalculable_ids,
     recalculate_opportunity,
 )
+from app.application.price_watches import watch_states
 from app.application.products import variant_label
 from app.application.summary import estimated_stock_profit, upcoming_drops
 from app.application.task_runner import TaskContext, TaskDefinition, TaskFailed
 from app.config import Settings
 from app.domain.errors import ErrorKind
-from app.domain.models import PurchaseStatus, ReleaseStatus, SourceType
+from app.domain.models import PurchaseStatus, ReleaseStatus, SourceType, WatchDirection
 from app.domain.money import BASE_CURRENCY, Money
 from app.infrastructure.connectors.base import MarketConnector
 from app.infrastructure.database.backup import BackupError, daily_backup, sqlite_path_from_url
@@ -202,6 +203,47 @@ def send_alerts(ctx: TaskContext, services: TaskServices) -> str:
     return text
 
 
+WATCH_TEXTS = {
+    WatchDirection.BELOW: ("Ha bajado al precio que esperabas", "Lo piden por", "Querías, o menos"),
+    WatchDirection.ABOVE: ("Ha subido al precio que esperabas", "Lo pagan a", "Querías, o más"),
+}
+
+
+def check_price_watches(ctx: TaskContext, services: TaskServices) -> str:
+    """Avisa cuando un precio vigilado llega, y otra vez solo si mejora o si vuelve a llegar."""
+    settings, now, outcomes = services.settings, services.clock(), []
+    states = watch_states(ctx.session, now)
+    for state in states:
+        ctx.check()
+        watch, best = state.watch, state.best
+        if not state.reached and watch.notified_minor is not None:
+            watch.notified_minor = None
+            ctx.session.commit()
+        if not state.is_news:
+            continue
+        title, seen, wanted = WATCH_TEXTS[WatchDirection(watch.direction)]
+        text = (
+            f"{title}: {variant_label(watch.variant)}\n"
+            f"{seen}: {Money(best.price_minor, best.currency)} en {best.source.name}\n"
+            f"{wanted}: {Money(watch.target_minor, BASE_CURRENCY)}\n"
+            f"Visto: {best.observed_at.astimezone(settings.timezone):%d/%m/%Y %H:%M}\n"
+            "No incluye envío ni comisiones. Compruébalo antes de decidir: puede haber cambiado.\n"
+            "Mensaje informativo: ResellBot no compra ni vende."
+        )
+        outcome = _notify(
+            services,
+            ctx.session,
+            f"watch:{watch.id}:{watch.target_minor}:{best.price_minor}:{best.observed_at:%Y%m%d}",
+            text,
+            (("Ver ficha", product_url(settings.dashboard_url, watch.variant.product_id)),),
+        )
+        outcomes.append(outcome)
+        if outcome in (DeliveryOutcome.SENT, DeliveryOutcome.DUPLICATE):
+            watch.notified_minor = best.price_minor
+            ctx.session.commit()
+    return _delivery_report(outcomes, "Precios vigilados")
+
+
 def check_stale_orders(ctx: TaskContext, services: TaskServices) -> str:
     settings, now, outcomes = services.settings, services.clock(), []
     for purchase, updated in stale_orders(
@@ -305,6 +347,7 @@ _PERIODIC = (
     ("check_drops", "Lanzamientos próximos", check_drops, 60, False),
     ("refresh_observations", "Actualizar observaciones", refresh_observations, 60, False),
     ("recalculate", "Recalcular oportunidades", recalculate, 360, False),
+    ("price_watches", "Precios vigilados", check_price_watches, 30, False),
     ("send_alerts", "Enviar alertas pendientes", send_alerts, 10, False),
     # Hay dinero ya pagado en juego: la pausa general no la detiene.
     ("stale_orders", "Pedidos sin actualizar", check_stale_orders, 720, True),

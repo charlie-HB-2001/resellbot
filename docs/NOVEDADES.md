@@ -15,6 +15,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
   en el móvil se leen enteros el nombre y la talla, y el detalle se abre justo debajo.
 - «Añadir varios productos de una lista»: pega marca, nombre, SKU y tallas, uno por línea o copiado de una
   hoja de cálculo. Enseña qué se va a guardar antes de hacerlo y se salta lo que ya estaba.
+- «Avísame de esta talla», en «Producto > Resumen»: pon a qué precio quieres comprarla o venderla y te
+  avisa por Telegram y en «Resumen» cuando un precio guardado llega ahí. No vuelve a avisar si no mejora.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
 ## 0.13.0 (25/12/2026)

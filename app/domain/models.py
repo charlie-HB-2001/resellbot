@@ -42,6 +42,13 @@ class ObservationType(StrEnum):
     OFFICIAL_RETAIL = "official_retail"
 
 
+class WatchDirection(StrEnum):
+    """Hacia dónde tiene que ir un precio vigilado para avisar."""
+
+    BELOW = "below"  # para comprar
+    ABOVE = "above"  # para vender
+
+
 class Condition(StrEnum):
     NEW = "new"
     USED = "used"

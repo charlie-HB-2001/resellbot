@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.application.capital import IN_TRANSIT
 from app.application.inventory import SOLD_STATUSES, list_lots, list_sales
+from app.application.price_watches import watch_states
+from app.application.products import variant_label
 from app.config import Settings
 from app.domain.models import RecordType, SaleStatus
+from app.domain.money import Money
 from app.infrastructure.database.models import OperationChange, Purchase, Variant
 
 UNPAID_AFTER = timedelta(days=14)
@@ -72,7 +75,16 @@ def attention_items(session: Session, settings: Settings, now: datetime) -> list
         (old_units, f"Unidades sin vender compradas hace más de {OLD_STOCK_AFTER.days} días"),
     )
     pages = ("Operaciones", "Operaciones", "Inventario")
-    return [
+    reached = [
+        AttentionItem(
+            f"Ha llegado al precio que esperabas: {variant_label(state.watch.variant)}, "
+            f"{Money(state.best.price_minor, state.best.currency)} en {state.best.source.name}",
+            "Producto",
+        )
+        for state in watch_states(session, now)
+        if state.reached
+    ]
+    return reached + [
         AttentionItem(f"{text}: {count}", page)
         for (count, text), page in zip(found, pages, strict=True)
         if count
