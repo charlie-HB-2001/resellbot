@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from app.application import (
     backtesting,
+    comparison,
     decisions,
     drops,
     fees,
@@ -26,6 +27,7 @@ from app.application.notifications import NotificationError
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
 from app.dashboard import access, common
+from app.dashboard.views import comparison as comparison_view
 from app.dashboard.views.drops import Group, group_of
 from app.dashboard.views.inventory import LotOrder
 from app.domain.errors import ErrorKind
@@ -489,6 +491,62 @@ def test_prices_keep_currencies_types_and_variants_apart(panel: AppTest, session
     assert "Puntos en EUR: 2 (Venta completada: 1, Precio pedido: 1)" in _texts(panel)
     panel.button_group(key=f"sheet_currency_{big.id}").set_value("USD").run()
     assert "Puntos en USD: 1 (Venta completada: 1)" in _texts(panel)
+    assert not panel.exception
+
+
+def test_platforms_are_compared_by_size(panel: AppTest, session: Session, monkeypatch) -> None:
+    product = Product(brand="Marca", name="Modelo")
+    variant = Variant(product=product, size="US 9 M", sku="SKU-9")
+    session.add(variant)
+    session.flush()
+    _add_price(session, variant, 20000, source="StockX")
+    _add_price(session, variant, 21000, source="GOAT")
+    _add_price(session, variant, 15000, source="StockX", observation_type=ObservationType.ASK)
+    fees.create_fee_schedule(session, marketplace="StockX", region="EU", fee_basis_points=0)
+    fees.create_fee_schedule(session, marketplace="GOAT", region="EU", fee_basis_points=1000)
+    session.commit()
+    panel.query_params["producto"] = str(product.id)
+    panel.run()
+
+    def row(column: str = "Diferencia") -> dict[str, str]:
+        table = next(t.value for t in panel.dataframe if column in t.value)
+        return table.iloc[0].to_dict()
+
+    # «Todo» junta tipos distintos, cada uno en su columna y sin decir quién gana.
+    assert row("GOAT · ventas") == {
+        "Talla": "US 9 M · SKU-9",
+        "GOAT · ventas": str(Money(21000, "EUR")),
+        "StockX · ventas": str(Money(20000, "EUR")),
+        "StockX · pedido": str(Money(15000, "EUR")),
+    }
+    panel.button_group(key="compare_kind").set_value(comparison.PriceKind.SALES).run()
+    sales = row()
+    assert sales["Se vende más caro en"] == "GOAT"
+    assert (sales["StockX"], sales["GOAT"], sales["Diferencia"]) == (
+        str(Money(20000, "EUR")),
+        str(Money(21000, "EUR")),
+        str(Money(1000, "EUR")),
+    )
+    panel.toggle(key="compare_net").set_value(True).run()
+    assert row()["Te queda más en"] == "StockX"
+    assert row()["GOAT"] == str(Money(18900, "EUR"))
+    panel.button_group(key="compare_kind").set_value(comparison.PriceKind.ASKS).run()
+    assert row()["Más barato en"] == "—"  # solo StockX tiene precio pedido
+    assert "Solo hay precios de StockX" in _texts(panel)
+    assert "Ninguna plataforma conectada" in _texts(panel)
+
+    class Shop(DemoConnector):
+        @property
+        def info(self):
+            return replace(super().info, source_name="Tienda", source_type=SourceType.MARKETPLACE)
+
+    monkeypatch.setattr(comparison_view, "build_connectors", lambda _: {"tienda": Shop()})
+    panel.run()
+    _click(panel, "Consultar Tienda")
+    assert "Tienda: " in panel.success[0].value
+    # La segunda vez manda el límite de frecuencia de la fuente.
+    next(b for b in panel.button if b.label == "Consultar Tienda").click().run()
+    assert "Límite de frecuencia" in panel.error[0].value
     assert not panel.exception
 
 
