@@ -93,6 +93,7 @@ PURCHASE_CORRECTABLE = (
     *PURCHASE_COSTS,
     "quantity",
     "purchase_at",
+    "return_by_at",
     "retailer",
     "order_reference",
 )
@@ -203,6 +204,7 @@ def create_purchase(
     currency: str = BASE_CURRENCY,
     status: PurchaseStatus = PurchaseStatus.PLANNED,
     purchase_at: datetime | None = None,
+    return_by_at: datetime | None = None,
     retailer: str | None = None,
     order_reference: str | None = None,
     inbound_shipping_minor: int = 0,
@@ -261,12 +263,14 @@ def create_purchase(
         raise ConflictError(f"Ese pedido ya está registrado (compra {duplicate.id})")
     if purchase_at is None and status is not PurchaseStatus.PLANNED:
         purchase_at = datetime.now(UTC)
+    _check_return_by(return_by_at, purchase_at)
     purchase = Purchase(
         variant_id=variant.id,
         quantity=quantity,
         unit_purchase_price_minor=unit_purchase_price_minor,
         currency=currency,
         purchase_at=purchase_at,
+        return_by_at=return_by_at,
         retailer=retailer,
         order_reference=order_reference,
         inbound_shipping_minor=inbound_shipping_minor,
@@ -339,6 +343,15 @@ def _close_opportunity(purchase: Purchase) -> None:
         and opportunity.status in OPEN_STATUSES
     ):
         opportunity.status = OpportunityStatus.PURCHASED.value
+
+
+def _check_return_by(return_by_at: datetime | None, purchase_at: datetime | None) -> None:
+    if return_by_at is None:
+        return
+    if return_by_at.tzinfo is None:
+        raise RuleViolation("El plazo de devolución debe incluir zona horaria")
+    if purchase_at is not None and return_by_at < purchase_at:
+        raise RuleViolation("El plazo de devolución no puede acabar antes de la compra")
 
 
 def _create_lots(session: Session, purchase: Purchase, condition: Condition) -> None:
@@ -438,6 +451,11 @@ def correct_purchase(
     require_not_future("La fecha de compra", after.get("purchase_at"))
     if after.get("purchase_at", purchase.purchase_at) is None and status is not P.PLANNED:
         raise RuleViolation("Una compra ya hecha necesita su fecha")
+    if "return_by_at" in after or "purchase_at" in after:
+        _check_return_by(
+            after.get("return_by_at", purchase.return_by_at),
+            after.get("purchase_at", purchase.purchase_at),
+        )
     if after.get("quantity", purchase.quantity) != purchase.quantity:
         if after["quantity"] < 1:
             raise RuleViolation("La cantidad debe ser al menos 1")
@@ -458,7 +476,9 @@ def correct_purchase(
         raise ConflictError(f"Ese pedido ya está registrado (compra {duplicate.id})")
     for name, value in after.items():
         setattr(purchase, name, value)
-    if status is PurchaseStatus.RECEIVED:
+    if status is PurchaseStatus.RECEIVED and any(
+        before[name] != after[name] for name in PURCHASE_COSTS if name in after
+    ):
         _reallocate_costs(session, purchase)
     session.flush()
     record_change(

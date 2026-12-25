@@ -5,6 +5,7 @@ Aquí no hay fórmulas de negocio: solo formato.
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -115,3 +116,9 @@ def local_to_utc(day: date | None, hour: time | None, timezone: ZoneInfo) -> dat
     if day is None:
         return None
     return datetime.combine(day, hour or time(0), tzinfo=timezone).astimezone(UTC)
+
+
+def plain(text: str) -> str:
+    """Sin tildes ni mayúsculas, para buscar."""
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))

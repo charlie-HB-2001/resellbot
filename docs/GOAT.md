@@ -27,14 +27,14 @@ inventa la equivalencia: la variante se rechaza con su motivo. Pon entonces la t
    [formulario](https://supportalias.zendesk.com/hc/en-us/requests/new). Pregunta si puedes usar los
    precios para decidir qué revender y si puedes guardarlos: sus
    [condiciones](https://www.alias.org/terms) hablan de uso personal y no comercial.
-2. Si te dicen que sí a las dos cosas, añade a `.env`:
+2. Si te dicen que sí a las dos cosas, ponlo en «Ajustes > GOAT» y pulsa «Probar». O a mano, en `.env`:
 
    ```
    GOAT_API_TOKEN=
    GOAT_TERMS_ACCEPTED=true
    ```
 
-3. Reinicia el programador y el panel.
+3. Si has editado `.env` a mano, reinicia el panel. El programador lo nota solo.
 
 Se consulta como mucho cada 6 horas, 25 tallas por carga. Con más, las cargas se turnan. En «Producto»
 hay un botón para cargar a mano. No compartas el token ni lo pegues en un chat.

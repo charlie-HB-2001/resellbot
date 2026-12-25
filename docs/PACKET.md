@@ -22,18 +22,20 @@ añadió como respaldo por decisión del usuario.
 
 1. Crea una cuenta gratuita en [pckt.sh](https://pckt.sh) y copia tu clave de API.
 2. Lee sus condiciones y comprueba que te permiten guardar sus datos.
-3. Añade a `.env`:
+3. Pon la clave en «Ajustes > Packet» y pulsa «Probar» (gasta una consulta). O a mano, en `.env`:
 
    ```
    PACKET_API_KEY=
    PACKET_TERMS_ACCEPTED=true
    ```
 
-4. Reinicia el programador y el panel.
+4. Si has editado `.env` a mano, reinicia el panel. El programador lo nota solo.
 
 Se carga una vez al día, con 8 SKU como máximo; con más, las cargas se turnan. Son hasta 248 consultas al
-mes. Su plan gratuito va por créditos: mira en tu cuenta cuántos tienes y cuántos gasta cada consulta. No
-compartas la clave ni la pegues en un chat.
+mes. Su plan gratuito da 500 créditos al mes y cada consulta gasta 0,6: como mucho, unos 149. «Ajustes >
+Packet» enseña la última carga, las consultas del mes y los créditos que serán. Es una estimación con lo
+que se consulta desde este equipo; el dato exacto está en tu cuenta. No compartas la clave ni la pegues en
+un chat.
 
 ## Pendiente de comprobar
 

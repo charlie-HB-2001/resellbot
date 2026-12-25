@@ -11,9 +11,12 @@ import streamlit as st
 
 from app.application import inventory, products
 from app.application.inventory import CurrencySummary
+from app.application.price_watches import set_watch, watch_states
 from app.application.selling import selling_options
+from app.application.stock_prices import StockPrice, StockValue, stock_prices, stock_value
 from app.application.summary import latest_estimate
-from app.dashboard.common import Page, draft_key, open_form
+from app.dashboard.cards import show_cards, variant_card
+from app.dashboard.common import Page, draft_key, open_form, submit
 from app.dashboard.components import (
     download_csv,
     empty_state,
@@ -23,12 +26,21 @@ from app.dashboard.components import (
     select_row,
     show_active_filters,
 )
-from app.dashboard.formatting import amount, decimal_amount, iso_local, label, local_time, money
+from app.dashboard.formatting import (
+    amount,
+    decimal_amount,
+    editable_amount,
+    iso_local,
+    label,
+    local_time,
+    money,
+)
 from app.dashboard.views import operations
-from app.domain.models import SaleStatus
+from app.dashboard.views.operation_forms import day_text
+from app.domain.models import Condition, SaleStatus, WatchDirection
 from app.domain.money import BASE_CURRENCY, MoneyError
 from app.domain.scoring import percent
-from app.infrastructure.database.models import InventoryLot
+from app.infrastructure.database.models import InventoryLot, Variant
 
 # Tramos solo para mirar: no aconsejan rebajar ni vender.
 OLDEST = "Más de 90 días"
@@ -39,7 +51,6 @@ STATES = ("Con unidades anunciadas", "Con unidades sin anunciar")
 
 
 # Lo que la tabla no enseña en el modo sencillo.
-PRO_COLUMNS = ("Antigüedad", "Anunciadas", "Coste del lote", "Condición", "Fecha de compra", "Lote")
 
 
 class LotOrder(StrEnum):
@@ -66,6 +77,7 @@ class Stock:
     lot: InventoryLot
     listed: int
     days: int | None
+    price: StockPrice | None  # a cuánto se vende ahora esa talla
 
     @property
     def unlisted(self) -> int:
@@ -85,19 +97,23 @@ class Stock:
 
 def render(page: Page) -> None:
     simulation, now = page.settings.simulation_mode, datetime.now(UTC)
+    lots = inventory.list_lots(page.session, simulation=simulation)
+    prices = stock_prices(page.session, lots, config=page.settings.analysis, now=now)
     stock = [
         Stock(
             lot,
             inventory.listed_units(lot),
             (now - lot.purchase.purchase_at).days if lot.purchase.purchase_at else None,
+            prices.get(lot.id),
         )
-        for lot in inventory.list_lots(page.session, simulation=simulation)
+        for lot in lots
     ]
     totals = inventory.inventory_summary(page.session, simulation=simulation)
     _summary(totals, stock, simple=page.simple)
     if not stock:
         _empty(page)
         return
+    _value(page, stock_value(lots, prices))
     if page.simple:
         _simple_list(page, stock)
         return
@@ -124,10 +140,45 @@ def render(page: Page) -> None:
 
 
 def _simple_list(page: Page, stock: list[Stock]) -> None:
-    st.caption("Lo más antiguo, primero. Marca una fila para ver a cuánto venderla.")
-    if chosen := _table(page, _sorted(stock, LotOrder.AGE)):
-        with st.container(border=True):
-            _detail(page, chosen)
+    st.caption("Lo más antiguo, primero. Abre una para ver a cuánto venderla.")
+    by_id = {s.lot.id: s for s in stock}
+    show_cards(
+        "lot",
+        [
+            variant_card(
+                s.lot.id,
+                s.lot.variant,
+                ("Sin anunciar", "orange") if s.unlisted else ("Anunciada", "blue"),
+                (
+                    ("Unidades", str(s.lot.quantity_available)),
+                    ("Coste por unidad", money(s.lot.unit_cost_basis_minor, s.lot.currency)),
+                    *([("Se vende por", _price(s))] if s.price else []),
+                    ("Días en stock", "Sin fecha" if s.days is None else str(s.days)),
+                ),
+            )
+            for s in _sorted(stock, LotOrder.AGE)
+        ],
+        lambda chosen: _detail(page, by_id[chosen]),
+    )
+
+
+def _price(stock: Stock) -> str:
+    if stock.price is None:
+        return "Sin ventas recientes"
+    demo = " (DEMO)" if stock.price.is_demo else ""
+    return f"{money(stock.price.price_minor, BASE_CURRENCY)}{demo}"
+
+
+def _value(page: Page, value: StockValue) -> None:
+    if not value.units:
+        return
+    days = page.settings.analysis.sales_window_days
+    st.metric("A precio de venta de ahora", money(value.total_minor, BASE_CURRENCY))
+    st.caption(
+        f"Según la mediana de las ventas de cada talla en los últimos {days} días, antes de "
+        f"comisiones y envíos. Unidades contadas: {value.units}. Sin ventas recientes guardadas: "
+        f"{value.units_without_price}."
+    )
 
 
 def _summary(totals: list[CurrencySummary], stock: list[Stock], *, simple: bool) -> None:
@@ -169,6 +220,8 @@ def _empty(page: Page) -> None:
             open_form(page, "Operaciones", "purchase_expander")
     else:
         empty_state(page, f"{missing} Antes hace falta un producto con su talla.", "Producto")
+    if st.button("Apuntar lo que ya tengo", icon=":material/playlist_add:", key="stock_list"):
+        open_form(page, "Operaciones", "purchase_list_expander")
 
 
 def _ages(stock: list[Stock]) -> None:
@@ -262,6 +315,7 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
                 "Sin anunciar": s.unlisted,
                 "Coste por unidad": decimal_amount(s.lot.unit_cost_basis_minor, s.lot.currency),
                 "Coste del lote": decimal_amount(_cost([s], s.lot.currency), s.lot.currency),
+                "Se vende por": _price(s),
                 "Moneda": s.lot.currency,
                 "Condición": label(s.lot.condition),
                 "Fecha de compra": local_time(s.lot.purchase.purchase_at, page.settings.timezone),
@@ -273,8 +327,6 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
             "Producto": st.column_config.Column(width=190),
             "Coste por unidad": st.column_config.NumberColumn(format=number_format),
             "Coste del lote": st.column_config.NumberColumn(format=number_format),
-            **(dict.fromkeys(PRO_COLUMNS) if page.simple else {}),
-            **({"Moneda": None} if page.simple and only_euros else {}),
         },
     )
     return next((s for s in found if s.lot.id == chosen), None)
@@ -294,6 +346,9 @@ def _export(page: Page, found: list[Stock]) -> list[dict[str, object]]:
             "anunciadas": s.listed,
             "coste_por_unidad": decimal_amount(s.lot.unit_cost_basis_minor, s.lot.currency),
             "coste_del_lote": decimal_amount(_cost([s], s.lot.currency), s.lot.currency),
+            "se_vende_por": decimal_amount(s.price.price_minor, BASE_CURRENCY)
+            if s.price and not s.price.is_demo
+            else "",
             "moneda": s.lot.currency,
             "fecha_de_compra": iso_local(s.lot.purchase.purchase_at, page.settings.timezone),
             "dias_en_stock": "" if s.days is None else s.days,
@@ -313,6 +368,8 @@ def _detail(page: Page, chosen: Stock) -> None:
         "Fecha": local_time(purchase.purchase_at, page.settings.timezone),
         "Antigüedad": chosen.age_band,
     }
+    if purchase.return_by_at:
+        facts["Se puede devolver hasta"] = day_text(purchase.return_by_at, page.settings)
     if page.simple:
         del facts["Lote"], facts["Compra"]
     st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
@@ -343,6 +400,8 @@ def _detail(page: Page, chosen: Stock) -> None:
         )
     if lot.quantity_available:
         _selling_price(page, chosen)
+        if lot.condition == Condition.NEW and lot.currency == BASE_CURRENCY:  # lo que se vigila
+            _sale_watch(page, lot.variant)
     actions = st.container(horizontal=True)
     product_button(page, lot.variant.product_id, "lot_product_sheet", actions)
     if actions.button("Registrar anuncio o venta", key="lot_sale"):
@@ -362,6 +421,34 @@ def _detail(page: Page, chosen: Stock) -> None:
         st.session_state[operations.TABS] = operations.SALES
         st.session_state["move_sale"] = pending.id
         open_form(page, "Operaciones", "sale_update_expander")
+
+
+def _sale_watch(page: Page, variant: Variant) -> None:
+    """El mismo aviso que en la ficha del producto, a mano donde se decide cuándo vender."""
+    saved = next(
+        (
+            s.watch.target_minor
+            for s in watch_states(page.session, datetime.now(UTC), variant_id=variant.id)
+            if s.watch.direction == WatchDirection.ABOVE
+        ),
+        None,
+    )
+    with st.form(f"lot_watch_{variant.id}", border=False):
+        row = st.container(horizontal=True, vertical_alignment="bottom")
+        text = row.text_input(
+            "Avísame si la pagan a este precio o más (EUR)",
+            "" if saved is None else editable_amount(saved, BASE_CURRENCY),
+            key=f"lot_watch_above_{variant.id}",
+            help="Vacío: sin aviso. Mira los precios guardados, sin restar envío ni comisiones.",
+        )
+        if row.form_submit_button("Guardar aviso"):
+
+            def save() -> str:
+                target = amount(text, "El precio") if text.strip() else None
+                set_watch(page.session, variant.id, WatchDirection.ABOVE, target)
+                return "Aviso quitado." if target is None else "Aviso guardado."
+
+            submit(page.session, save)
 
 
 def _selling_price(page: Page, chosen: Stock) -> None:

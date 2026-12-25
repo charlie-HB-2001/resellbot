@@ -1,5 +1,6 @@
 """Conector de StockX con respuestas simuladas: ninguna prueba sale a la red."""
 
+import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -190,7 +191,7 @@ def test_rejected_access_is_a_permission_error(make, server, status: int) -> Non
 
 def test_expired_authorization_asks_to_connect_again(make, server) -> None:
     server.failures["/oauth/token"] = httpx.Response(403, json={"error": "invalid_grant"})
-    with pytest.raises(PermissionDeniedError, match="connect_stockx"):
+    with pytest.raises(PermissionDeniedError, match="Ajustes"):
         make().fetch(FetchScope(variants=(PANDA,)))
 
 
@@ -232,7 +233,9 @@ def test_token_file_is_private(tmp_path: Path) -> None:
     path = tmp_path / "token.json"
     TokenStore(path).save("uno")
     TokenStore(path).save("dos")
-    assert TokenStore(path).load() == "dos" and path.stat().st_mode & 0o077 == 0
+    assert TokenStore(path).load() == "dos"
+    if os.name == "posix":  # en Windows mandan los permisos de la carpeta
+        assert path.stat().st_mode & 0o077 == 0
 
 
 def test_terms_must_be_accepted(make) -> None:

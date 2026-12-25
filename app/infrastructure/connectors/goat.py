@@ -21,6 +21,7 @@ from app.domain.models import Condition, ObservationInput, ObservationType, Sour
 from app.domain.money import BASE_CURRENCY, Money, convert
 from app.domain.sizes import equivalent_sizes
 from app.infrastructure.connectors.base import (
+    KNOWN_SKU,
     Availability,
     CatalogVariant,
     ConnectorError,
@@ -167,6 +168,16 @@ class GoatConnector(MarketConnector):
 
     def availability(self) -> Availability:
         return Availability(True)
+
+    def check(self) -> None:
+        with httpx.Client(
+            timeout=TIMEOUT_SECONDS,
+            transport=self._transport,
+            headers={"Authorization": f"Bearer {self._token}"},
+        ) as client:
+            found = self._find_item(client, KNOWN_SKU)
+        if isinstance(found, ValueError) and str(found) == UNEXPECTED:
+            raise ConnectorError("GOAT responde con un formato inesperado")
 
     def fetch(self, scope: FetchScope) -> FetchResult:
         result = FetchResult()

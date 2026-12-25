@@ -2,6 +2,43 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.14.0 (25/12/2026)
+
+- «Ajustes»: página nueva para poner las claves de Packet, GOAT, StockX y Telegram, elegir entre práctica y
+  real, y cambiar los avisos y el presupuesto. Ya no hace falta abrir el archivo `.env` ni reiniciar.
+  Cada conexión se puede probar, y Telegram busca tu chat solo.
+- El permiso de StockX se da también desde «Ajustes», sin usar la consola.
+- El panel avisa cuando hay una versión nueva. En Windows, «Ajustes > Versión > Actualizar» la instala sin
+  preguntas, cierra el panel y lo vuelve a abrir. Para tener ese botón, ejecuta el instalador una última vez.
+- El instalador de Windows está ahora en el repositorio, en `instalador/windows`.
+- En modo Sencillo, Oportunidades, Inventario, Operaciones y Resumen enseñan tarjetas en lugar de tablas:
+  en el móvil se leen enteros el nombre y la talla, y el detalle se abre justo debajo.
+- «Añadir varios productos de una lista»: pega marca, nombre, SKU y tallas, uno por línea o copiado de una
+  hoja de cálculo. Enseña qué se va a guardar antes de hacerlo y se salta lo que ya estaba.
+- «Apuntar varias compras de una lista», en Operaciones: pega lo que ya tienes en casa, con lo que pagaste
+  por cada cosa, y pasa entero a tu inventario. Pegar la misma lista otra vez no duplica nada.
+- Al apuntar una compra puedes poner hasta cuándo la admite la tienda de vuelta. Una semana antes, si sigue sin
+  vender, sale en «Pendiente de ti» y en el resumen diario de Telegram.
+- «¿Qué talla compro?», en «Producto > Resumen»: escribe el precio de la tienda y te dice qué tallas dejan
+  dinero, cuánto, y lo máximo que pagar por cada una. Si la compras, la apuntas desde ahí mismo.
+- «Avísame de esta talla», en «Producto > Resumen»: pon a qué precio quieres comprarla o venderla y te
+  avisa por Telegram y en «Resumen» cuando un precio guardado llega ahí. No vuelve a avisar si no mejora.
+  Para lo que ya tienes en stock, también se pone desde «Inventario».
+- Al registrar una venta «Completada» puedes marcar «Ya la he cobrado»: si vendes en mano, un paso menos.
+- «Inventario» dice a cuánto se vende ahora cada cosa que tienes y cuánto suma todo, con las ventas guardadas.
+- En las listas largas del modo Sencillo hay un buscador por nombre, talla o SKU.
+- «Ajustes > Copias de seguridad»: haz una copia, descárgala o restaura otra sin parar nada. Antes de
+  restaurar se guarda lo que hay, y si la copia no vale no cambia nada.
+- En «Ajustes > Copias de seguridad» puedes elegir otra carpeta, como una de OneDrive, donde dejar también
+  cada copia: si se estropea el disco, no pierdes tus datos.
+- «Ajustes > Packet» dice cuándo fue la última carga, cuántas consultas llevas este mes y cuántos créditos
+  son, más o menos.
+- Escríbele a tu bot un SKU o un nombre, por ejemplo `DD1391-100 42`: te dice a cuánto se vende, a cuánto la
+  piden y cuánto pagar como mucho. Con el precio de la tienda al final, `DD1391-100 120€`, te dice
+  cuánto dejaría cada talla. `/watches` enseña los precios que vigilas.
+- Quitar StockX en «Ajustes» borra también su permiso, y al poner una clave nueva la fuente se reactiva sola.
+- En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
+
 ## 0.13.0 (25/12/2026)
 
 - Tus dibujos en el panel: una zapatilla junto al nombre ResellBot y otra de fondo en la cabecera de cada

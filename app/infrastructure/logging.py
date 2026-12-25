@@ -12,6 +12,8 @@ import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import SecretStr
+
 from app.config import Settings
 from app.domain.sanitizing import sanitize
 
@@ -46,8 +48,11 @@ class JsonFormatter(logging.Formatter):
 
 def configure_logging(settings: Settings) -> None:
     """Configura el log de todo el proceso. Llamarla otra vez no duplica líneas."""
-    token = settings.telegram_bot_token
-    secrets = (token.get_secret_value(),) if token else ()
+    secrets = tuple(
+        value.get_secret_value()
+        for _, value in settings
+        if isinstance(value, SecretStr) and value.get_secret_value()
+    )
     root = logging.getLogger()
     handler = next((h for h in root.handlers if isinstance(h.formatter, JsonFormatter)), None)
     if handler is None:

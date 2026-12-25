@@ -11,6 +11,7 @@ from app.application.market_data import data_status
 from app.application.opportunities import OpportunityFilter, OpportunityOrder
 from app.application.tasks import alert_policy
 from app.config import Settings
+from app.dashboard.cards import show_cards, variant_card
 from app.dashboard.common import (
     LAST_VARIANT,
     SCROLL_TO,
@@ -29,9 +30,9 @@ from app.dashboard.components import (
     show_active_filters,
 )
 from app.dashboard.costs import cost_fields, target_fields
-from app.dashboard.formatting import decimal_amount, iso_local, label
+from app.dashboard.formatting import decimal_amount, iso_local, label, money
 from app.dashboard.views.opportunity_detail import show_detail, show_simple_detail
-from app.domain.models import Confidence, OpportunityStatus, SourceType
+from app.domain.models import Confidence, OpportunityStatus, Recommendation, SourceType
 from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
 from app.infrastructure.database.models import Opportunity
@@ -66,6 +67,7 @@ NO_FILTERS = {
     "f_data": None,
 }
 TABLE = "opportunity"
+RESULT_COLORS = {Recommendation.REVIEW: "green", Recommendation.WATCH: "blue"}
 
 
 def render(page: Page) -> None:
@@ -132,30 +134,25 @@ def _simple_list(page: Page, everything: list[Opportunity], now: datetime) -> No
     if not found:
         st.info("No hay oportunidades abiertas. Calcula una aquí debajo.")
         return
-    st.caption("De mejor a peor. Marca una fila para ver por qué y cuánto pagar.")
-    chosen = select_row(
+    st.caption("De mejor a peor. Abre una para ver por qué y cuánto pagar.")
+    by_id = {o.id: o for o in found}
+    show_cards(
         TABLE,
-        [o.id for o in found],
         [
-            {
-                "Producto": products.variant_label(o.variant),
-                "Resultado": recommendation_text(o),
-                "Beneficio estimado": decimal_amount(o.estimated_profit_minor, BASE_CURRENCY),
-                "Te cuesta": decimal_amount(o.estimated_acquisition_cost_minor, BASE_CURRENCY),
-                "Datos": "FICTICIOS" if o.uses_demo_data else "Reales",
-            }
+            variant_card(
+                o.id,
+                o.variant,
+                (recommendation_text(o), RESULT_COLORS.get(o.recommendation, "gray")),
+                (
+                    ("Beneficio estimado", money(o.estimated_profit_minor, BASE_CURRENCY)),
+                    ("Te cuesta", money(o.estimated_acquisition_cost_minor, BASE_CURRENCY)),
+                ),
+                is_demo=o.uses_demo_data,
+            )
             for o in found
         ],
-        placeholder="Desconocido",
-        column_config={
-            "Producto": st.column_config.Column(width=190),
-            "Beneficio estimado": st.column_config.NumberColumn(format="euro"),
-            "Te cuesta": st.column_config.NumberColumn(format="euro"),
-        },
+        lambda chosen: show_simple_detail(page, by_id[chosen], now),
     )
-    if opened := next((o for o in found if o.id == chosen), None):
-        with st.container(border=True, key="opportunity_detail"):
-            show_simple_detail(page, opened, now)
 
 
 def _toolbar(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import streamlit as st
 
@@ -17,13 +16,14 @@ from app.application.connectors import (
     resume_source,
     suspension_reason,
 )
-from app.application.notifications import DeliveryOutcome, delivery_history, notify
+from app.application.notifications import delivery_history
 from app.application.task_runner import TaskDefinition
 from app.application.tasks import TaskServices, build_tasks
 from app.dashboard.access import on_community_cloud
 from app.dashboard.common import Page, submit
 from app.dashboard.components import state_column
 from app.dashboard.formatting import label, local_time, money
+from app.dashboard.telegram_test import send_test_button
 from app.domain.capital import PROJECT_BUDGET, CapitalStatus
 from app.domain.errors import ErrorKind, error_label
 from app.domain.models import SourceType, TaskStatus
@@ -44,6 +44,7 @@ TASK_EFFECTS = {
     "check_drops": "Avisa por Telegram de los lanzamientos próximos que no son rumores.",
     "refresh_observations": "Consulta los conectores automáticos y guarda los precios nuevos.",
     "recalculate": "Vuelve a calcular las oportunidades con los últimos precios.",
+    "price_watches": "Avisa por Telegram cuando una talla llega al precio que has puesto.",
     "send_alerts": "Envía por Telegram las alertas de oportunidades que estén pendientes.",
     "stale_orders": "Avisa por Telegram de los pedidos que llevan días sin novedades.",
     "backup": "Copia la base de datos en este equipo y borra las copias más antiguas.",
@@ -210,7 +211,7 @@ def _general(
     cards = [column.container(border=True, height="stretch") for column in columns]
     with cards[0]:
         st.metric("Modo", "Simulación" if page.settings.simulation_mode else "Real")
-        st.caption("Se cambia en el archivo .env con SIMULATION_MODE.")
+        st.caption("Se cambia en «Ajustes».")
     with cards[1]:
         st.metric("Worker", "Activo" if running else "Detenido")
         if running:
@@ -235,7 +236,7 @@ def _telegram(page: Page, services: TaskServices) -> None:
     session, settings = page.session, page.settings
     if services.notifier is None:
         st.metric("Telegram", "Sin configurar")
-        st.caption("Para recibir avisos, define TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID.")
+        st.caption("Para recibir avisos, configúralo en «Ajustes».")
         return
     if flags.telegram_block(session):
         st.metric("Telegram", "Bloqueado")
@@ -260,35 +261,7 @@ def _telegram(page: Page, services: TaskServices) -> None:
         text = "Está configurado, pero todavía no se ha enviado ningún aviso."
     st.metric("Telegram", value)
     st.caption(text)
-    if st.button(
-        "Enviar mensaje de prueba",
-        icon=":material/send:",
-        key="test_telegram",
-        help="Envía ahora un mensaje real a tu chat. Cuenta para el máximo de avisos por hora.",
-    ):
-        _send_test(page, services)
-
-
-def _send_test(page: Page, services: TaskServices) -> None:
-    settings = page.settings
-    outcome = notify(
-        page.session,
-        services.notifier,
-        key=f"test:{uuid4().hex}",
-        text="Mensaje de prueba de ResellBot. Telegram funciona.",
-        max_per_hour=settings.alert_max_per_hour,
-        simulation=settings.simulation_mode,
-    )
-    if outcome is DeliveryOutcome.SENT:
-        st.session_state["flash"] = "Telegram ha aceptado el mensaje. Comprueba que te ha llegado."
-        st.rerun()
-    if outcome is DeliveryOutcome.BLOCKED:
-        st.rerun()  # el motivo y cómo seguir salen arriba
-    st.error(
-        "No se ha enviado: ya se alcanzó el máximo de avisos por hora."
-        if outcome is DeliveryOutcome.RATE_LIMITED
-        else "No se ha podido enviar. Comprueba tu conexión y vuelve a probar."
-    )
+    send_test_button(page)
 
 
 def _pause_all(page: Page, definitions: dict[str, TaskDefinition], paused: bool) -> None:
@@ -704,4 +677,4 @@ def _backups(page: Page) -> None:
         on_click="ignore",
         key="download_backup",
     )
-    st.caption("Para restaurarla, sigue los pasos de «Copias de seguridad» del README.")
+    st.caption("Para hacer una ahora o restaurarla, ve a «Ajustes».")

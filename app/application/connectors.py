@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.application.errors import ConflictError, classify_error, get_or_fail
 from app.application.market_data import ImportReport, import_observations
+from app.application.usage import add_queries
 from app.domain.errors import ErrorKind, error_label
 from app.domain.models import SourceType
 from app.domain.pricing import LISTING_TYPES
@@ -215,6 +216,23 @@ def resume_source(session: Session, source_id: int) -> Source:
     return source
 
 
+def source_named(session: Session, name: str) -> Source | None:
+    return session.scalar(select(Source).where(Source.name == name))
+
+
+def suspended_source(session: Session, name: str) -> Source | None:
+    """La fuente ``name`` si está suspendida."""
+    source = source_named(session, name)
+    return source if source is not None and source.suspended_at is not None else None
+
+
+def resume_if_suspended(session: Session, name: str) -> None:
+    """Tras renovar un permiso. El llamador hace ``commit``."""
+    source = suspended_source(session, name)
+    if source is not None:
+        resume_source(session, source.id)
+
+
 def _clear_failures(source: Source) -> None:
     source.consecutive_failures = 0
     source.suspended_at = source.suspended_until = None
@@ -253,6 +271,39 @@ def _claim(session: Session, source: Source, now: datetime) -> bool:
     return claimed.rowcount == 1
 
 
+def check_connector(
+    session: Session, connector: MarketConnector, now: datetime | None = None
+) -> str:
+    """Prueba una conexión con una consulta y, si va bien, levanta su suspensión.
+
+    ``ConnectorError`` si la fuente no responde bien. No guarda precios. El llamador hace
+    ``commit``.
+    """
+    now, info = now or datetime.now(UTC), connector.info
+    if not info.permission_verified:
+        raise ConnectorError(info.permission_note, kind=ErrorKind.CONFIGURATION)
+    source = _ensure_source(session, info)
+    waiting = source.last_error_kind == ErrorKind.RATE_LIMIT.value
+    if waiting and (reason := suspension_reason(source, now)):
+        raise RateLimitError(reason)  # pidió esperar: probar otra vez lo empeora
+    counted = connector.paid_queries
+    try:
+        connector.check()
+    except (LookupError, TypeError, AttributeError):
+        raise ConnectorError(f"{info.source_name} responde con un formato inesperado") from None
+    except RateLimitError as exc:
+        _record_failure(source, exc, sanitize(exc), now)
+        session.commit()
+        raise
+    finally:
+        # Con su propio commit: aunque la prueba falle, la consulta está gastada.
+        add_queries(session, info.key, connector.paid_queries - counted, now)
+        session.commit()
+    _clear_failures(source)
+    session.flush()
+    return f"{info.source_name} acepta la clave y responde."
+
+
 def run_connector(
     session: Session,
     connector: MarketConnector,
@@ -268,6 +319,7 @@ def run_connector(
     started = monotonic()
     key = type(connector).__name__
     source_id: int | None = None
+    counted = connector.paid_queries
     try:
         info = connector.info
         key = info.key
@@ -302,6 +354,7 @@ def run_connector(
             return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
         result = _only_own_source(connector.fetch(scope), info)
         report = import_observations(session, result, repeats_expected=True)
+        add_queries(session, info.key, connector.paid_queries - counted, now)
         report.expired = expired + _drop_expired(session, source, info, now)
         source.last_success_at = now
         _clear_failures(source)
@@ -324,6 +377,7 @@ def run_connector(
         if source_id is not None:
             try:
                 _record_failure(session.get(Source, source_id), exc, message, now)
+                add_queries(session, key, connector.paid_queries - counted, now)
                 session.commit()
             except SQLAlchemyError as failure:  # la base falla: queda al menos en el log
                 session.rollback()

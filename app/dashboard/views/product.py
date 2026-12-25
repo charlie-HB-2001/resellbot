@@ -27,9 +27,19 @@ from app.application.market_data import (
     list_observations,
 )
 from app.application.pasted_prices import add_pasted_prices
+from app.application.pasted_products import PlannedVariant, add_products, read_products
+from app.application.price_watches import set_watch, watch_states
 from app.application.summary import upcoming_drops
 from app.config import Settings
-from app.dashboard.common import LAST_VARIANT, SCROLL_TO, Page, form_expander, submit, texts
+from app.dashboard.common import (
+    LAST_VARIANT,
+    SCROLL_TO,
+    SIZE_SYSTEMS,
+    Page,
+    form_expander,
+    submit,
+    texts,
+)
 from app.dashboard.components import (
     SERIES_COLORS,
     download_csv,
@@ -41,6 +51,7 @@ from app.dashboard.components import (
 from app.dashboard.formatting import (
     amount,
     decimal_amount,
+    editable_amount,
     iso_local,
     label,
     local_time,
@@ -48,14 +59,16 @@ from app.dashboard.formatting import (
     money,
 )
 from app.dashboard.views import comparison
+from app.dashboard.views.size_choice import show_size_choice
 from app.domain.models import (
     Category,
     Condition,
     ObservationType,
     SourceType,
+    WatchDirection,
     size_in_system,
 )
-from app.domain.money import CURRENCY_EXPONENTS
+from app.domain.money import BASE_CURRENCY, CURRENCY_EXPONENTS
 from app.infrastructure.connectors.base import ConnectorError, FetchResult, FetchScope
 from app.infrastructure.connectors.manual_csv import (
     EXPECTED_COLUMNS,
@@ -71,6 +84,8 @@ logger = logging.getLogger(__name__)
 # Con esta clave, otra página puede abrir la ficha por una pestaña concreta.
 TABS = "product_tabs"
 ADD_DATA = "Añadir datos"
+PASTED = "products_pasted"
+MAX_PREVIEW = 20
 PRO_TABS = ("Comparar", "Lanzamientos")
 
 # Un color fijo por tipo de precio, en claro y en oscuro.
@@ -83,13 +98,6 @@ SERIES_BY_TYPE = {
 }
 
 
-# Numeraciones para una talla escrita solo con su número. Primero, la de aquí.
-SIZE_SYSTEMS = {
-    "EU": "EU (la española)",
-    "US M": "US de hombre",
-    "US W": "US de mujer",
-    "UK": "UK",
-}
 SOURCE_EXAMPLE = "Dónde lo has visto: Wallapop, StockX…"
 SKU_HELP = "El código de modelo que viene en la caja, por ejemplo DD1391-100."
 SIMPLE_KINDS = [ObservationType.COMPLETED_SALE, ObservationType.ACTIVE_LISTING]
@@ -127,7 +135,7 @@ def render(page: Page) -> None:
         names = [name for name in names if name not in PRO_TABS]
     tabs = mode_tabs(names, TABS)
     with tabs["Resumen"]:
-        _summary(page, product)
+        _summary(page, product, variant)
     if not page.simple:
         with tabs["Comparar"]:
             comparison.render(page, product, _variant_text)
@@ -245,7 +253,7 @@ def _heading(page: Page, product: Product, linked_drops: list[Drop]) -> None:
         st.link_button("Abrir la página oficial", urls[0], icon=":material/open_in_new:")
 
 
-def _summary(page: Page, product: Product) -> None:
+def _summary(page: Page, product: Product, variant: Variant | None) -> None:
     if product.description or not page.simple:
         st.text(product.description or "Sin descripción.")
     if not product.variants:
@@ -278,6 +286,58 @@ def _summary(page: Page, product: Product) -> None:
         ],
         hide_index=True,
     )
+    show_size_choice(page, product)
+    if variant:
+        _watch_form(page, variant)
+
+
+def _watch_form(page: Page, variant: Variant) -> None:
+    """A qué precio avisar de esta talla: uno para comprar y otro para vender."""
+    states = {
+        s.watch.direction: s
+        for s in watch_states(page.session, datetime.now(UTC), variant_id=variant.id)
+    }
+
+    def saved(direction: WatchDirection) -> str:
+        state = states.get(direction)
+        return "" if state is None else editable_amount(state.watch.target_minor, BASE_CURRENCY)
+
+    st.markdown("**Avísame de esta talla**")
+    st.text(products.variant_label(variant))
+    for state in states.values():
+        if state.reached:
+            verb = "Lo piden por" if state.watch.direction == WatchDirection.BELOW else "Lo pagan a"
+            price = money(state.best.price_minor, state.best.currency)
+            st.success(f"Precio alcanzado. {verb} {price} en {state.best.source.name}.")
+    with st.form(f"watch_{variant.id}"):
+        left, right = st.columns(2)
+        below = left.text_input(
+            "Si la piden por este precio o menos (EUR)",
+            saved(WatchDirection.BELOW),
+            key=f"watch_below_{variant.id}",
+        )
+        above = right.text_input(
+            "Si la pagan a este precio o más (EUR)",
+            saved(WatchDirection.ABOVE),
+            key=f"watch_above_{variant.id}",
+        )
+        st.caption(
+            "Vacío: sin aviso. Cuentan los precios de artículos nuevos guardados en las últimas "
+            "48 horas, sin envío ni comisiones."
+            + ("" if page.settings.telegram_enabled else " Sin Telegram, sale solo en «Resumen».")
+        )
+        if st.form_submit_button("Guardar avisos"):
+
+            def save() -> str:
+                for direction, text in (
+                    (WatchDirection.BELOW, below),
+                    (WatchDirection.ABOVE, above),
+                ):
+                    target = amount(text, "El precio") if text.strip() else None
+                    set_watch(page.session, variant.id, direction, target)
+                return f"Avisos guardados: {products.variant_label(variant)}."
+
+            submit(page.session, save)
 
 
 def _last_date(page: Page, observations: list[MarketObservation]) -> str:
@@ -547,6 +607,7 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
                 return f"{saved}. Ahora añade su primera talla."
 
             submit(session, save_product)
+    _products_form(session)
     if product:
         _variant_form(session, product, simple=page.simple)
     if variant:
@@ -574,6 +635,64 @@ def _size_fields(form: str) -> Callable[[], str]:
         help="Solo cuenta si la talla es un número. También puedes escribir XL, ONE SIZE o US 9 M.",
     )
     return lambda: size_in_system(size, system) if size.strip() else ""
+
+
+def _products_form(session: Session) -> None:
+    with form_expander("Añadir varios productos de una lista", "products_expander"):
+        st.caption(
+            "Un producto por línea: marca; nombre; SKU; tallas. También puedes copiar esas cuatro "
+            "columnas de una hoja de cálculo. El SKU se puede dejar vacío. Si el producto ya está "
+            "guardado, basta con su SKU y las tallas. De 40 a 45 se escribe 40-45."
+        )
+        text = st.text_area(
+            "Productos y tallas",
+            key=f"products_text_{st.session_state.get(PASTED, 0)}",
+            height=160,
+            placeholder="Nike; Dunk Low; DD1391-100; 40-42 42.5\nadidas; Samba OG; B75806; 41 42",
+        )
+        left, right = st.columns(2)
+        system = left.selectbox(
+            "Numeración",
+            list(SIZE_SYSTEMS),
+            format_func=SIZE_SYSTEMS.get,
+            key="products_system",
+            help="La de las tallas que son solo un número.",
+        )
+        category = right.selectbox(
+            "Categoría de los nuevos", [None, *Category], format_func=label, key="products_category"
+        )
+        st.button("Revisar la lista", key="review_products")
+        if not text.strip():
+            return
+        found = read_products(session, text, system=system)
+        if found.errors:
+            st.error("  \n".join(found.errors[:MAX_PREVIEW]))
+            return
+        _products_preview(found.planned)
+        if not found.new:
+            st.info("Todo lo de la lista ya está guardado.")
+            return
+        if st.button(f"Guardar tallas nuevas: {len(found.new)}", key="save_products"):
+
+            def save() -> str:
+                created, sizes = add_products(session, text, system=system, category=category)
+                st.session_state[PASTED] = st.session_state.get(PASTED, 0) + 1
+                return f"Lista guardada. Productos nuevos: {created}. Tallas nuevas: {sizes}."
+
+            submit(session, save)
+
+
+def _products_preview(planned: Iterable[PlannedVariant]) -> None:
+    lines: dict[str, dict[bool, list[str]]] = {}
+    for item in planned:
+        title = " · ".join(filter(None, (f"{item.brand} {item.name}", item.sku)))
+        lines.setdefault(title, {False: [], True: []})[item.exists].append(item.size)
+    for title, sizes in list(lines.items())[:MAX_PREVIEW]:
+        parts = [f"nuevas {', '.join(sizes[False])}"] if sizes[False] else []
+        parts += [f"ya estaban {', '.join(sizes[True])}"] if sizes[True] else []
+        st.text(f"{title}: {'; '.join(parts)}")
+    if len(lines) > MAX_PREVIEW:
+        st.caption(f"… y {len(lines) - MAX_PREVIEW} productos más.")
 
 
 def _variant_form(session: Session, product: Product, *, simple: bool) -> None:

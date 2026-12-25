@@ -6,12 +6,19 @@ esté abierta por otro proceso (a diferencia de copiar el archivo a mano).
 
 from __future__ import annotations
 
+import re
+import shutil
 import sqlite3
+import time
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
+
+LOCK_SECONDS = 15.0
+_BACKUP_NAME = re.compile(r"-\d{8}T\d{6}Z\.db$")
 
 
 class BackupError(RuntimeError):
@@ -105,6 +112,56 @@ def list_daily_backups(db_path: Path) -> list[Path]:
     return sorted(daily_folder(db_path).glob(f"{db_path.stem}-*.db"), reverse=True)
 
 
+def copy_to_folder(backup: Path, folder: Path, keep: int) -> Path:
+    """Deja ``backup`` también en ``folder`` y borra de allí las copias que pasan de ``keep``.
+
+    Solo toca archivos con el nombre exacto de una copia: la carpeta puede tener otras cosas.
+    """
+    if not folder.is_dir():
+        raise BackupError(f"No existe la carpeta {folder}, o no hay permiso para verla")
+    if folder.resolve() == backup.parent.resolve():
+        raise BackupError("Esa es la carpeta donde ya se guardan las copias: elige otra")
+    target = folder / backup.name
+    partial = folder / f"{backup.name}.parcial"
+    try:
+        shutil.copyfile(backup, partial)
+        partial.replace(target)
+        for old in copies_in_folder(folder, backup.name)[keep:]:
+            old.unlink(missing_ok=True)
+    except OSError as exc:
+        raise BackupError(f"No se pudo guardar en {folder} ({type(exc).__name__})") from exc
+    finally:
+        with suppress(OSError):
+            partial.unlink(missing_ok=True)
+    return target
+
+
+def copies_in_folder(folder: Path, name: str) -> list[Path]:
+    """Copias de la misma base que ``name``, de la más nueva a la más antigua."""
+    stem = _BACKUP_NAME.sub("", name)
+    return sorted(
+        (
+            p
+            for p in folder.glob("*.db")
+            if _BACKUP_NAME.search(p.name) and _BACKUP_NAME.sub("", p.name) == stem
+        ),
+        reverse=True,
+    )
+
+
+def list_backups(db_path: Path) -> list[Path]:
+    """Todas las copias de este equipo: las diarias y las que se hacen antes de un cambio.
+
+    ``backup_db.py`` y el instalador, al actualizar, las dejan en la carpeta ``backups`` del
+    proyecto; el panel, junto a la base de datos.
+    """
+    folders = {daily_folder(db_path).parent.resolve(), Path("backups").resolve()}
+    others = [copy for folder in folders for copy in folder.glob(f"{db_path.stem}-*.db")]
+    return sorted(
+        [*list_daily_backups(db_path), *others], key=lambda p: p.stat().st_mtime, reverse=True
+    )
+
+
 def _remove_prices(path: Path, sources: Sequence[str]) -> None:
     marks = ", ".join("?" * len(sources))
     conn = sqlite3.connect(path)
@@ -149,6 +206,46 @@ def restore_database(backup_path: Path, target_path: Path, *, overwrite: bool = 
     finally:
         ready.unlink(missing_ok=True)
     return target_path
+
+
+def keep_flags(current: Path, restored: Path) -> None:
+    """Pone en ``restored`` los avisos entre procesos de ahora: pausa, programador en marcha...
+
+    Los de la copia hablan de aquel día. Volver a ellos pararía las tareas sin que nadie lo pidiera.
+    """
+    src, dst = sqlite3.connect(f"file:{current}?mode=ro", uri=True), sqlite3.connect(restored)
+    try:
+        flags = src.execute("SELECT key, value, updated_at FROM system_flags").fetchall()
+        with dst:
+            dst.execute("DELETE FROM system_flags")
+            dst.executemany(
+                "INSERT INTO system_flags (key, value, updated_at) VALUES (?, ?, ?)", flags
+            )
+    finally:
+        dst.close()
+        src.close()
+
+
+def overwrite_live(source: Path, target: Path) -> None:
+    """Sustituye el contenido de una base que otros programas tienen abierta.
+
+    SQLite lo hace de una vez: los demás ven la base de antes o la nueva, nunca una mezcla.
+    """
+    deadline = time.monotonic() + LOCK_SECONDS
+
+    def give_up(status: int, _remaining: int, _total: int) -> None:
+        # Sin esto, espera para siempre a que otro programa suelte la base.
+        if status != sqlite3.SQLITE_DONE and time.monotonic() > deadline:
+            raise BackupError("La base de datos está ocupada. Vuelve a intentarlo en un momento")
+
+    src, dst = sqlite3.connect(source), sqlite3.connect(target)
+    try:
+        src.backup(dst, progress=give_up, sleep=0.1)
+    except sqlite3.Error as exc:
+        raise BackupError(f"No se pudo restaurar ({type(exc).__name__}). No ha cambiado") from exc
+    finally:
+        dst.close()
+        src.close()
 
 
 def _set_aside(path: Path) -> Path:

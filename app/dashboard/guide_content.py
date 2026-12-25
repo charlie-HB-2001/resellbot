@@ -33,7 +33,7 @@ PAGES = {
         "productos y lo que has ganado.",
         (
             "En el modo Sencillo, haz lo que diga «Tu siguiente paso», si aparece.",
-            "Si sale «Pendiente de ti», hay un pedido, un cobro o un producto parado.",
+            "Si sale «Pendiente de ti», hay un pedido, un cobro, una devolución o stock parado.",
         ),
         "Solo cuenta como beneficio lo vendido **y cobrado**.",
         (
@@ -57,7 +57,7 @@ PAGES = {
         (
             "En «Calcular oportunidad», elige el producto y escribe tus gastos.",
             "Pulsa «Calcular» y lee el resultado con sus motivos.",
-            "Marca una fila de la lista para ver el precio máximo y los riesgos.",
+            "Abre una de la lista para ver el precio máximo y los riesgos.",
         ),
         "Es una estimación con tus datos: si hay pocas ventas o son viejas, fíate menos.",
         (
@@ -69,9 +69,11 @@ PAGES = {
     "Producto": PageGuide(
         "La ficha de cada producto: sus tallas y los precios que has ido guardando.",
         (
-            "En «Añadir datos», crea el producto con la talla que te interesa.",
+            "En «Añadir datos», crea el producto con la talla que te interesa, o pega una lista.",
             "Anota los precios de uno en uno o pega varios de golpe.",
             "En «Precios» ves cómo han ido. En «Datos» puedes descartar uno mal escrito.",
+            "¿Lo has visto en una tienda? En «Resumen» te dice qué talla deja más.",
+            "En «Resumen», pon a qué precio quieres que te avise de una talla.",
         ),
         "Una **venta completada** es dinero que alguien pagó. Un **anuncio** es solo lo que piden.",
         (
@@ -91,7 +93,7 @@ PAGES = {
         "Lo que has comprado y todavía no has vendido.",
         (
             "Mira qué lleva más tiempo parado: sale lo primero.",
-            "Marca una fila y escribe el envío para ver el precio mínimo al que venderla.",
+            "Abre una y escribe el envío para ver el precio mínimo al que venderla.",
             "Pulsa «Registrar anuncio o venta» cuando la publiques o la vendas.",
         ),
         "Una compra aparece aquí cuando la marcas como «Recibida».",
@@ -100,6 +102,7 @@ PAGES = {
     "Operaciones": PageGuide(
         "Tu cuaderno de compras y ventas.",
         (
+            "¿Ya tienes cosas en casa? Pégalas todas en «Apuntar varias compras de una lista».",
             "«Registrar una compra» cuando ya la hayas hecho en la tienda.",
             "«Cambiar el estado de una compra» cuando te llegue.",
             "«Registrar un anuncio o una venta» y, al recibir el dinero, marcarla como cobrada.",
@@ -127,6 +130,17 @@ PAGES = {
         ),
         "Una vez guardada, la usan la Calculadora, Oportunidades e Inventario.",
         ("«Probar una tarifa» calcula lo que te quedaría de una venta de ejemplo.",),
+    ),
+    "Ajustes": PageGuide(
+        "Las claves, los avisos y el presupuesto, sin abrir ningún archivo.",
+        (
+            "Elige si lo que apuntas es de práctica o real.",
+            "Pega la clave de cada servicio, guárdala y pulsa «Probar».",
+            "Pon cuánto dinero quieres dedicar y qué parte no se toca.",
+            "Elige otra carpeta, como OneDrive, para tus copias. Aquí también se restauran.",
+        ),
+        "Solo se puede cambiar en el equipo donde está instalado. Las claves no se vuelven a "
+        "enseñar.",
     ),
     "Fuentes y sistema": PageGuide(
         "La sala de máquinas: tareas automáticas, Telegram, conexiones de precios y copias.",
@@ -193,8 +207,8 @@ QUESTIONS = (
     Question(
         "¿Qué es SIMULACIÓN?",
         "Un modo para practicar: lo que registras se guarda aparte y no se mezcla con lo real. "
-        "No tiene que ver con Sencillo y Pro. Para anotar operaciones reales, pon "
-        "`SIMULATION_MODE=false` en el archivo `.env` de tu equipo y reinicia.",
+        "No tiene que ver con Sencillo y Pro. Para anotar operaciones reales, "
+        "cámbialo en «Ajustes», en el panel de tu equipo.",
     ),
     Question(
         "¿De dónde salen los precios?",
@@ -213,13 +227,25 @@ QUESTIONS = (
     ),
     Question(
         "He vendido y el beneficio no sube",
-        "Falta marcar la venta como completada y cobrada, en Operaciones > Ventas > «Actualizar "
-        "una venta».",
+        "Falta marcar la venta como completada y cobrada, al registrarla o después, en "
+        "Operaciones > Ventas > «Actualizar una venta».",
     ),
     Question(
         "He anotado algo mal",
         "Una compra o una venta se arregla en Operaciones > Corregir. Un precio, en Producto > "
         "Datos: márcalo y descártalo.",
+    ),
+    Question(
+        "Estoy en la tienda y quiero saber si merece la pena",
+        "Si sabes a cuánto se vende, usa la Calculadora. Si el producto ya está guardado y tienes "
+        "Telegram, escribe a tu bot el SKU y la talla, como `DD1391-100 42`: te dice a cuánto se "
+        "vende y cuánto pagar como mucho. Con el precio de la tienda, `DD1391-100 120€`, te dice "
+        "qué deja cada talla.",
+    ),
+    Question(
+        "¿Cómo lo actualizo?",
+        "El panel de tu equipo avisa cuando hay una versión nueva. En Windows, pulsa «Actualizar» "
+        "en «Ajustes». Tus datos y tus claves se conservan.",
     ),
     Question(
         "¿Se incluyen los impuestos?",
@@ -228,7 +254,8 @@ QUESTIONS = (
     ),
     Question(
         "¿Se pueden perder mis datos?",
-        "En tu equipo se guardan en disco, y el programador hace una copia al día. En la app "
+        "En tu equipo se guardan en disco, y se hace una copia al día que puedes restaurar en "
+        "«Ajustes». En la app "
         "publicada en internet se borran cuando se reinicia: úsala solo para probar.",
     ),
 )

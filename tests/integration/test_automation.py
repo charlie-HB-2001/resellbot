@@ -304,6 +304,29 @@ def test_daily_backup_keeps_the_newest_and_leaves_out_unarchivable_prices(
     assert session.scalar(select(func.count()).select_from(MarketObservation)) == 2
 
 
+def test_each_backup_also_goes_to_the_chosen_folder(
+    session: Session, sessions, db_url: str, tmp_path: Path
+) -> None:
+    folder = tmp_path / "OneDrive"
+
+    def back_up(days: int) -> str:
+        now = NOW + timedelta(days=days)
+        tasks = _tasks(None, now=now, database_url=db_url, backup_keep=2, backup_folder=str(folder))
+        outcome = run_task(sessions, tasks["backup"])
+        assert outcome.status is OK
+        return outcome.message
+
+    assert "Solo aquí: No existe la carpeta" in back_up(0)
+    folder.mkdir()
+    others = {"notas.db", "otra-20200101T000000Z.db", "test-copia.db"}
+    for name in others:
+        (folder / name).touch()
+    for days in (1, 2, 3):
+        assert "Solo aquí" not in back_up(days)
+    here = {p.name for p in list_daily_backups(tmp_path / "test.db")}
+    assert {p.name for p in folder.iterdir()} == here | others and len(here) == 2
+
+
 def test_failed_backup_is_reported(sessions, tmp_path: Path) -> None:
     missing = f"sqlite:///{tmp_path / 'no-existe.db'}"
     outcome = run_task(sessions, _tasks(None, database_url=missing)["backup"])

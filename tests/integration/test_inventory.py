@@ -204,3 +204,18 @@ def test_only_a_real_purchase_closes_the_opportunity(
     session.commit()
     _buy(session, variant, simulation=simulation, opportunity_id=opportunity.id)
     assert opportunity.status == expected
+
+
+def test_only_a_cost_change_splits_the_lots_again(session: Session, variant: Variant) -> None:
+    purchase = _buy(session, variant, inbound_shipping_minor=0)
+
+    def correct(**changes) -> list[tuple[int, int]]:
+        inventory.correct_purchase(session, purchase.id, changes, reason="x", simulation=False)
+        session.refresh(purchase)
+        return [(x.quantity_acquired, x.unit_cost_basis_minor) for x in purchase.lots]
+
+    lots = correct(inbound_shipping_minor=1)  # no cabe exacto entre tres
+    assert sorted(lots) == [(1, 10001), (2, 10000)]
+    for lot in list(purchase.lots):
+        _sell(session, lot.id, quantity=lot.quantity_available)
+    assert correct(retailer="Tienda") == lots

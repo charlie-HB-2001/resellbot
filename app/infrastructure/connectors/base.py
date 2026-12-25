@@ -25,6 +25,10 @@ class ConnectorError(RuntimeError):
             self.kind = kind
 
 
+# Un modelo muy conocido (Nike Dunk Low Panda): sirve para probar una conexión.
+KNOWN_SKU = "DD1391-100"
+
+
 class PermissionDeniedError(ConnectorError):
     """La fuente rechaza el acceso o la credencial. No se vuelve a intentar solo."""
 
@@ -142,6 +146,8 @@ class FetchResult:
 class MarketConnector(ABC):
     """Interfaz que implementa toda fuente de mercado."""
 
+    paid_queries = 0  # las que cobra la fuente, desde que se creó el conector
+
     @property
     @abstractmethod
     def info(self) -> ConnectorInfo:
@@ -150,6 +156,10 @@ class MarketConnector(ABC):
     @abstractmethod
     def availability(self) -> Availability:
         """Indica si puede consultarse ahora. No debe lanzar excepciones."""
+
+    def check(self) -> None:
+        """Prueba la credencial con una sola consulta, o lanza ``ConnectorError``."""
+        raise ConnectorError("Esta fuente no tiene nada que probar")
 
     @abstractmethod
     def fetch(self, scope: FetchScope) -> FetchResult:

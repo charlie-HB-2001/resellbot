@@ -19,6 +19,7 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 | `check_drops`          | Avisa de lanzamientos esperados o confirmados próximos | 60 min | No    |
 | `refresh_observations` | Consulta los conectores reales                       | 60 min  | No      |
 | `recalculate`          | Repite las oportunidades con datos de hoy            | 360 min | No      |
+| `price_watches`        | Avisa cuando una talla llega al precio que vigilas   | 30 min  | No      |
 | `send_alerts`          | Envía las alertas de oportunidades pendientes        | 10 min  | No      |
 | `stale_orders`         | Avisa de pedidos sin novedades                       | 720 min | Sí      |
 | `backup`               | Copia la base de datos en este equipo                | 24 h    | Sí      |
@@ -35,7 +36,9 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 - **Copias:** `backup` guarda una copia verificada al día en `backups/diarias`, junto a la base de
   datos (por defecto, `data/backups/diarias`), y conserva las últimas `BACKUP_KEEP`. Si el equipo
   estaba apagado, la hace al arrancar. No incluye los precios de fuentes que prohíben archivarlos.
-  Descarga una de vez en cuando desde «Fuentes y sistema > Copias» y guárdala en otro sitio.
+  Con `BACKUP_FOLDER` (o en «Ajustes > Copias de seguridad») deja cada copia también en otra carpeta.
+  En Windows el programador no puede escribir en las carpetas de tu usuario: la lleva el panel al abrirlo.
+  Si no la eliges, descarga una de vez en cuando y guárdala en otro sitio.
 - **Recalcular** solo guarda un cálculo nuevo si cambia el resultado. También repite el último
   cálculo de una variante si lo descartó el motor, y la oportunidad vuelve a abrirse si ya no sale
   «Descartar». Las que descartaste tú se quedan como están.
@@ -62,6 +65,8 @@ conexión antes de confirmarlo, ese aviso puede llegar dos veces.
 
 ## 3. Telegram
 
+Lo más fácil es «Ajustes > Telegram»: pega el token y pulsa «Buscar mi chat». A mano:
+
 1. Habla con [@BotFather](https://t.me/BotFather), usa `/newbot` y copia el token.
 2. Escribe cualquier mensaje a tu bot.
 3. Averigua tu chat ID: abre `https://api.telegram.org/bot<TOKEN>/getUpdates` en tu
@@ -69,7 +74,11 @@ conexión antes de confirmarlo, ese aviso puede llegar dos veces.
    compartas esa dirección: contiene el token.
 4. Pon `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `.env` y arranca el programador.
 
-Comandos: `/start`, `/help`, `/opportunities`, `/drops`, `/inventory`, `/capital`, `/profit`,
+Escribe un SKU o un nombre, con la talla si quieres (`DD1391-100 42`): responde con lo que se vende y
+lo que piden, y cuánto pagar como mucho para no perder. Con el precio de la tienda al final
+(`DD1391-100 120€`), dice qué dejaría cada talla, sin contar envíos. Solo mira los precios guardados.
+
+Comandos: `/start`, `/help`, `/watches` (precios que vigilas), `/opportunities`, `/drops`, `/inventory`, `/capital`, `/profit`,
 `/months`, `/pause` y `/resume`.
 
 `/inventory` añade los días desde la compra y el precio mínimo para no perder en el marketplace más

@@ -27,6 +27,8 @@ CONFIG_VARS = (
     "DASHBOARD_PASSWORD",
     "GOAT_API_TOKEN",
     "GOAT_TERMS_ACCEPTED",
+    "PACKET_API_KEY",
+    "PACKET_TERMS_ACCEPTED",
     "STOCKX_API_KEY",
     "STOCKX_CLIENT_ID",
     "STOCKX_CLIENT_SECRET",
@@ -41,6 +43,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     nested = [n for n in os.environ if n.upper().startswith(("ANALYSIS__", "CAPITAL__"))]
     for name in (*CONFIG_VARS, *nested):
         monkeypatch.delenv(name, raising=False)
+    # Las pruebas no preguntan a GitHub.
+    monkeypatch.setenv("UPDATE_CHECK", "false")
     # Directorio sin .env para que no se lean secretos locales.
     monkeypatch.chdir(tmp_path)
     get_settings.cache_clear()

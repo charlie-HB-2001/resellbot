@@ -297,6 +297,7 @@ class PurchaseCreate(In):
     currency: str = BASE_CURRENCY
     status: PurchaseStatus = PurchaseStatus.PLANNED
     purchase_at: AwareDatetime | None = None
+    return_by_at: AwareDatetime | None = None
     retailer: str | None = Field(default=None, max_length=100)
     order_reference: str | None = Field(default=None, max_length=100)
     inbound_shipping_minor: Amount = 0
@@ -326,6 +327,7 @@ class PurchaseCorrection(In):
     taxes_minor: Amount | None = None
     other_costs_minor: Amount | None = None
     purchase_at: AwareDatetime | None = None
+    return_by_at: AwareDatetime | None = None
     retailer: str | None = Field(default=None, max_length=100)
     order_reference: str | None = Field(default=None, max_length=100)
 
@@ -337,6 +339,7 @@ class PurchaseOut(Out):
     unit_purchase_price_minor: int
     currency: str
     purchase_at: AwareDatetime | None
+    return_by_at: AwareDatetime | None
     retailer: str | None
     order_reference: str | None
     inbound_shipping_minor: int

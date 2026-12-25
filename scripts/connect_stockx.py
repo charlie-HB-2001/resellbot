@@ -1,6 +1,6 @@
 """Autoriza a ResellBot a leer precios de StockX con tu cuenta de desarrollador.
 
-Uso: python scripts/connect_stockx.py
+Uso: python scripts/connect_stockx.py. También se puede hacer en el panel, en «Ajustes».
 
 Antes hay que rellenar STOCKX_* en .env (ver docs/STOCKX.md). Muestra un enlace para
 iniciar sesión en StockX y pide la dirección a la que redirige.
@@ -12,33 +12,25 @@ import secrets
 import sys
 from getpass import getpass
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from sqlalchemy import inspect, select  # noqa: E402
+from sqlalchemy import inspect  # noqa: E402
 
-from app.application.connectors import resume_source  # noqa: E402
+from app.application.connectors import resume_if_suspended  # noqa: E402
 from app.config import Settings, get_settings  # noqa: E402
 from app.infrastructure.connectors.base import ConnectorError  # noqa: E402
-from app.infrastructure.connectors.stockx import SOURCE_NAME, build_auth  # noqa: E402
+from app.infrastructure.connectors.stockx import (  # noqa: E402
+    SOURCE_NAME,
+    authorization_code,
+    build_auth,
+)
 from app.infrastructure.database.migrate import is_up_to_date  # noqa: E402
-from app.infrastructure.database.models import Source  # noqa: E402
 from app.infrastructure.database.session import (  # noqa: E402
     create_db_engine,
     create_session_factory,
 )
-
-
-def authorization_code(redirected: str, state: str) -> str:
-    """Código de la dirección de vuelta; ``ValueError`` si no es la de esta petición."""
-    query = parse_qs(urlsplit(redirected.strip()).query)
-    if query.get("state") != [state]:
-        raise ValueError("La dirección no corresponde a este enlace. Vuelve a empezar.")
-    if not query.get("code"):
-        raise ValueError("StockX no ha autorizado el acceso.")
-    return query["code"][0]
 
 
 def _resume(settings: Settings) -> None:
@@ -48,10 +40,8 @@ def _resume(settings: Settings) -> None:
         if not is_up_to_date(inspect(engine)):
             return
         with create_session_factory(engine)() as session:
-            source = session.scalar(select(Source).where(Source.name == SOURCE_NAME))
-            if source is not None and source.suspended_at is not None:
-                resume_source(session, source.id)
-                session.commit()
+            resume_if_suspended(session, SOURCE_NAME)
+            session.commit()
     finally:
         engine.dispose()
 

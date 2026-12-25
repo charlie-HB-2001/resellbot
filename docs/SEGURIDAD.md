@@ -25,6 +25,20 @@ borra cuando la aplicación se reinicia. El panel avisa de ello en cada página.
 Es una sola contraseña para todo el panel, sin usuarios ni límite estricto de intentos. No
 sustituye a los pasos de un servidor propio.
 
+## Claves y «Ajustes»
+
+- «Ajustes» solo guarda en el equipo donde está instalado, o con `DASHBOARD_PASSWORD` si lo abres desde
+  fuera. En la app publicada está bloqueado.
+- Las claves se escriben en `.env`. El panel no las vuelve a enseñar y los registros las ocultan.
+- Un cambio se comprueba entero antes de guardarlo: si algo no vale, `.env` queda como estaba.
+- La base de datos y la contraseña del panel solo se cambian a mano.
+
+## Versión nueva
+
+El panel de tu equipo pregunta a GitHub, cada 6 horas como mucho, qué versión es la última. No envía datos
+tuyos. Con `UPDATE_CHECK=false` en `.env` no pregunta. «Actualizar» abre el instalador que ya tienes en el
+equipo; Windows pide permiso antes de cambiar nada. La app publicada no pregunta ni actualiza.
+
 ## API
 
 No tiene autenticación. No la expongas: úsala solo en `127.0.0.1`.

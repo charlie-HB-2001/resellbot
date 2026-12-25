@@ -49,6 +49,7 @@ from app.domain.models import (
     SaleStatus,
     SourceType,
     TaskStatus,
+    WatchDirection,
 )
 from app.infrastructure.database.base import Base, UTCDateTime, enum_values, utc_now
 
@@ -232,6 +233,27 @@ class MarketObservation(Base):
     source: Mapped[Source] = relationship()
 
 
+class PriceWatch(Base):
+    """Precio al que el usuario quiere que se le avise. Siempre en EUR."""
+
+    __tablename__ = "price_watches"
+    __table_args__ = (
+        CheckConstraint(f"direction IN ({enum_values(WatchDirection)})", name="direction_valid"),
+        CheckConstraint("target_minor > 0", name="target_positive"),
+        Index("uq_price_watches_variant_direction", "variant_id", "direction", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    variant_id: Mapped[int] = mapped_column(_fk("variants.id"))
+    direction: Mapped[str] = mapped_column(String(5))
+    target_minor: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now)
+    # Último precio avisado. NULL si no se ha avisado o el precio dejó de cumplirse.
+    notified_minor: Mapped[int | None] = mapped_column(BigInteger)
+
+    variant: Mapped[Variant] = relationship()
+
+
 class Opportunity(Base):
     """Resultado de un cálculo de rentabilidad para una variante.
 
@@ -353,6 +375,8 @@ class Purchase(Base):
     unit_purchase_price_minor: Mapped[int] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3), default="EUR")
     purchase_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Hasta cuándo admite la tienda una devolución. Opcional: solo sirve para avisar.
+    return_by_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     retailer: Mapped[str | None] = mapped_column(String(100))
     order_reference: Mapped[str | None] = mapped_column(String(100))
     inbound_shipping_minor: Mapped[int] = mapped_column(BigInteger, default=0)

@@ -58,6 +58,12 @@ def unblock_telegram(session: Session) -> None:
     set_flag(session, TELEGRAM_BLOCKED, None)
 
 
+def forget_telegram(session: Session) -> None:
+    """Olvida lo guardado del bot anterior, al cambiar de token. El llamador hace ``commit``."""
+    unblock_telegram(session)
+    set_flag(session, TELEGRAM_OFFSET, None)
+
+
 def active_worker(session: Session, now: datetime | None = None) -> str | None:
     """Identificador del programador en marcha, o ``None`` si no hay ninguno."""
     flag = session.get(SystemFlag, WORKER, populate_existing=True)

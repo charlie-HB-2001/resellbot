@@ -11,10 +11,11 @@ import json
 import os
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import httpx
 
@@ -23,6 +24,7 @@ from app.domain.errors import ErrorKind
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
 from app.domain.money import BASE_CURRENCY, MoneyError, parse_amount
 from app.infrastructure.connectors.base import (
+    KNOWN_SKU,
     Availability,
     CatalogVariant,
     ConnectorError,
@@ -51,7 +53,7 @@ MAX_SKUS_PER_RUN = 20
 MIN_INTERVAL = timedelta(hours=6)
 # Sus condiciones prohíben archivar los datos (§1.6): solo se guarda el último precio.
 MAX_RETENTION = timedelta(days=7)
-CONNECT_HINT = "Ejecuta: python scripts/connect_stockx.py"
+CONNECT_HINT = "Dale permiso en «Ajustes», en el apartado de StockX."
 
 _PRICES = (
     ("lowestAskAmount", ObservationType.ASK),
@@ -88,6 +90,9 @@ class TokenStore:
         with os.fdopen(descriptor, "w", encoding="utf-8") as file:
             json.dump({"refresh_token": token}, file)
         temporary.replace(self._path)
+
+    def forget(self) -> None:
+        self._path.unlink(missing_ok=True)
 
 
 class StockXAuth:
@@ -135,6 +140,10 @@ class StockXAuth:
             raise PermissionDeniedError("StockX no ha dado un token de renovación")
         self._store.save(tokens["refresh_token"])
 
+    def forget(self) -> None:
+        """Borra el permiso guardado: es de la aplicación con la que se dio."""
+        self._store.forget()
+
     def access_token(self) -> str:
         refresh = self._store.load()
         if refresh is None:
@@ -166,6 +175,16 @@ class StockXAuth:
         if not isinstance(tokens, dict) or not tokens.get("access_token"):
             raise ConnectorError("Respuesta de StockX ilegible", kind=ErrorKind.INVALID_DATA)
         return tokens
+
+
+def authorization_code(redirected: str, state: str) -> str:
+    """Código de la dirección de vuelta; ``ValueError`` si no es la de esta petición."""
+    query = parse_qs(urlsplit(redirected.strip()).query)
+    if query.get("state") != [state]:
+        raise ValueError("La dirección no corresponde a este enlace. Vuelve a empezar.")
+    if not query.get("code"):
+        raise ValueError("StockX no ha autorizado el acceso.")
+    return query["code"][0]
 
 
 # --- Tallas ---------------------------------------------------------------------------
@@ -254,6 +273,19 @@ class StockXConnector(MarketConnector):
         if self._auth.connected:
             return Availability(True)
         return Availability(False, f"StockX sin conectar. {CONNECT_HINT}")
+
+    def check(self) -> None:
+        headers = {
+            "Authorization": f"Bearer {self._auth.access_token()}",
+            "x-api-key": self._api_key,
+        }
+        with (
+            httpx.Client(
+                timeout=TIMEOUT_SECONDS, transport=self._transport, headers=headers
+            ) as client,
+            suppress(ValueError),
+        ):  # responde, aunque no tenga ese producto
+            self._find_product(client, KNOWN_SKU)
 
     def fetch(self, scope: FetchScope) -> FetchResult:
         groups: dict[str, list[CatalogVariant]] = {}

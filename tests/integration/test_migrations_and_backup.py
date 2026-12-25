@@ -4,8 +4,11 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, select, text
 
+from app.application import flags
+from app.infrastructure.database import backup
 from app.infrastructure.database.backup import (
     BackupError,
     backup_database,
@@ -13,6 +16,7 @@ from app.infrastructure.database.backup import (
     sqlite_path_from_url,
 )
 from app.infrastructure.database.base import Base
+from app.infrastructure.database.migrate import can_upgrade, is_up_to_date, restore_live
 from app.infrastructure.database.models import Opportunity, Product, Variant
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 
@@ -176,3 +180,105 @@ def test_restore_rejects_files_that_are_not_a_backup(tmp_path: Path) -> None:
         with pytest.raises(BackupError, match=message):
             restore_database(path, db, overwrite=True)
     assert db.read_bytes() == b"datos actuales"
+
+
+# --- Restaurar con la aplicación en marcha --------------------------------------------
+
+
+def _with_product(path: Path, name: str, revision: str = "head") -> str:
+    path.parent.mkdir(exist_ok=True)
+    url = f"sqlite:///{path}"
+    command.upgrade(_alembic_config(url), revision)
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "INSERT INTO products (brand, name, created_at, updated_at) "
+        "VALUES ('Marca', ?, '2026-12-25 12:00:00', '2026-12-25 12:00:00')",
+        (name,),
+    )
+    connection.commit()
+    connection.close()
+    return url
+
+
+def test_the_previous_schema_is_detected_as_outdated(tmp_path: Path) -> None:
+    head = ScriptDirectory.from_config(_alembic_config("")).get_current_head()
+    engine = create_db_engine(_with_product(tmp_path / "vieja.db", "Vieja", f"{head}-1"))
+    assert can_upgrade(inspect(engine))
+    command.upgrade(_alembic_config(str(engine.url)), "head")
+    assert is_up_to_date(inspect(engine))
+    engine.dispose()
+
+
+def test_restore_while_the_database_is_open(tmp_path: Path) -> None:
+    url = _with_product(tmp_path / "data" / "app.db", "Ahora")
+    _with_product(tmp_path / "copia.db", "Antes", "0005")  # de una versión anterior
+    engine = create_db_engine(url)
+    with create_session_factory(engine)() as session:
+        assert session.scalars(select(Product.name)).all() == ["Ahora"]
+        session.close()
+        previous = restore_live(tmp_path / "copia.db", url)
+        assert session.scalars(select(Product.name)).all() == ["Antes"]
+        assert is_up_to_date(inspect(engine))
+        session.close()
+        restore_live(previous.rename(tmp_path / "previa.db"), url)
+        assert session.scalars(select(Product.name)).all() == ["Ahora"]
+    engine.dispose()
+    assert {p.name for p in (tmp_path / "data").iterdir()} == {"app.db", "backups"}
+
+
+def test_copies_made_before_updating_can_be_restored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    database = Path("data/app.db")
+    _with_product(tmp_path / database, "Ahora")
+    before = backup.backup_database(database, Path("backups"))  # como hace el instalador
+    daily = backup.daily_backup(database, keep=3)
+    assert {p.resolve() for p in backup.list_backups(database)} == {
+        before.resolve(),
+        daily.resolve(),
+    }
+
+
+def test_restore_keeps_the_current_pause(tmp_path: Path) -> None:
+    url = _with_product(tmp_path / "app.db", "Ahora")
+    old = create_db_engine(_with_product(tmp_path / "copia.db", "Antes"))
+    engine = create_db_engine(url)
+    with create_session_factory(old)() as session:
+        flags.set_paused(session, True)
+        session.commit()
+    with create_session_factory(engine)() as session:
+        flags.set_flag(session, flags.WORKER, "en marcha")
+        session.commit()
+    old.dispose()
+    restore_live(tmp_path / "copia.db", url)
+    with create_session_factory(engine)() as session:
+        assert session.scalars(select(Product.name)).all() == ["Antes"]
+        assert not flags.is_paused(session)
+        assert flags.active_worker(session) == "en marcha"
+    engine.dispose()
+
+
+def test_a_bad_copy_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    url = _with_product(tmp_path / "app.db", "Ahora")
+    (tmp_path / "rota.db").write_bytes(b"no es una base de datos" * 100)
+    _with_product(tmp_path / "futura.db", "Futura")
+    future = sqlite3.connect(tmp_path / "futura.db")
+    future.execute("UPDATE alembic_version SET version_num = '9999'")
+    future.commit()
+    future.close()
+    for name in ("rota.db", "futura.db", "ausente.db"):
+        with pytest.raises(BackupError):
+            restore_live(tmp_path / name, url)
+
+    monkeypatch.setattr(backup, "LOCK_SECONDS", 0)
+    good = tmp_path / "buena.db"
+    _with_product(good, "Buena")
+    busy = sqlite3.connect(tmp_path / "app.db", isolation_level=None)
+    busy.execute("BEGIN")
+    assert busy.execute("SELECT name FROM products").fetchall() == [("Ahora",)]
+    with pytest.raises(BackupError, match="ocupada"):
+        restore_live(good, url)
+    busy.execute("COMMIT")
+    assert busy.execute("SELECT name FROM products").fetchall() == [("Ahora",)]
+    busy.close()

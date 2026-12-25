@@ -17,7 +17,7 @@ from app.config import Settings
 from app.domain.errors import ErrorKind
 
 API_URL = "https://api.telegram.org"
-ALLOWED_METHODS = frozenset({"sendMessage", "getUpdates"})
+ALLOWED_METHODS = frozenset({"sendMessage", "getUpdates", "getMe"})
 TIMEOUT_SECONDS = 10.0
 POLL_SECONDS = 20
 
@@ -59,6 +59,16 @@ class TelegramClient:
             raise NotificationError(
                 f"Telegram no responde ({type(exc).__name__})", kind=ErrorKind.CONNECTION
             ) from None
+
+    def bot_name(self) -> str:
+        """Nombre del bot: sirve para comprobar que el token vale."""
+        response = self._call("getMe", {})
+        if response.status_code != httpx.codes.OK:
+            raise _rejected("el token", response.status_code)
+        try:
+            return str(response.json()["result"]["username"])
+        except (ValueError, KeyError, TypeError):
+            raise NotificationError("Respuesta de Telegram ilegible") from None
 
     def send_message(self, chat_id: str, text: str, buttons: Sequence[LinkButton] = ()) -> None:
         payload: dict[str, Any] = {"chat_id": chat_id, "text": text}

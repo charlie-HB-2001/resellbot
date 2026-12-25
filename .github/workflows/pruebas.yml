@@ -14,13 +14,18 @@ concurrency:
 
 jobs:
   pruebas:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ${{ matrix.sistema }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         # La versión mínima, la del instalador de Windows y la de Streamlit Community Cloud.
+        sistema: [ubuntu-latest]
         python: ["3.12", "3.13", "3.14"]
+        include:
+          # El portátil donde se instala.
+          - sistema: windows-latest
+            python: "3.13"
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6

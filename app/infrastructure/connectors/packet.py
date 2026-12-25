@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,6 +20,7 @@ from app.domain.models import Condition, ObservationInput, ObservationType, Sour
 from app.domain.money import BASE_CURRENCY, ExchangeRate, Money, convert
 from app.domain.sources import PACKET_STOCKX
 from app.infrastructure.connectors.base import (
+    KNOWN_SKU,
     Availability,
     CatalogVariant,
     ConnectorError,
@@ -48,6 +50,14 @@ MIN_INTERVAL = timedelta(hours=24)
 # Una consulta por SKU: 8 x 31 = 248 al mes como máximo.
 MAX_SKUS_PER_RUN = 8
 MAX_AGE = timedelta(days=7)
+# Plan gratuito, según su web el 25/12/2026. Packet no dice por API cuántos créditos quedan.
+FREE_CREDITS_PER_MONTH = 500
+_TENTHS_PER_QUERY = 6
+
+
+def estimated_credits(queries: int) -> int:
+    """Créditos que habrán gastado, redondeados hacia arriba."""
+    return -(-queries * _TENTHS_PER_QUERY // 10)
 
 
 def _utc_now() -> datetime:
@@ -118,6 +128,17 @@ class PacketConnector(MarketConnector):
 
     def availability(self) -> Availability:
         return Availability(True)
+
+    def check(self) -> None:
+        with (
+            httpx.Client(
+                timeout=TIMEOUT_SECONDS,
+                transport=self._transport,
+                headers={"Authorization": f"Bearer {self._api_key}"},
+            ) as client,
+            suppress(ValueError),
+        ):  # responde, aunque no tenga ese producto
+            self._find_product(client, KNOWN_SKU)
 
     def fetch(self, scope: FetchScope) -> FetchResult:
         result = FetchResult()
@@ -240,6 +261,7 @@ class PacketConnector(MarketConnector):
                 f"Packet rechaza la clave (HTTP {response.status_code}). Revisa PACKET_API_KEY "
                 "y si te quedan créditos"
             )
+        self.paid_queries += 1  # la ha atendido, encuentre algo o no
         if response.status_code in (400, 404, 422):
             raise ValueError(f"Packet no admite la consulta (HTTP {response.status_code})")
         if response.status_code != httpx.codes.OK:

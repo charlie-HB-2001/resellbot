@@ -1,0 +1,3 @@
+# Se copian tal cual: Windows necesita sus saltos de línea.
+*.cmd -text
+instalador/windows/LEEME.txt -text

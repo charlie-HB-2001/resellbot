@@ -46,7 +46,7 @@ def show_header(
     elif simulation:
         st.caption(
             "Lo que registres se guarda como simulado, aparte de lo real. Para registrar "
-            "operaciones reales, pon SIMULATION_MODE=false y reinicia."
+            "operaciones reales, cámbialo en «Ajustes»."
         )
     else:
         st.caption("Anotas a mano tus compras y ventas. ResellBot nunca compra ni vende.")

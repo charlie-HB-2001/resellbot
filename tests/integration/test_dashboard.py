@@ -50,6 +50,7 @@ from app.infrastructure.database.models import (
     InventoryLot,
     MarketObservation,
     Opportunity,
+    PriceWatch,
     Product,
     Purchase,
     Sale,
@@ -70,6 +71,7 @@ PAGES = (
     "Operaciones",
     "Lanzamientos",
     "Tarifas",
+    "Ajustes",
     "Backtesting",
     "Fuentes y sistema",
     "Cómo funciona",
@@ -770,7 +772,7 @@ def test_published_app_never_invites_real_data(
     for page in ("Resumen", "Operaciones", "Fuentes y sistema"):
         _go(panel, page)
         assert any("se pierde cuando se reinicia" in w.value for w in panel.main.warning)
-        assert not any("SIMULATION_MODE=false" in c.value for c in panel.caption)
+        assert not any("cámbialo en «Ajustes»" in c.value for c in panel.caption)
     assert any("no puede funcionar" in c.value for c in panel.caption)
 
 
@@ -827,10 +829,12 @@ def test_estimated_and_realized_profit_side_by_side(panel: AppTest) -> None:
     _click(panel, "Revisar compra")
     _click(panel, "Guardar compra")
     panel.text_input(key="sale_gross").input("130")
+    panel.checkbox(key="sale_settled").check()
+    next(b for b in panel.button if b.label == "Revisar venta").click().run()
+    assert "el estado debe ser «Completada»" in panel.error[0].value
     panel.selectbox(key="sale_status").select("Completada")
     _click(panel, "Revisar venta")
     _click(panel, "Guardar venta")
-    _click(panel, "Guardar cambio")  # marcarla como cobrada
     metrics = {m.label: m.value for m in panel.metric}
     assert metrics["Beneficio realizado"] == "10,00 €"
     assert metrics["Ventas por debajo de lo estimado"] == "1 de 1"
@@ -1256,6 +1260,20 @@ def test_lot_detail_shows_the_lowest_price_worth_accepting(
     assert table["Para un ROI del 50 %"][0] == "40,23 €"
 
 
+def test_watch_the_sale_price_from_the_stock(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    variant = session.get(InventoryLot, stock["viejo"]).variant_id
+    _open_lot(panel, stock)
+    panel.text_input(key=f"lot_watch_above_{variant}").input("150,50")
+    _click(panel, "Guardar aviso")
+    watch = session.scalar(select(PriceWatch))
+    assert (watch.variant_id, watch.direction, watch.target_minor) == (variant, "above", 150_50)
+    panel.text_input(key=f"lot_watch_above_{variant}").input("")
+    _click(panel, "Guardar aviso")
+    assert session.scalar(select(func.count(PriceWatch.id))) == 0
+
+
 def test_open_lot_survives_filters_order_and_a_page_change(
     panel: AppTest, stock: dict[str, int]
 ) -> None:
@@ -1341,6 +1359,11 @@ def test_empty_inventory_leads_to_what_is_missing(panel: AppTest, session: Sessi
     _go(panel, "Inventario")
     _click(panel, "Registrar compra")
     assert [e.label for e in panel.expander if e.proto.expanded] == ["Registrar una compra"]
+    _go(panel, "Inventario")
+    _click(panel, "Apuntar lo que ya tengo")
+    assert "Apuntar varias compras de una lista" in [
+        e.label for e in panel.expander if e.proto.expanded
+    ]
 
 
 def test_closing_an_operation_needs_confirmation(

@@ -26,6 +26,7 @@ if not getattr(app, "is_current", bool)():
 
 from app.config import get_settings
 from app.dashboard.access import is_allowed, on_community_cloud
+from app.dashboard.backups import finish_pending_backup
 from app.dashboard.common import SCROLL_TO, Page, scroll_to_target
 from app.dashboard.components import restore_remembered
 from app.dashboard.first_steps import show_step_reminder
@@ -33,6 +34,7 @@ from app.dashboard.guide_content import GUIDE
 from app.dashboard.header import show_data_status, show_header
 from app.dashboard.mode import Mode, current_mode, show_switch
 from app.dashboard.style import LOGO, apply_style
+from app.dashboard.updates import show_update_notice
 from app.dashboard.views import (
     backtest,
     calculator,
@@ -44,6 +46,7 @@ from app.dashboard.views import (
     opportunities,
     overview,
     product,
+    settings_page,
     system,
 )
 from app.infrastructure.database.backup import BackupError
@@ -59,6 +62,7 @@ from app.infrastructure.logging import configure_logging
 
 HOME = "Resumen"
 PRODUCT = "Producto"
+SETTINGS = "Ajustes"
 STEP_PAGES = {PRODUCT, "Oportunidades", "Inventario", "Operaciones"}
 
 
@@ -138,6 +142,13 @@ SECTIONS = {
     "Configuración": (
         View(
             "Tarifas", "tarifas", "percent", "Comisiones de cada marketplace y región.", fees.render
+        ),
+        View(
+            SETTINGS,
+            "ajustes",
+            "tune",
+            "Conexiones, avisos y presupuesto, sin tocar archivos.",
+            settings_page.render,
         ),
         View(
             "Fuentes y sistema",
@@ -245,6 +256,9 @@ def main() -> None:
     if settings.simulation_mode:
         st.sidebar.warning("**SIMULACIÓN**")
     show_switch(sessions, section, view.title, pages)
+    if chosen is not pages[SETTINGS]:
+        show_update_notice(settings, pages[SETTINGS])
+    finish_pending_backup(settings)
     status = show_header(
         view.title,
         view.purpose,

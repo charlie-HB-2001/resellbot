@@ -31,7 +31,8 @@ pip install -e ".[dev]"
 cp .env.example .env               # Windows: copy .env.example .env
 ```
 
-Edita `.env` si lo necesitas. Nunca subas `.env` al repositorio.
+Las claves, los avisos y el presupuesto se cambian en «Ajustes», que edita `.env` por ti. El resto, a mano.
+Nunca subas `.env` al repositorio.
 
 Crea la base de datos (o actualízala tras descargar cambios):
 
@@ -72,7 +73,7 @@ Para probarlo sin datos propios, abre «Producto», ve a «Añadir datos» si ya
 alguno y pulsa «Cargar datos de esta fuente»: añade productos **ficticios** marcados como DEMO.
 
 Páginas: Inicio (Resumen), Mercado (Calculadora, Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
-Operaciones), Análisis (Backtesting), Configuración (Tarifas, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
+Operaciones), Análisis (Backtesting), Configuración (Tarifas, Ajustes, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
 La estética está en `.streamlit/config.toml` (colores y tipografía) y `app/dashboard/panel.css` (el resto).
@@ -85,7 +86,7 @@ deja lo esencial en las demás. Lo que sigue describe el modo Pro. «Cómo funci
 empieza, y «Ayuda» explica la página abierta. Los textos están en `app/dashboard/guide_content.py`: al
 cambiar una página, revisa también el suyo.
 
-«Resumen» avisa en «Pendiente de ti» de pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
+«Resumen» avisa en «Pendiente de ti» de plazos de devolución que acaban en una semana, pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
 más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 
@@ -257,6 +258,7 @@ nunca generan alertas.
   de cada lote calcula el precio mínimo de venta en cada marketplace con tarifa guardada, para no
   perder dinero y para el ROI que elijas.
 - En «Operaciones», cada compra, venta o corrección se revisa en un resumen antes de guardarla.
+  «Apuntar varias compras de una lista» registra de golpe lo que ya se tiene, con lo que costó.
   Cancelar, devolver y reembolsar piden además una confirmación, porque no se pueden deshacer.
 - Un anuncio no descuenta existencias; una venta sí. Cancelar una venta pendiente
   las devuelve.
@@ -346,8 +348,8 @@ Formato, validaciones e informe de errores en
 ### Copias de seguridad
 
 Con el programador en marcha se guarda una copia al día en `data/backups/diarias` y se conservan las
-14 últimas. En «Fuentes y sistema > Copias» puedes descargar la más reciente para guardarla fuera de
-tu equipo. También puedes hacerla a mano:
+14 últimas. En «Ajustes > Copias de seguridad» puedes descargar la más reciente, o elegir otra
+carpeta (OneDrive, un disco externo) donde dejar también cada copia (`BACKUP_FOLDER`). También puedes hacerla a mano:
 
 ```bash
 python scripts/backup_db.py backup                 # crea backups/resellbot-AAAAMMDDTHHMMSSZ.db
@@ -356,7 +358,7 @@ python scripts/backup_db.py backup                 # crea backups/resellbot-AAAA
 La copia se hace con la API de backup de SQLite y se verifica con
 `PRAGMA integrity_check`. `backups/` no se sube al repositorio.
 
-Para **restaurar**:
+Para **restaurar**, lo más fácil es «Ajustes > Copias de seguridad», sin parar nada. A mano:
 
 1. Detén la API y cualquier otro proceso que use la base de datos.
 2. Prueba primero la copia en una base temporal:

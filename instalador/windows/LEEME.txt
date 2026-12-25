@@ -1,0 +1,22 @@
+﻿ResellBot para Windows 10 u 11 de 64 bits
+
+1. Extrae el zip entero: clic derecho > Extraer todo. No lo abras desde dentro del zip.
+2. Pide un token nuevo a @BotFather con /revoke si alguna vez pegaste el tuyo en un chat.
+3. Cierra el worker en cualquier otro ordenador que use el mismo bot.
+4. En la carpeta extraída, haz doble clic en Instalar-ResellBot.cmd.
+   Si Windows avisa: "Más información" > "Ejecutar de todas formas".
+5. Acepta el permiso de administrador y sigue las preguntas hasta ver LISTO.
+
+Hace falta internet para conectar con Telegram.
+
+Panel:       acceso directo "ResellBot - Panel" del escritorio.
+Datos:       C:\ResellBot\resellbot\data
+Registros:   C:\ResellBot\registros
+Actualizar:  en el panel, Ajustes > Versión > Actualizar. O ejecuta otra vez
+             Instalar-ResellBot.cmd. Conserva tus datos y tu configuración.
+Parar:       Programador de tareas > ResellBot Worker > Deshabilitar, y después Finalizar.
+
+Qué hay en la carpeta "archivos":
+  python.nupkg  Python 3.13.17, paquete oficial de la Python Software Foundation
+  codigo.zip    ResellBot, copia del repositorio de GitHub
+  paquetes      dependencias de ResellBot para Windows, descargadas de PyPI
