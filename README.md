@@ -80,7 +80,7 @@ más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo ve
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
-de alta el producto ni guardar nada.
+de alta el producto ni guardar nada. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).
 
 «Oportunidades» filtra y ordena los cálculos guardados. Al marcar una fila se abre su detalle: costes,
 escenarios, precio máximo de compra, puntuación, riesgos y los precios que se usaron. Las decisiones hipotéticas no registran
@@ -172,8 +172,11 @@ el motivo de cada rechazo, y no se guarda nada hasta pulsar «Importar filas vá
 condición. «Todo» junta los tres tipos, cada uno en su columna; si eliges ventas completadas (mediana de
 60 días), precio pedido (el más barato) o pujas (la más alta), dice además qué plataforma gana. Puede restar la comisión de cada una con las [tarifas](#tarifas) guardadas.
 Compara lo que ya está en la base: lo que traen las fuentes conectadas y lo que anotes con el nombre de
-la plataforma en «Fuente» ([de dónde salen](docs/FUENTES.md#comparar-plataformas)). No convierte tallas:
-«EU 42» y «US 8.5 M» son filas distintas.
+la plataforma en «Fuente» ([de dónde salen](docs/FUENTES.md#comparar-plataformas)). «Referencia» usa
+StockX y GOAT; las demás plataformas son un respaldo que solo cuenta si esas dos no tienen el dato.
+
+Las tallas equivalentes van en la misma fila: «EU 42» y «US 8.5 M» en unas Nike. Se convierten con la
+guía de cada marca (Nike, Jordan, adidas, Yeezy y New Balance); en las demás, cada sistema va aparte.
 
 ## Lanzamientos
 

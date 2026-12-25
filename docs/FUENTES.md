@@ -40,9 +40,14 @@ Comprobado el 24/12/2026 en la documentación pública de cada una.
 | Flight Club | A mano o CSV       | A mano o CSV          | Sin conector |
 | Otras       | A mano o CSV       | A mano o CSV          | Escribe su nombre en «Fuente» |
 
+**Prioridad.** La columna «Referencia» sale de StockX y GOAT. Las demás plataformas solo se usan si esas
+dos no tienen el dato. Entre varias, las ventas dan la mediana; el precio pedido, el más barato; las
+pujas, la más alta. El motor de oportunidades no aplica esta prioridad: usa todas las ventas guardadas.
+
 La idea viene de [Sneaks-API](https://github.com/druv5319/Sneaks-API), pero no se usa su código: consulta
 webs y servicios internos sin permiso, se hace pasar por un navegador y reutiliza cookies de protección
-contra bots. Eso va contra las [reglas del proyecto](01_VISION_Y_REGLAS.md).
+contra bots. Además no se actualiza desde diciembre de 2021 y sus usuarios avisan de que ya no funciona:
+GOAT responde 403. Hacerlo funcionar sería saltarse esas protecciones, y eso va contra las [reglas del proyecto](01_VISION_Y_REGLAS.md).
 
 ## Añadir una fuente externa
 

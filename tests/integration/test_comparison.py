@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from app.application import fees, market_data, products
-from app.application.comparison import PriceKind, compare_platforms, mixes_size_systems
+from app.application.comparison import PriceKind, compare_platforms, unconverted_sizes
 from app.domain.analysis_config import AnalysisConfig
 from app.domain.models import Condition, ObservationType, SourceType
 from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
@@ -147,13 +147,64 @@ def test_demo_prices_never_win_against_real_ones(session: Session, shoe: Product
     assert size.best() == ("StockX",)
 
 
-def test_size_systems_are_not_converted(session: Session, shoe: Product) -> None:
-    us = shoe.variants[0]
-    eu = products.create_variant(session, shoe.id, size="EU 42 2/3", sku="DD1391-100")
+def test_the_same_size_in_eu_and_us_shares_a_row(session: Session, shoe: Product) -> None:
+    us = next(v for v in shoe.variants if v.size == "US 10 M")
+    eu = products.create_variant(session, shoe.id, size="EU 44", sku="DD1391-100")
     session.refresh(shoe)
     _add(session, us, "GOAT", 10_000)
-    assert not mixes_size_systems([us])
+    _add(session, eu, "GOAT", 10_000)  # la misma venta, guardada para las dos variantes
     _add(session, eu, "StockX", 11_000)
+
     found = _compare(session, shoe)
-    assert mixes_size_systems([s.variant for s in found.sizes])
-    assert len(found.sizes) == 2
+
+    assert len(found.sizes) == 1
+    size = found.sizes[0]
+    assert (size.variant, size.same_size) == (us, (eu,))
+    assert _prices(size) == {"GOAT": 10_000, "StockX": 11_000}
+    assert size.prices["GOAT"].samples == 1
+    assert not unconverted_sizes(shoe, [size.variant, eu])
+
+
+def test_doubtful_sizes_stay_apart(session: Session, shoe: Product) -> None:
+    us = next(v for v in shoe.variants if v.size == "US 10 M")
+    odd = products.create_variant(session, shoe.id, size="EU 44 2/3", sku="DD1391-100")
+    other = products.create_variant(session, shoe.id, size="EU 44", sku="OTRO-SKU")
+    session.refresh(shoe)
+    for variant in (us, odd, other):
+        _add(session, variant, "GOAT", 10_000)
+    found = _compare(session, shoe)
+    assert len(found.sizes) == 3
+    assert unconverted_sizes(shoe, [s.variant for s in found.sizes])
+
+
+def test_stockx_and_goat_go_first_and_the_rest_are_a_backup(
+    session: Session, shoe: Product
+) -> None:
+    ten, nine = shoe.variants
+    for price in (10_000, 12_000):
+        _add(session, ten, "StockX", price)
+    _add(session, ten, "GOAT", 14_000)
+    _add(session, ten, "Flight Club", 30_000)
+    _add(session, nine, "Flight Club", 20_000)
+    by_size = {s.variant: s.reference for s in _compare(session, shoe).sizes}
+    assert by_size[ten].price_minor == 12_000  # mediana de las tres ventas de las dos
+    assert (by_size[ten].platforms, by_size[ten].is_preferred) == (("GOAT", "StockX"), True)
+    assert by_size[nine].price_minor == 20_000
+    assert (by_size[nine].platforms, by_size[nine].is_preferred) == (("Flight Club",), False)
+
+    _add(session, ten, "StockX", 16_000, ASK)
+    _add(session, ten, "GOAT", 15_000, ASK)
+    _add(session, ten, "Flight Club", 9_000, ASK)
+    ask = _compare(session, shoe, PriceKind.ASKS).sizes[0].reference
+    assert (ask.price_minor, ask.platforms) == (15_000, ("GOAT",))
+
+
+def test_demo_is_the_last_reference(session: Session, shoe: Product) -> None:
+    ten, nine = shoe.variants
+    demo = _add(session, ten, "Inventada", 90_000)
+    _add(session, nine, "Inventada", 80_000)
+    _add(session, ten, "Flight Club", 10_000)
+    session.get(Source, demo.source_id).source_type = SourceType.DEMO.value
+    session.flush()
+    by_size = {s.variant: s.reference.platforms for s in _compare(session, shoe).sizes}
+    assert by_size == {ten: ("Flight Club",), nine: ("Inventada",)}

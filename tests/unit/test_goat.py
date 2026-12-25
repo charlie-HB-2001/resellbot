@@ -224,6 +224,18 @@ def test_doubtful_sizes_are_rejected(size: str, changes: dict, reason: str) -> N
         us_size(size, _item(**changes))
 
 
+def test_eu_sizes_use_the_chart_of_the_brand(make, server) -> None:
+    assert us_size("EU 40.5", _item(), "Nike") == "7.5"
+    women = _item(gender="women")
+    assert us_size("EU 38.5", women, "Nike") == "7.5"  # la misma EU que US 6 de hombre
+    with pytest.raises(ValueError, match="usa tallas US"):
+        us_size("EU 40.5", _item(gender="youth"), "Nike")
+    eu = CatalogVariant(9, "Jordan", "Jordan 5 Grape", "HQ7978-100", "EU 40.5")
+    result = make().fetch(FetchScope(variants=(eu,)))
+    assert server.requests[-1].url.params["size"] == "7.5"
+    assert {o.size for _, o in result.rows} == {"EU 40.5"}
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_rejected_token_is_a_permission_error(make, server, status: int) -> None:
     server.failures[CATALOG] = httpx.Response(status)

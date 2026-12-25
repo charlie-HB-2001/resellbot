@@ -13,8 +13,10 @@ from app.application.comparison import (
     PlatformPrice,
     PriceKind,
     ProductComparison,
+    ReferencePrice,
+    SizeComparison,
     compare_platforms,
-    mixes_size_systems,
+    unconverted_sizes,
     variant_order,
 )
 from app.application.errors import RuleViolation
@@ -59,6 +61,16 @@ KINDS = {
 
 # StockX solo da precios pedidos y pujas, y GOAT solo ventas: por separado no coincidirían nunca.
 EVERYTHING = "all"
+
+
+def _size_text(size: SizeComparison, variant_text: Callable[[Variant], str]) -> str:
+    return " = ".join([variant_text(size.variant), *(v.size for v in size.same_size)])
+
+
+def _reference_text(kind: PriceKind, reference: ReferencePrice, *, name_kind: bool) -> str:
+    source = " y ".join(reference.platforms)
+    detail = f"{KINDS[kind].short} {source}" if name_kind else source
+    return f"{money(reference.price_minor, BASE_CURRENCY)} · {detail}"
 
 
 def render(page: Page, product: Product, variant_text: Callable[[Variant], str]) -> None:
@@ -110,7 +122,11 @@ def render(page: Page, product: Product, variant_text: Callable[[Variant], str])
             f"{KINDS[kind].title}: {KINDS[kind].explanation.format(days=result.window_days)}"
         )
     if found:
-        _notes(page, list(found.values()), net)
+        st.caption(
+            "Referencia: manda lo que digan StockX y GOAT. Las demás plataformas solo se usan de "
+            "respaldo, cuando esas dos no tienen el dato. No resta comisiones."
+        )
+        _notes(page, product, list(found.values()), net)
         _origin(page, product, found, variant_text)
     _left_out(list(results.values()))
 
@@ -169,19 +185,27 @@ def _everything(
         for size in result.sizes
         for name, price in size.prices.items()
     }
-    variants = {size.variant.id: size.variant for r in found.values() for size in r.sizes}
+    sizes = {size.variant.id: size for r in found.values() for size in r.sizes}
+    # Primero StockX y GOAT, y entre lo suyo una venta vale más que un precio pedido o una puja.
+    references: dict[int, tuple[PriceKind, ReferencePrice]] = {}
+    for preferred in (True, False):
+        for kind, result in found.items():
+            for size in result.sizes:
+                if size.reference.is_preferred is preferred:
+                    references.setdefault(size.variant.id, (kind, size.reference))
     st.dataframe(
         [
             {
-                "Talla": variant_text(variant),
+                "Talla": _size_text(size, variant_text),
+                "Referencia": _reference_text(*references[size.variant.id], name_kind=True),
                 **{
                     f"{name} · {KINDS[kind].short}": _cell(
-                        prices.get((variant.id, name, kind)), False
+                        prices.get((size.variant.id, name, kind)), False
                     )
                     for name, kind in columns
                 },
             }
-            for variant in sorted(variants.values(), key=variant_order)
+            for size in sorted(sizes.values(), key=lambda s: variant_order(s.variant))
         ],
         hide_index=True,
     )
@@ -199,29 +223,29 @@ def _table(
         gap = size.gap_minor(net=net)
         rows.append(
             {
-                "Talla": variant_text(size.variant),
+                "Talla": _size_text(size, variant_text),
                 **{name: _cell(size.prices.get(name), net) for name in found.platforms},
                 "Te queda más en" if net else KINDS[kind].best: (
                     "Igual en todas" if gap == 0 else " y ".join(best) or "—"
                 ),
                 "Diferencia": "—" if gap is None else money(gap, BASE_CURRENCY),
+                "Referencia": _reference_text(kind, size.reference, name_kind=False),
             }
         )
     st.dataframe(rows, hide_index=True)
 
 
-def _notes(page: Page, found: Sequence[ProductComparison], net: bool) -> None:
+def _notes(page: Page, product: Product, found: Sequence[ProductComparison], net: bool) -> None:
     sizes = [size for result in found for size in result.sizes]
     if any(p.is_demo for s in sizes for p in s.prices.values()):
         st.warning("Incluye DATOS FICTICIOS de demostración. No compiten con los reales.")
     platforms = {name for result in found for name in result.platforms}
     if len(platforms) == 1:
         st.info(f"Solo hay precios de {platforms.pop()}. Hace falta otra plataforma para comparar.")
-    if mixes_size_systems([size.variant for size in sizes]):
+    if unconverted_sizes(product, [size.variant for size in sizes]):
         st.info(
-            "Hay tallas en sistemas distintos (p. ej. EU y US) y no se convierten. Para comparar "
-            "una misma talla, guárdala siempre igual; GOAT y StockX aceptan la US de la etiqueta, "
-            "como «US 8.5 M»."
+            "Alguna talla no se ha podido convertir y va en su propia fila. Se convierten las de "
+            "Nike, Jordan, adidas, Yeezy y New Balance; las US necesitan M o W, como «US 8.5 M»."
         )
     missing = [name for result in found for name in result.without_fee]
     if net and missing:
@@ -236,7 +260,7 @@ def _origin(
     variant_text: Callable[[Variant], str],
 ) -> None:
     rows = [
-        (size.variant, name, kind, price)
+        (size, name, kind, price)
         for kind, result in found.items()
         for size in result.sizes
         for name, price in size.prices.items()
@@ -245,7 +269,7 @@ def _origin(
         st.dataframe(
             [
                 {
-                    "Talla": variant_text(variant),
+                    "Talla": _size_text(size, variant_text),
                     "Plataforma": name,
                     "Tipo": KINDS[kind].title,
                     "Precio": money(price.price_minor, BASE_CURRENCY),
@@ -255,7 +279,7 @@ def _origin(
                     "Precios usados": price.samples,
                     "Más reciente": local_time(price.latest_at, page.settings.timezone),
                 }
-                for variant, name, kind, price in rows
+                for size, name, kind, price in rows
             ],
             hide_index=True,
         )
@@ -266,8 +290,8 @@ def _origin(
                 {
                     "marca": product.brand,
                     "producto": product.name,
-                    "talla": variant.size,
-                    "sku": variant.sku or "",
+                    "talla": " = ".join(v.size for v in (size.variant, *size.same_size)),
+                    "sku": size.variant.sku or "",
                     "plataforma": name,
                     "tipo": KINDS[kind].title,
                     "precio": decimal_amount(price.price_minor, BASE_CURRENCY),
@@ -277,7 +301,7 @@ def _origin(
                     "precios_usados": price.samples,
                     "ficticio": "Sí" if price.is_demo else "No",
                 }
-                for variant, name, kind, price in rows
+                for size, name, kind, price in rows
             ],
         )
 
