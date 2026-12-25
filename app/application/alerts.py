@@ -225,6 +225,8 @@ def alert_opportunity(
         )
         .order_by(Opportunity.alerted_at.desc())
         .limit(1)
+        # Otro proceso pudo avisar de esta misma mientras tanto: se relee lo ya cargado.
+        .execution_options(populate_existing=True)
     )
     if last is not None:
         if last.alerted_at > now - ALERT_COOLDOWN:

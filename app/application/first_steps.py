@@ -8,7 +8,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.domain.models import ObservationType
+from app.domain.models import ObservationType, PurchaseStatus, SaleStatus
 from app.infrastructure.database.models import (
     InventoryLot,
     MarketObservation,
@@ -26,7 +26,9 @@ class FirstStep(StrEnum):
     PRICES = "prices"
     OPPORTUNITY = "opportunity"
     PURCHASE = "purchase"
+    RECEIVE = "receive"
     SALE = "sale"
+    COLLECT = "collect"
 
 
 def next_step(session: Session, settings: Settings) -> FirstStep | None:
@@ -44,18 +46,25 @@ def next_step(session: Session, settings: Settings) -> FirstStep | None:
         .group_by(MarketObservation.variant_id)
         .having(func.count() >= settings.analysis.min_comparable_sales)
     )
-    collected = (
+    sales = (
         select(Sale.id)
         .join(Sale.inventory_lot)
         .join(InventoryLot.purchase)
-        .where(Sale.settled_at.is_not(None), Purchase.is_simulated == simulation)
+        .where(Purchase.is_simulated == simulation)
     )
+    closed = (SaleStatus.CANCELLED.value, SaleStatus.REFUNDED.value)
     done = {
         FirstStep.PRODUCT: select(Variant.id),
         FirstStep.PRICES: enough_sales,
         FirstStep.OPPORTUNITY: select(Opportunity.id),
-        FirstStep.PURCHASE: select(Purchase.id).where(Purchase.is_simulated == simulation),
-        FirstStep.SALE: collected,
+        FirstStep.PURCHASE: select(Purchase.id).where(
+            Purchase.is_simulated == simulation, Purchase.status != PurchaseStatus.CANCELLED.value
+        ),
+        FirstStep.RECEIVE: select(InventoryLot.id)
+        .join(InventoryLot.purchase)
+        .where(Purchase.is_simulated == simulation),
+        FirstStep.SALE: sales.where(Sale.status.not_in(closed)),
+        FirstStep.COLLECT: sales.where(Sale.settled_at.is_not(None)),
     }
     steps = list(FirstStep)
     for position in reversed(range(len(steps))):

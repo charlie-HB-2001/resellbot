@@ -11,7 +11,7 @@ import streamlit as st
 
 from app.application import decisions, opportunities
 from app.application.alerts import is_web_url
-from app.dashboard.common import Page, recommendation_text, submit
+from app.dashboard.common import Page, draft_key, open_form, recommendation_text, submit
 from app.dashboard.components import (
     DOT_COLUMNS,
     data_badge,
@@ -19,8 +19,9 @@ from app.dashboard.components import (
     sales_dots,
     show_chart,
 )
-from app.dashboard.formatting import decimal_amount, label, local_time, money
+from app.dashboard.formatting import decimal_amount, editable_amount, label, local_time, money
 from app.dashboard.guide_content import RESULT_MEANINGS
+from app.dashboard.views import operations
 from app.domain.models import HypotheticalDecision, OpportunityStatus, Recommendation
 from app.domain.pricing import PriceBasis
 from app.domain.profitability import Scenario
@@ -448,6 +449,27 @@ def _risks(analysis: dict[str, Any] | None) -> None:
             st.markdown("\n".join(f"- {risk['message']}" for risk in risks))
 
 
+def _bought(page: Page, opportunity: Opportunity) -> None:
+    """Abre el registro de la compra con lo que ya se escribió al calcular."""
+    if not st.button("La he comprado: apuntarla", icon=":material/receipt_long:", key="bought"):
+        return
+    acquisition = json.loads(opportunity.calculation_inputs or "{}").get("acquisition", {})
+    fields = {
+        "purchase_price": "unit_price_minor",
+        "purchase_inbound": "inbound_shipping_minor",
+        "purchase_taxes": "taxes_minor",
+        "purchase_other": "other_costs_minor",
+    }
+    for key, name in fields.items():
+        if (minor := acquisition.get(name)) is not None:
+            st.session_state[key] = editable_amount(minor, opportunity.currency)
+    st.session_state["purchase_quantity"] = acquisition.get("quantity", 1)
+    st.session_state["purchase_variant"] = opportunity.variant_id
+    st.session_state.pop(draft_key("purchase"), None)
+    st.session_state[operations.TABS] = operations.PURCHASES
+    open_form(page, "Operaciones", "purchase_expander")
+
+
 def _actions(page: Page, opportunity: Opportunity) -> None:
     if page.settings.simulation_mode and not page.simple:
         _hypothetical_decision(page, opportunity)
@@ -455,6 +477,7 @@ def _actions(page: Page, opportunity: Opportunity) -> None:
     if not actions:
         st.caption("Esta oportunidad ya está cerrada y no cambia de estado.")
         return
+    _bought(page, opportunity)
     st.markdown("**Seguimiento**")
     row = st.container(horizontal=True)
     for text, status in actions:

@@ -173,6 +173,7 @@ def purchase_form(page: Page) -> None:
                     PurchaseStatus.SHIPPED,
                     PurchaseStatus.RECEIVED,
                 ],
+                index=1 if page.simple else 0,  # quien la apunta ya ha comprado
                 format_func=status_text,
                 key="purchase_status",
                 help="«Planeada» no compromete dinero. «Recibida» crea las existencias.",
@@ -322,9 +323,12 @@ def purchase_status_form(page: Page, purchases: list[Purchase]) -> None:
         )
         purchase = movable[purchase_id]
         allowed = inventory.PURCHASE_TRANSITIONS[PurchaseStatus(purchase.status)]
+        options = [s for s in PurchaseStatus if s in allowed]
+        received = PurchaseStatus.RECEIVED
         status = st.selectbox(
             "Nuevo estado",
-            [s for s in PurchaseStatus if s in allowed],
+            options,
+            index=options.index(received) if page.simple and received in options else 0,
             format_func=status_text,
             key=f"move_purchase_status_{purchase_id}",
         )

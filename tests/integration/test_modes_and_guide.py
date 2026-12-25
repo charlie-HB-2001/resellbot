@@ -202,7 +202,7 @@ def test_next_step_follows_the_whole_journey(
     _add_sales(session, variant, (18000, 18500))
     assert next_step(session, settings) is FirstStep.PRICES
     panel.run()
-    assert "Tu siguiente paso · 2 de 5" in _texts(panel)
+    assert "Tu siguiente paso · 2 de 7" in _texts(panel)
     _click(panel, "Anotar precios")
     assert [t.value for t in panel.title] == ["Producto"]
     assert [e.label for e in panel.expander if e.proto.expanded] == ["Pegar varios precios"]
@@ -212,28 +212,89 @@ def test_next_step_follows_the_whole_journey(
         variant_id=variant.id,
         quantity=1,
         unit_purchase_price_minor=10000,
-        status=PurchaseStatus.RECEIVED,
+        status=PurchaseStatus.ORDERED,
         simulation=True,
     )
     session.commit()
+    assert next_step(session, settings) is FirstStep.RECEIVE
+    _go(panel, "Inventario")
+    _click(panel, "Marcar como recibida")
+    assert panel.selectbox(key=f"move_purchase_status_{purchase.id}").value == "received"
+    _click(panel, "Cambiar estado")
+    session.expire_all()
     assert next_step(session, settings) is FirstStep.SALE
     real = settings.model_copy(update={"simulation_mode": False})
     assert next_step(session, real) is FirstStep.PRICES
     now = datetime.now(UTC)
-    inventory.create_sale(
+    sale = inventory.create_sale(
         session,
         inventory_lot_id=purchase.lots[0].id,
         quantity=1,
         gross_sale_minor=15000,
         status=SaleStatus.COMPLETED,
         sold_at=now,
-        settled_at=now,
         simulation=True,
     )
+    session.commit()
+    assert next_step(session, settings) is FirstStep.COLLECT
+    sale.settled_at = now
     session.commit()
     assert next_step(session, settings) is None
     _go(panel, "Resumen")
     assert "Tu siguiente paso ·" not in _texts(panel)
+
+
+def test_cancelled_purchase_does_not_count_as_a_step(session: Session, variant: Variant) -> None:
+    inventory.create_purchase(
+        session,
+        variant_id=variant.id,
+        quantity=1,
+        unit_purchase_price_minor=10000,
+        status=PurchaseStatus.PLANNED,
+        simulation=True,
+    ).status = PurchaseStatus.CANCELLED.value
+    session.commit()
+    assert next_step(session, get_settings()) is FirstStep.PRICES
+
+
+def test_the_step_is_repeated_on_the_other_pages_in_simple_mode(
+    panel: AppTest, variant: Variant
+) -> None:
+    panel.run()
+    for page in ("Producto", "Oportunidades", "Inventario", "Operaciones"):
+        _go(panel, page)
+        assert "**Paso 2 de 7.** Anota a cuánto se ha vendido" in _texts(panel)
+    _click(panel, "Anotar precios")
+    assert [t.value for t in panel.title] == ["Producto"]
+    _switch(panel, "pro")
+    assert "Paso 2 de 7" not in _texts(panel)
+
+
+def test_from_the_opportunity_to_the_purchase_without_typing_again(
+    session: Session, variant: Variant, panel: AppTest
+) -> None:
+    other = Variant(product=Product(brand="Otra", name="Anterior"), size="EU 40")
+    session.add(other)
+    _add_sales(session, variant, (18000, 18500, 19000))
+    found = opportunities.calculate_opportunity(
+        session,
+        variant_id=variant.id,
+        acquisition=AcquisitionCosts(unit_price_minor=10050, inbound_shipping_minor=500),
+        selling=SellingCosts(fee_basis_points=1000, outbound_shipping_minor=700),
+    )
+    session.commit()
+    panel.run()
+    panel.session_state["open_opportunity"] = found.id
+    _go(panel, "Oportunidades")
+    _click(panel, "La he comprado: apuntarla")
+    assert [t.value for t in panel.title] == ["Operaciones"]
+    assert panel.selectbox(key="purchase_variant").value == variant.id
+    assert panel.text_input(key="purchase_price").value == "100,50"
+    assert panel.text_input(key="purchase_inbound").value == "5,00"
+    assert panel.selectbox(key="purchase_status").value == "ordered"
+    _click(panel, "Revisar compra")
+    _click(panel, "Guardar compra")
+    assert "Paso 5 de 7" in _texts(panel)
 
 
 def test_first_step_without_products(session: Session) -> None:

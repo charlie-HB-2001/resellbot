@@ -26,6 +26,9 @@ from app.infrastructure.telegram.client import build_notifier
 
 logger = logging.getLogger(__name__)
 
+SCROLL_TO = "scroll_to"  # clave del bloque que debe quedar a la vista
+LAST_VARIANT = "last_variant"  # la última talla mirada o calculada
+
 
 @dataclass(frozen=True, slots=True)
 class Page:
@@ -75,9 +78,25 @@ def open_form(page: Page, title: str, form: str | None = None, hint: str | None 
     """Lleva a otra página con su formulario ``form`` ya desplegado."""
     if form is not None:
         st.session_state[form] = True
+        st.session_state[SCROLL_TO] = form
     if hint is not None:
         st.session_state["hint"] = hint
     st.switch_page(page.pages[title])
+
+
+def scroll_to_target() -> None:
+    """Lleva a lo recién abierto o calculado: en el móvil suele quedar fuera de lo que se ve."""
+    if target := st.session_state.pop(SCROLL_TO, None):
+        # La clave es un nombre fijo del código, nunca un texto del usuario. Se insiste un poco
+        # porque la página todavía se está dibujando.
+        st.html(
+            f"""<script>
+            for (const wait of [150, 500, 1000]) setTimeout(() => {{
+              document.querySelector(".st-key-{target}")?.scrollIntoView({{block: "start"}});
+            }}, wait);
+            </script>""",
+            unsafe_allow_javascript=True,
+        )
 
 
 def form_expander(title: str, key: str) -> DeltaGenerator:
@@ -108,6 +127,9 @@ def load_variants(session: Session) -> dict[int, Variant]:
 
 
 def variant_select(variants: dict[int, Variant], key: str, name: str = "Variante") -> int | None:
+    # Se propone la que se estaba mirando, para no buscarla otra vez en cada página.
+    if key not in st.session_state and st.session_state.get(LAST_VARIANT) in variants:
+        st.session_state[key] = st.session_state[LAST_VARIANT]
     return st.selectbox(
         name,
         list(variants),

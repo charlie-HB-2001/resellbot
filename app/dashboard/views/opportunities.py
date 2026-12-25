@@ -11,7 +11,14 @@ from app.application.market_data import data_status
 from app.application.opportunities import OpportunityFilter, OpportunityOrder
 from app.application.tasks import alert_policy
 from app.config import Settings
-from app.dashboard.common import Page, load_variants, recommendation_text, submit
+from app.dashboard.common import (
+    LAST_VARIANT,
+    SCROLL_TO,
+    Page,
+    load_variants,
+    recommendation_text,
+    submit,
+)
 from app.dashboard.components import (
     download_csv,
     empty_state,
@@ -104,7 +111,7 @@ def _list(page: Page, everything: list[Opportunity], now: datetime) -> None:
         "Descargar estas oportunidades (CSV)", "oportunidades", _export(found, now, page.settings)
     )
     if chosen is not None:
-        with st.container(border=True):
+        with st.container(border=True, key="opportunity_detail"):
             show_detail(page, chosen, now)
             st.button(
                 "Cerrar detalle",
@@ -147,7 +154,7 @@ def _simple_list(page: Page, everything: list[Opportunity], now: datetime) -> No
         },
     )
     if opened := next((o for o in found if o.id == chosen), None):
-        with st.container(border=True):
+        with st.container(border=True, key="opportunity_detail"):
             show_simple_detail(page, opened, now)
 
 
@@ -315,7 +322,7 @@ def _calculate(page: Page) -> None:
         else "Sin precio de compra no hay beneficio ni puntuación, pero el detalle dirá cuánto "
         "podrías pagar como máximo."
     )
-    with st.form("calculate"):
+    with st.container(key="calculate_section"), st.form("calculate"):
         variant_id, condition, region = target_fields(variants, "calc", simple=page.simple)
         costs = cost_fields(session, settings, "calc", simple=page.simple)
         submitted = st.form_submit_button("Calcular")
@@ -334,6 +341,8 @@ def _calculate(page: Page) -> None:
             )
             session.commit()
             open_row(TABLE, opportunity.id)
+            st.session_state[LAST_VARIANT] = variant_id
+            st.session_state[SCROLL_TO] = "opportunity_detail"
             outcome = alerts.alert_opportunity(
                 session,
                 opportunity,

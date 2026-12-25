@@ -6,6 +6,10 @@ La versión instalada se ve al final de «Fuentes y sistema».
 
 - Añadir un producto y su talla en un solo formulario. Basta con escribir `42`: se entiende como EU, y al
   lado puedes elegir US o UK.
+- En modo Sencillo, cada página te recuerda el paso que toca, con un botón que abre su formulario. Hay dos
+  pasos nuevos: marcar la compra como recibida y anotar el cobro.
+- «La he comprado: apuntarla»: desde una oportunidad, abre la compra con el precio y los gastos ya escritos.
+- La talla que estabas mirando sale elegida en los demás formularios.
 
 ## 0.11.0 (25/12/2026)
 
