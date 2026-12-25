@@ -375,6 +375,8 @@ class Purchase(Base):
     unit_purchase_price_minor: Mapped[int] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3), default="EUR")
     purchase_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Hasta cuándo admite la tienda una devolución. Opcional: solo sirve para avisar.
+    return_by_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     retailer: Mapped[str | None] = mapped_column(String(100))
     order_reference: Mapped[str | None] = mapped_column(String(100))
     inbound_shipping_minor: Mapped[int] = mapped_column(BigInteger, default=0)

@@ -26,7 +26,7 @@ from app.infrastructure.database.backup import (
 
 ROOT = Path(__file__).resolve().parents[3]
 # Columna añadida en la última migración: si existe, el esquema está al día.
-NEWEST_COLUMN = ("price_watches", "notified_minor")
+NEWEST_COLUMN = ("purchases", "return_by_at")
 _UPGRADING = Lock()
 
 

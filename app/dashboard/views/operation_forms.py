@@ -55,6 +55,7 @@ FIELD_LABELS = {
     "taxes_minor": "Impuestos",
     "other_costs_minor": "Otros costes",
     "purchase_at": "Fecha de compra",
+    "return_by_at": "Se puede devolver hasta",
     "retailer": "Tienda",
     "order_reference": "Referencia del pedido",
     "gross_sale_minor": "Importe de la venta",
@@ -101,6 +102,8 @@ def field_text(page: Page, name: str, value: object, currency: str) -> str:
         return money(value, currency)
     if name.endswith("_at"):
         moment = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+        if name == "return_by_at":
+            return day_text(moment, page.settings)
         return local_time(moment, page.settings.timezone)
     return status_text(str(value)) if name == "status" else str(value)
 
@@ -217,6 +220,14 @@ def purchase_form(page: Page) -> None:
                 key="purchase_reference",
                 help="Evita registrar dos veces el mismo pedido.",
             )
+            return_by = left.date_input(
+                "Se puede devolver hasta (opcional)",
+                None,
+                key="purchase_return_by",
+                format="DD/MM/YYYY",
+                help="El último día que admite la tienda. Te avisa una semana antes si sigue "
+                "sin vender.",
+            )
             submitted = st.form_submit_button("Revisar compra")
         if not submitted:
             return
@@ -230,6 +241,7 @@ def purchase_form(page: Page) -> None:
                 "other_costs_minor": amount(other, "Otros costes"),
                 "status": status,
                 "purchase_at": _moment(day, page.settings),
+                "return_by_at": _end_of_day(return_by, page.settings),
                 "retailer": retailer,
                 "order_reference": reference,
             }
@@ -280,6 +292,7 @@ def _purchase_review(page: Page, data: dict[str, Any]) -> None:
         "Estado": status_text(status),
         "Fecha": local_time(moment, settings.timezone) if moment else no_date,
         "Tienda": data["retailer"].strip() or "sin indicar",
+        "Se puede devolver hasta": day_text(data["return_by_at"], settings) or "sin indicar",
         "Referencia": data["order_reference"].strip() or "sin indicar",
         "Estimación con la que se comparará": f"oportunidad {linked}" if linked else "ninguna",
         "Modo": _mode(settings.simulation_mode),
@@ -631,7 +644,7 @@ def correction_form(page: Page, kind: RecordType, record: Purchase | Sale) -> No
     is_purchase = kind is RecordType.PURCHASE
     if is_purchase:
         amounts = inventory.PURCHASE_COSTS
-        words, dates = ("retailer", "order_reference"), ("purchase_at",)
+        words, dates = ("retailer", "order_reference"), ("purchase_at", "return_by_at")
     else:
         amounts = inventory.SALE_AMOUNTS
         words, dates = ("marketplace", "sale_reference"), ("sold_at", "settled_at")
@@ -698,7 +711,7 @@ def _with_dates(
 ) -> dict[str, Any]:
     """Añade las fechas tocadas y deja solo lo que cambia. Las no tocadas conservan su hora."""
     changes = changes | {
-        name: _moment(day, settings)
+        name: _end_of_day(day, settings) if name == "return_by_at" else _moment(day, settings)
         for name, day in days.items()
         if day != _day(getattr(record, name), settings)
     }
@@ -744,6 +757,17 @@ def _correction_review(
 
 def _day(value: datetime | None, settings: Settings) -> date | None:
     return value.astimezone(settings.timezone).date() if value else None
+
+
+def day_text(value: datetime | None, settings: Settings) -> str:
+    """Solo el día, para las fechas sin hora. Vacío si no hay."""
+    day = _day(value, settings)
+    return f"{day:%d/%m/%Y}" if day else ""
+
+
+def _end_of_day(day: date | None, settings: Settings) -> datetime | None:
+    """Un plazo cuenta entero su último día."""
+    return local_to_utc(day, time(23, 59), settings.timezone)
 
 
 def _moment(day: date | None, settings: Settings) -> datetime | None:

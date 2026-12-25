@@ -33,7 +33,7 @@ PAGES = {
         "productos y lo que has ganado.",
         (
             "En el modo Sencillo, haz lo que diga «Tu siguiente paso», si aparece.",
-            "Si sale «Pendiente de ti», hay un pedido, un cobro o un producto parado.",
+            "Si sale «Pendiente de ti», hay un pedido, un cobro, una devolución o stock parado.",
         ),
         "Solo cuenta como beneficio lo vendido **y cobrado**.",
         (

@@ -86,7 +86,7 @@ deja lo esencial en las demás. Lo que sigue describe el modo Pro. «Cómo funci
 empieza, y «Ayuda» explica la página abierta. Los textos están en `app/dashboard/guide_content.py`: al
 cambiar una página, revisa también el suyo.
 
-«Resumen» avisa en «Pendiente de ti» de pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
+«Resumen» avisa en «Pendiente de ti» de plazos de devolución que acaban en una semana, pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
 más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 

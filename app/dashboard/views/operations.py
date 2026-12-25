@@ -27,6 +27,7 @@ from app.dashboard.views.operation_forms import (
     can_move_purchase,
     can_move_sale,
     correction_form,
+    day_text,
     field_text,
     purchase_form,
     purchase_status_form,
@@ -204,6 +205,7 @@ def _export_purchases(page: Page, purchases: list[Purchase]) -> list[dict[str, o
             "estado": status_text(p.status),
             "fecha": iso_local(p.purchase_at, page.settings.timezone),
             "tienda": p.retailer or "",
+            "devolucion_hasta": day_text(p.return_by_at, page.settings),
             "modo": "SIMULADA" if p.is_simulated else "Real",
         }
         for p in purchases
@@ -248,6 +250,8 @@ def _purchase_detail(page: Page, purchase: Purchase) -> None:
         f"Referencia: {purchase.order_reference or 'sin indicar'} · "
         f"Fecha: {local_time(purchase.purchase_at, page.settings.timezone)}"
     )
+    if purchase.return_by_at:
+        st.text(f"Se puede devolver hasta: {day_text(purchase.return_by_at, page.settings)}")
     row = st.container(horizontal=True, gap="large")
     currency = purchase.currency
     row.metric("Unidades", purchase.quantity, width="content")

@@ -6,19 +6,20 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.application.capital import IN_TRANSIT
 from app.application.inventory import SOLD_STATUSES, list_lots, list_sales
 from app.application.price_watches import watch_states
 from app.application.products import variant_label
 from app.config import Settings
-from app.domain.models import RecordType, SaleStatus
+from app.domain.models import PurchaseStatus, RecordType, SaleStatus
 from app.domain.money import Money
 from app.infrastructure.database.models import OperationChange, Purchase, Variant
 
 UNPAID_AFTER = timedelta(days=14)
 OLD_STOCK_AFTER = timedelta(days=90)
+RETURN_WARNING = timedelta(days=7)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,33 @@ def stale_orders(
         updated = max(filter(None, (purchase.purchase_at, last_change.get(purchase.id))))
         if updated <= now - older_than:
             found.append((purchase, updated))
+    return found
+
+
+def returns_ending(
+    session: Session, *, simulation: bool, now: datetime
+) -> list[tuple[Purchase, int]]:
+    """Compras cuyo plazo de devolución acaba pronto, con las unidades que siguen sin vender."""
+    purchases = session.scalars(
+        select(Purchase)
+        .options(
+            joinedload(Purchase.variant).joinedload(Variant.product), selectinload(Purchase.lots)
+        )
+        .where(
+            Purchase.is_simulated == simulation,
+            Purchase.status.in_((*IN_TRANSIT, PurchaseStatus.RECEIVED.value)),
+            Purchase.return_by_at.between(now, now + RETURN_WARNING),
+        )
+        .order_by(Purchase.return_by_at, Purchase.id)
+    )
+    found = []
+    for purchase in purchases:
+        received = purchase.status == PurchaseStatus.RECEIVED
+        units = (
+            sum(lot.quantity_available for lot in purchase.lots) if received else purchase.quantity
+        )
+        if units:
+            found.append((purchase, units))
     return found
 
 
@@ -84,8 +112,22 @@ def attention_items(session: Session, settings: Settings, now: datetime) -> list
         for state in watch_states(session, now)
         if state.reached
     ]
-    return reached + [
-        AttentionItem(f"{text}: {count}", page)
-        for (count, text), page in zip(found, pages, strict=True)
-        if count
+    zone = settings.timezone
+    returns = [
+        AttentionItem(
+            f"Puedes devolverla hasta el {purchase.return_by_at.astimezone(zone):%d/%m}"
+            f"{f' en {purchase.retailer}' if purchase.retailer else ''}: "
+            f"{variant_label(purchase.variant)}, {units} sin vender",
+            "Operaciones",
+        )
+        for purchase, units in returns_ending(session, simulation=simulation, now=now)
     ]
+    return (
+        returns
+        + reached
+        + [
+            AttentionItem(f"{text}: {count}", page)
+            for (count, text), page in zip(found, pages, strict=True)
+            if count
+        ]
+    )

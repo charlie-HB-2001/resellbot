@@ -17,6 +17,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
   hoja de cálculo. Enseña qué se va a guardar antes de hacerlo y se salta lo que ya estaba.
 - «Apuntar varias compras de una lista», en Operaciones: pega lo que ya tienes en casa, con lo que pagaste
   por cada cosa, y pasa entero a tu inventario. Pegar la misma lista otra vez no duplica nada.
+- Al apuntar una compra puedes poner hasta cuándo la admite la tienda de vuelta. Una semana antes, si sigue sin
+  vender, sale en «Pendiente de ti» y en el resumen diario de Telegram.
 - «¿Qué talla compro?», en «Producto > Resumen»: escribe el precio de la tienda y te dice qué tallas dejan
   dinero, cuánto, y lo máximo que pagar por cada una.
 - «Avísame de esta talla», en «Producto > Resumen»: pon a qué precio quieres comprarla o venderla y te

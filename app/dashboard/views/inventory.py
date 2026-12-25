@@ -36,6 +36,7 @@ from app.dashboard.formatting import (
     money,
 )
 from app.dashboard.views import operations
+from app.dashboard.views.operation_forms import day_text
 from app.domain.models import Condition, SaleStatus, WatchDirection
 from app.domain.money import BASE_CURRENCY, MoneyError
 from app.domain.scoring import percent
@@ -367,6 +368,8 @@ def _detail(page: Page, chosen: Stock) -> None:
         "Fecha": local_time(purchase.purchase_at, page.settings.timezone),
         "Antigüedad": chosen.age_band,
     }
+    if purchase.return_by_at:
+        facts["Se puede devolver hasta"] = day_text(purchase.return_by_at, page.settings)
     if page.simple:
         del facts["Lote"], facts["Compra"]
     st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
