@@ -27,7 +27,8 @@ pedidos: solo consulta el catálogo.
    STOCKX_TERMS_ACCEPTED=true
    ```
 
-4. Ejecuta `python scripts/connect_stockx.py`, inicia sesión en el enlace y pega la dirección a la
+4. En «Ajustes > StockX» pulsa «Entrar en StockX» y sigue los tres pasos. O, a mano, ejecuta
+   `python scripts/connect_stockx.py`, inicia sesión en el enlace y pega la dirección a la
    que te lleva.
 5. Si has editado `.env` a mano, reinicia el panel. El programador lo nota solo.
 

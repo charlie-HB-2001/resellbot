@@ -190,7 +190,7 @@ def test_rejected_access_is_a_permission_error(make, server, status: int) -> Non
 
 def test_expired_authorization_asks_to_connect_again(make, server) -> None:
     server.failures["/oauth/token"] = httpx.Response(403, json={"error": "invalid_grant"})
-    with pytest.raises(PermissionDeniedError, match="connect_stockx"):
+    with pytest.raises(PermissionDeniedError, match="Ajustes"):
         make().fetch(FetchScope(variants=(PANDA,)))
 
 

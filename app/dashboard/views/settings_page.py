@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import time
+from secrets import token_urlsafe
 
 import streamlit as st
 from pydantic import SecretStr
 
 from app.application import flags
-from app.application.connectors import check_connector
+from app.application.connectors import check_connector, resume_if_suspended, suspended_source
 from app.application.notifications import NotificationError
 from app.application.settings_editor import save_settings
 from app.application.telegram_setup import find_private_chat
@@ -19,6 +20,12 @@ from app.dashboard.common import Page, submit
 from app.dashboard.formatting import amount, editable_amount
 from app.dashboard.telegram_test import send_test_button
 from app.domain.money import BASE_CURRENCY
+from app.infrastructure.connectors.stockx import (
+    SOURCE_NAME,
+    StockXAuth,
+    authorization_code,
+    build_auth,
+)
 from app.infrastructure.telegram.client import TelegramClient
 
 READY, INCOMPLETE, EMPTY = "Lista", "Falta un paso", "Sin configurar"
@@ -168,7 +175,8 @@ def _state(filled: bool, accepted: bool) -> str:
 def _service(page: Page, service: Service) -> None:
     filled = all(_stored(page, f.variable) for f in service.fields)
     accepted = getattr(page.settings, service.terms.lower())
-    state = _state(filled, accepted)
+    auth = build_auth(page.settings) if service.key == "stockx" else None
+    state = _state(filled, accepted and (auth is None or auth.connected))
     with st.expander(f"{service.name}: {state.lower()}", key=f"service_{service.key}"):
         st.badge(state, color=STATE_COLORS[state])
         st.write(service.gives)
@@ -182,7 +190,11 @@ def _service(page: Page, service: Service) -> None:
             changes[service.terms] = "true" if agreed else "false"
             _save(page, changes, f"{service.name}: guardado.")
         if filled:
-            _service_actions(page, service)
+            if auth is not None and (
+                not auth.connected or suspended_source(page.session, SOURCE_NAME)
+            ):
+                _authorize(page, auth)
+            _service_actions(page, service, ready=state == READY)
 
 
 def _input(page: Page, field: Field) -> str:
@@ -198,13 +210,39 @@ def _input(page: Page, field: Field) -> str:
     return st.text_input(field.label, stored, key=_key(field.variable))
 
 
-def _service_actions(page: Page, service: Service) -> None:
+def _authorize(page: Page, auth: StockXAuth) -> None:
+    """El permiso de StockX: se entra en su página y se vuelve con una dirección."""
+    state = st.session_state.setdefault("stockx_state", token_urlsafe(24))
+    st.markdown(
+        "**Renovar el permiso de StockX**" if auth.connected else "**Falta dar permiso en StockX**"
+    )
+    st.link_button("1. Entrar en StockX", auth.authorize_url(state), icon=":material/open_in_new:")
+    address = st.text_input(
+        "2. Copia aquí la dirección completa a la que te lleva, aunque la página no cargue",
+        type="password",
+        key=_key("stockx_address"),
+        autocomplete="off",
+    )
+    if not st.button("3. Conectar StockX", key="connect_stockx", disabled=not address.strip()):
+        return
+
+    def connect() -> str:
+        auth.connect(authorization_code(address, state))
+        del st.session_state["stockx_state"]
+        resume_if_suspended(page.session, SOURCE_NAME)
+        return "StockX conectado."
+
+    submit(page.session, connect)
+
+
+def _service_actions(page: Page, service: Service, *, ready: bool) -> None:
     connector = page.services().connectors.get(service.key)
     row = st.container(horizontal=True)
     if row.button(
         "Probar",
         icon=":material/wifi_tethering:",
         key=f"check_{service.key}",
+        disabled=not ready,
         help="Hace una consulta de prueba. En Packet gasta créditos como cualquier otra.",
     ):
         submit(page.session, lambda: check_connector(page.session, connector))

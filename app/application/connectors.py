@@ -215,6 +215,20 @@ def resume_source(session: Session, source_id: int) -> Source:
     return source
 
 
+def suspended_source(session: Session, name: str) -> Source | None:
+    """La fuente ``name`` si está suspendida."""
+    return session.scalar(
+        select(Source).where(Source.name == name, Source.suspended_at.is_not(None))
+    )
+
+
+def resume_if_suspended(session: Session, name: str) -> None:
+    """Tras renovar un permiso. El llamador hace ``commit``."""
+    source = suspended_source(session, name)
+    if source is not None:
+        resume_source(session, source.id)
+
+
 def _clear_failures(source: Source) -> None:
     source.consecutive_failures = 0
     source.suspended_at = source.suspended_until = None

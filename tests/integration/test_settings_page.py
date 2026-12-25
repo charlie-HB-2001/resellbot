@@ -18,9 +18,11 @@ from app.application.telegram_setup import find_private_chat
 from app.config import get_settings
 from app.dashboard import access
 from app.dashboard.views import settings_page
+from app.domain.models import SourceType
 from app.infrastructure.connectors.base import ConnectorError, RateLimitError
 from app.infrastructure.connectors.goat import GoatConnector
 from app.infrastructure.connectors.packet import PacketConnector
+from app.infrastructure.connectors.stockx import StockXAuth
 from app.infrastructure.database.models import Source
 from app.infrastructure.database.session import create_session_factory
 from app.worker import Worker
@@ -220,3 +222,45 @@ def test_worker_asks_to_reload_when_settings_change(
         worker.stop_event.set()
         thread.join(15)
     assert flags.active_worker(session) is None
+
+
+# --- Permiso de StockX ----------------------------------------------------------------
+
+
+def test_stockx_permission_from_the_panel(
+    panel: AppTest, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    codes: list[str] = []
+
+    def token(self: StockXAuth, data: dict[str, str]) -> dict[str, str]:
+        codes.append(data["code"])
+        return {"access_token": "a", "refresh_token": "r"}
+
+    monkeypatch.setattr(StockXAuth, "_token", token)
+    save_settings(
+        {
+            "STOCKX_API_KEY": "k",
+            "STOCKX_CLIENT_ID": "id",
+            "STOCKX_CLIENT_SECRET": "s",
+            "STOCKX_REDIRECT_URI": "https://e.test/vuelta",
+            "STOCKX_TERMS_ACCEPTED": "true",
+        }
+    )
+    session.add(Source(name="StockX", source_type=SourceType.MARKETPLACE, suspended_at=NOW))
+    session.commit()
+    panel.run()
+    assert panel.button(key="check_stockx").disabled
+    state = panel.session_state["stockx_state"]
+
+    _field(panel, "stockx_address").input("https://e.test/vuelta?code=c&state=otro").run()
+    _press(panel, "connect_stockx")
+    assert panel.error and not codes
+
+    _field(panel, "stockx_address").input(f"https://e.test/vuelta?code=c&state={state}").run()
+    _press(panel, "connect_stockx")
+    assert panel.success[0].value == "StockX conectado."
+    assert codes == ["c"]
+    session.expire_all()
+    assert session.scalar(select(Source)).suspended_at is None
+    assert not panel.button(key="check_stockx").disabled
+    assert "stockx_state" not in panel.session_state

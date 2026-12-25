@@ -7,6 +7,7 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - «Ajustes»: página nueva para poner las claves de Packet, GOAT, StockX y Telegram, elegir entre práctica y
   real, y cambiar los avisos y el presupuesto. Ya no hace falta abrir el archivo `.env` ni reiniciar.
   Cada conexión se puede probar, y Telegram busca tu chat solo.
+- El permiso de StockX se da también desde «Ajustes», sin usar la consola.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
 ## 0.13.0 (25/12/2026)

@@ -15,7 +15,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import httpx
 
@@ -53,7 +53,7 @@ MAX_SKUS_PER_RUN = 20
 MIN_INTERVAL = timedelta(hours=6)
 # Sus condiciones prohíben archivar los datos (§1.6): solo se guarda el último precio.
 MAX_RETENTION = timedelta(days=7)
-CONNECT_HINT = "Ejecuta: python scripts/connect_stockx.py"
+CONNECT_HINT = "Dale permiso en «Ajustes», en el apartado de StockX."
 
 _PRICES = (
     ("lowestAskAmount", ObservationType.ASK),
@@ -168,6 +168,16 @@ class StockXAuth:
         if not isinstance(tokens, dict) or not tokens.get("access_token"):
             raise ConnectorError("Respuesta de StockX ilegible", kind=ErrorKind.INVALID_DATA)
         return tokens
+
+
+def authorization_code(redirected: str, state: str) -> str:
+    """Código de la dirección de vuelta; ``ValueError`` si no es la de esta petición."""
+    query = parse_qs(urlsplit(redirected.strip()).query)
+    if query.get("state") != [state]:
+        raise ValueError("La dirección no corresponde a este enlace. Vuelve a empezar.")
+    if not query.get("code"):
+        raise ValueError("StockX no ha autorizado el acceso.")
+    return query["code"][0]
 
 
 # --- Tallas ---------------------------------------------------------------------------
