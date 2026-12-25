@@ -33,6 +33,12 @@ sustituye a los pasos de un servidor propio.
 - Un cambio se comprueba entero antes de guardarlo: si algo no vale, `.env` queda como estaba.
 - La base de datos y la contraseña del panel solo se cambian a mano.
 
+## Versión nueva
+
+El panel de tu equipo pregunta a GitHub, cada 6 horas como mucho, qué versión es la última. No envía datos
+tuyos. Con `UPDATE_CHECK=false` en `.env` no pregunta. «Actualizar» abre el instalador que ya tienes en el
+equipo; Windows pide permiso antes de cambiar nada. La app publicada no pregunta ni actualiza.
+
 ## API
 
 No tiene autenticación. No la expongas: úsala solo en `127.0.0.1`.

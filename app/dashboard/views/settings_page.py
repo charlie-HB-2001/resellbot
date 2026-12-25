@@ -19,6 +19,7 @@ from app.dashboard.access import settings_locked
 from app.dashboard.common import Page, submit
 from app.dashboard.formatting import amount, editable_amount
 from app.dashboard.telegram_test import send_test_button
+from app.dashboard.updates import show_version
 from app.domain.money import BASE_CURRENCY
 from app.infrastructure.connectors.stockx import (
     SOURCE_NAME,
@@ -110,6 +111,8 @@ def render(page: Page) -> None:
     _alerts(page)
     st.subheader("Presupuesto")
     _budget(page)
+    st.subheader("Versión")
+    show_version(page.settings)
 
 
 def _key(name: str) -> str:

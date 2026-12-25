@@ -43,6 +43,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     nested = [n for n in os.environ if n.upper().startswith(("ANALYSIS__", "CAPITAL__"))]
     for name in (*CONFIG_VARS, *nested):
         monkeypatch.delenv(name, raising=False)
+    # Las pruebas no preguntan a GitHub.
+    monkeypatch.setenv("UPDATE_CHECK", "false")
     # Directorio sin .env para que no se lean secretos locales.
     monkeypatch.chdir(tmp_path)
     get_settings.cache_clear()

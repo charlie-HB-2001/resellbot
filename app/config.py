@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     daily_summary_time: time = time(9)
     # Copias diarias que se conservan en data/backups/diarias
     backup_keep: int = Field(default=14, ge=1, le=365)
+    # El panel de este equipo pregunta a GitHub si hay una versión nueva
+    update_check: bool = True
     # JSON, p. ej. {"send_alerts": 5}. Ver docs/AUTOMATIZACION.md
     task_intervals_minutes: dict[str, PositiveInt] = Field(default_factory=dict)
     connector_intervals_minutes: dict[str, PositiveInt] = Field(default_factory=dict)

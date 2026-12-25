@@ -25,6 +25,7 @@ from app.infrastructure.connectors.packet import PacketConnector
 from app.infrastructure.connectors.stockx import StockXAuth
 from app.infrastructure.database.models import Source
 from app.infrastructure.database.session import create_session_factory
+from app.infrastructure.updates import UpdateWatch
 from app.worker import Worker
 
 SCRIPT = Path(__file__).resolve().parents[2] / "app" / "dashboard" / "streamlit_app.py"
@@ -264,3 +265,41 @@ def test_stockx_permission_from_the_panel(
     assert session.scalar(select(Source)).suspended_at is None
     assert not panel.button(key="check_stockx").disabled
     assert "stockx_state" not in panel.session_state
+
+
+# --- Versión nueva --------------------------------------------------------------------
+
+
+@pytest.fixture
+def newer(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    from app.dashboard import updates
+
+    started: list[bool] = []
+    monkeypatch.setenv("UPDATE_CHECK", "true")
+    monkeypatch.setattr(updates, "update_watch", lambda: UpdateWatch(ask=lambda: "99.0.0"))
+    monkeypatch.setattr(updates, "can_update", lambda: True)
+    monkeypatch.setattr(updates, "start_update", lambda: started.append(True))
+    return started
+
+
+def test_new_version_is_announced_and_installed(newer: list[bool], panel: AppTest) -> None:
+    assert not panel.sidebar.info  # en «Ajustes» ya está el botón
+    assert any("99.0.0" in i.value for i in panel.main.info)
+    _press(panel, "update")
+    assert newer == [True]
+    pages = panel._registered_pages.items()
+    panel._page_hash = next(k for k, info in pages if info["page_name"] == "Inventario")
+    panel.run()
+    assert "99.0.0" in panel.sidebar.info[0].value
+
+
+def test_published_app_does_not_look_for_versions(
+    newer: list[bool], panel: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.dashboard import updates
+
+    monkeypatch.setattr(updates, "settings_locked", lambda _: "Aquí no")
+    pages = panel._registered_pages.items()
+    panel._page_hash = next(k for k, info in pages if info["page_name"] == "Inventario")
+    panel.run()
+    assert not panel.sidebar.info

@@ -8,6 +8,9 @@ La versión instalada se ve al final de «Fuentes y sistema».
   real, y cambiar los avisos y el presupuesto. Ya no hace falta abrir el archivo `.env` ni reiniciar.
   Cada conexión se puede probar, y Telegram busca tu chat solo.
 - El permiso de StockX se da también desde «Ajustes», sin usar la consola.
+- El panel avisa cuando hay una versión nueva. En Windows, «Ajustes > Versión > Actualizar» la instala sin
+  preguntas, cierra el panel y lo vuelve a abrir. Para tener ese botón, ejecuta el instalador una última vez.
+- El instalador de Windows está ahora en el repositorio, en `instalador/windows`.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
 ## 0.13.0 (25/12/2026)

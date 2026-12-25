@@ -33,6 +33,7 @@ from app.dashboard.guide_content import GUIDE
 from app.dashboard.header import show_data_status, show_header
 from app.dashboard.mode import Mode, current_mode, show_switch
 from app.dashboard.style import LOGO, apply_style
+from app.dashboard.updates import show_update_notice
 from app.dashboard.views import (
     backtest,
     calculator,
@@ -254,6 +255,8 @@ def main() -> None:
     if settings.simulation_mode:
         st.sidebar.warning("**SIMULACIÓN**")
     show_switch(sessions, section, view.title, pages)
+    if chosen is not pages[SETTINGS]:
+        show_update_notice(settings, pages[SETTINGS])
     status = show_header(
         view.title,
         view.purpose,
