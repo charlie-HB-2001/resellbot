@@ -20,7 +20,7 @@ jobs:
   # Instala, usa y actualiza ResellBot en un Windows recién creado, que se borra al terminar.
   instalar:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6

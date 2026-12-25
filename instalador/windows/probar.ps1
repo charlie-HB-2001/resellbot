@@ -31,14 +31,18 @@ $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Instalar-ResellBot.cmd'
 $main = 'codeload.github.com/charlie-HB-2001/resellbot/zip/refs/heads/main'
 Assert $text.Contains($main) 'el instalador descarga main'
 $url = [regex]::Match($text, "\`$PythonVersion = '([\d.]+)'").Groups[1].Value
-[IO.File]::WriteAllText($installer, $text.Replace($main, "codeload.github.com/charlie-HB-2001/resellbot/zip/$Commit"))
+$text = $text.Replace($main, "codeload.github.com/charlie-HB-2001/resellbot/zip/$Commit")
+# El token se teclea a ciegas y no se puede dar desde un archivo: aquí se deja vacío.
+$prompt = "Read-Host 'Token (Intro para seguir sin Telegram)' -AsSecureString"
+Assert $text.Contains($prompt) 'el instalador pide el token sin enseñarlo'
+[IO.File]::WriteAllText($installer, $text.Replace($prompt, '(New-Object Security.SecureString)'))
 git -C $repo archive --format=zip --prefix=resellbot/ -o (Join-Path $files 'codigo.zip') HEAD
 Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/python/$url/python.$url.nupkg" -OutFile (Join-Path $files 'python.nupkg') -UseBasicParsing
 python -m pip download --quiet --only-binary :all: --dest (Join-Path $files 'paquetes') $repo
 if ($LASTEXITCODE -ne 0) { throw 'No se pudieron descargar las dependencias' }
 
 # --- Instalación nueva -------------------------------------------------------
-$code = Invoke-Installer '' "`r`nn`r`n`r`n"
+$code = Invoke-Installer '' "n`r`n`r`n"
 Assert ($code -eq 0) 'instala sin errores'
 Assert ((Get-ScheduledTask -TaskName 'ResellBot Worker').State -eq 'Running') 'el programador está en marcha'
 Assert (Test-Path "$project\data\resellbot.db") 'ha creado la base de datos'

@@ -35,12 +35,12 @@ def _run(tmp_path: Path, before: str, after: str) -> None:
     done = subprocess.run(
         [sys.executable, "-c", SCRIPT.format(before=before, after=after)],
         cwd=tmp_path,
-        env={
+        env=os.environ
+        | {
             "PYTHONPATH": str(tmp_path),
-            "PATH": "",
             "PYTHONUTF8": "1",
-            "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),  # Windows no abre la red sin ella
             "DATABASE_URL": "sqlite:///data/t.db",
+            "UPDATE_CHECK": "false",
         },
         capture_output=True,
         text=True,
