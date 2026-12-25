@@ -1,6 +1,6 @@
 [project]
 name = "resellbot"
-version = "0.10.0"
+version = "0.11.0"
 description = "Herramienta personal para investigar oportunidades de reventa (zapatillas, streetwear, coleccionables)."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
@@ -32,6 +32,7 @@ include = ["app*"]
 
 [tool.setuptools.package-data]
 "app.infrastructure.connectors" = ["*.json"]
+"app.dashboard" = ["*.css", "static/*"]
 
 # Streamlit Community Cloud instala este archivo con Poetry.
 [tool.poetry]

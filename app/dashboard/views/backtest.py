@@ -15,7 +15,6 @@ from app.config import Settings
 from app.dashboard.common import Page, load_variants
 from app.dashboard.components import (
     SERIES_COLORS,
-    chart_theme,
     data_badge,
     empty_state,
     filter_panel,
@@ -373,7 +372,7 @@ def _chart(measured: Sequence[BacktestDecision], settings: Settings) -> None:
         for d in measured
         for name, price in ((ESTIMATED, d.estimated_price_minor), (LATER, d.actual_price_minor))
     ]
-    sold, asked, _ = SERIES_COLORS[chart_theme()]
+    sold, asked, _ = SERIES_COLORS
     names = [ESTIMATED, LATER]
     chart = (
         alt.Chart(alt.Data(values=points))

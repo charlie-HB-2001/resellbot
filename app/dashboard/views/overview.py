@@ -68,7 +68,10 @@ def _account(page: Page, totals: list[CurrencySummary]) -> None:
     available = status.available_minor
     # Dos filas de dos: con cuatro en una fila, una pantalla de portátil corta los importes.
     columns = (*st.columns(2), *st.columns(2))
-    cards = [column.container(border=True, height="stretch") for column in columns]
+    cards = [
+        column.container(border=True, height="stretch", key=f"card_{number}")
+        for number, column in enumerate(columns)
+    ]
     with cards[0]:
         st.metric(
             "Puedes gastar" if page.simple else "Capital disponible",
@@ -123,7 +126,7 @@ def _quick_actions(page: Page) -> None:
     catalog = products.list_products(page.session)
     has_variants = any(p.variants for p in catalog)
     st.subheader("Acciones rápidas")
-    row = st.container(horizontal=True)
+    row = st.container(horizontal=True, key="quick_actions")
     if row.button("Añadir producto", icon=":material/add:", key="go_product"):
         st.session_state[product.TABS] = product.ADD_DATA
         open_form(

@@ -12,7 +12,13 @@ import streamlit as st
 from app.application import decisions, opportunities
 from app.application.alerts import is_web_url
 from app.dashboard.common import Page, recommendation_text, submit
-from app.dashboard.components import chart_theme, data_badge, product_button, show_chart
+from app.dashboard.components import (
+    DOT_COLUMNS,
+    data_badge,
+    product_button,
+    sales_dots,
+    show_chart,
+)
 from app.dashboard.formatting import decimal_amount, label, local_time, money
 from app.dashboard.guide_content import RESULT_MEANINGS
 from app.domain.models import HypotheticalDecision, OpportunityStatus, Recommendation
@@ -21,11 +27,8 @@ from app.domain.profitability import Scenario
 from app.domain.scoring import percent
 from app.infrastructure.database.models import MarketObservation, Opportunity
 
-# Azul para lo que sirve de guía y gris para lo que no debe usarse al decidir.
-CHART_COLORS = {
-    "light": {"main": "#2563eb", "muted": "#9ca3af", "text": "#111827"},
-    "dark": {"main": "#3377f2", "muted": "#6b7280", "text": "#f3f4f6"},
-}
+# Verde para lo que sirve de guía y gris para lo que no debe usarse al decidir.
+CHART_COLORS = {"main": "#3ecf8e", "muted": "#6b7280", "text": "#ededed"}
 CHART_LABELS = {
     Scenario.CONSERVATIVE: "Conservador",
     Scenario.BASE: "Base",
@@ -58,6 +61,7 @@ def show_detail(page: Page, opportunity: Opportunity, now: datetime) -> None:
         _figures(opportunity, analysis)
         if any(s["profit_minor"] is not None for s in analysis["scenarios"].values()):
             _scenarios(analysis["scenarios"], opportunity.currency)
+            _sales(opportunity)
         _max_price(opportunity)
     costs, score, prices, risks, explanation = st.tabs(
         ["Costes", "Puntuación", "Precios usados", "Riesgos", "Explicación completa"]
@@ -87,6 +91,7 @@ def show_simple_detail(page: Page, opportunity: Opportunity, now: datetime) -> N
         st.markdown(f"- {reason}")
     if warnings := opportunities.data_warnings(opportunity, now):
         st.warning(" ".join(warnings))
+    _simple_max_price(opportunity)
     scenarios = analysis["scenarios"]
     if scenarios:
         row = st.container(horizontal=True, gap="large")
@@ -103,7 +108,6 @@ def show_simple_detail(page: Page, opportunity: Opportunity, now: datetime) -> N
         )
         if analysis["price"]["basis"] == PriceBasis.ASKING_PRICES:
             st.caption("Sin ventas guardadas: sale de un anuncio, que es solo lo que piden.")
-    _simple_max_price(opportunity)
     with st.expander("Qué podría salir mal", key="simple_risks"):
         _risks(analysis)
     _actions(page, opportunity)
@@ -116,10 +120,15 @@ def _simple_max_price(opportunity: Opportunity) -> None:
     if limit is None:
         st.markdown("**No compensa a ningún precio** si al final se vende barato.")
         return
-    st.markdown(
-        f"**Paga como máximo {money(limit, opportunity.currency)}.** Por debajo no perderías ni "
-        "vendiendo barato, según las ventas guardadas."
-    )
+    with st.container(key="price_hero"):
+        st.metric("Paga como máximo", money(limit, opportunity.currency), width="content")
+        st.write("Por debajo no perderías ni vendiendo barato, según las ventas guardadas.")
+        _sales(opportunity)
+
+
+def _sales(opportunity: Opportunity) -> None:
+    if spread := opportunities.sales_spread(opportunity, DOT_COLUMNS):
+        sales_dots(spread, opportunity.currency)
 
 
 def _selling_costs_unknown(opportunity: Opportunity) -> bool:
@@ -234,7 +243,6 @@ def _max_price(opportunity: Opportunity) -> None:
 
 def _scenarios(scenarios: dict[str, Any], currency: str) -> None:
     st.markdown("**Beneficio estimado según el escenario**")
-    theme = CHART_COLORS[chart_theme()]
     rows = [
         {
             "Escenario": text,
@@ -259,15 +267,15 @@ def _scenarios(scenarios: dict[str, Any], currency: str) -> None:
     bars = base.mark_bar(size=18, cornerRadiusEnd=4).encode(
         color=alt.condition(
             f"datum.Escenario == '{CHART_LABELS[Scenario.OPTIMISTIC]}'",
-            alt.value(theme["muted"]),
-            alt.value(theme["main"]),
+            alt.value(CHART_COLORS["muted"]),
+            alt.value(CHART_COLORS["main"]),
         )
     )
     gains = base.transform_filter("datum.Beneficio >= 0").mark_text(
-        align="left", dx=6, color=theme["text"], fontSize=13
+        align="left", dx=6, color=CHART_COLORS["text"], fontSize=13
     )
     losses = base.transform_filter("datum.Beneficio < 0").mark_text(
-        align="right", dx=-6, color=theme["text"], fontSize=13
+        align="right", dx=-6, color=CHART_COLORS["text"], fontSize=13
     )
     chart = bars + gains.encode(text="Texto:N") + losses.encode(text="Texto:N")
     show_chart(chart.properties(height=150))

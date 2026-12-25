@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import streamlit as st
 
 from app.config import Settings
+from app.dashboard.style import LOGO
 
 CLOUD_DOMAIN = ".streamlit.app"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
@@ -56,13 +57,16 @@ def is_allowed(settings: Settings) -> bool:
 def _ask_password(expected: str) -> bool:
     if st.session_state.get("authenticated"):
         return True
-    with st.form("login"):
+    art, entry = st.columns(2, gap="large", vertical_alignment="center")
+    art.html('<div class="login-art"></div>')
+    entry.image(LOGO)
+    with entry.form("login"):
         written = st.text_input("Contraseña", type="password", key="password")
-        submitted = st.form_submit_button("Entrar")
+        submitted = st.form_submit_button("Entrar", type="primary")
     if submitted:
         if hmac.compare_digest(written.encode(), expected.encode()):
             st.session_state["authenticated"] = True
             st.rerun()
         time.sleep(FAILURE_DELAY_SECONDS)
-        st.error("Contraseña incorrecta.")
+        entry.error("Contraseña incorrecta.")
     return False

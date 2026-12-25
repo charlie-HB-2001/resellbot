@@ -31,6 +31,7 @@ from app.dashboard.components import restore_remembered
 from app.dashboard.guide_content import GUIDE
 from app.dashboard.header import show_data_status, show_header
 from app.dashboard.mode import Mode, current_mode, show_switch
+from app.dashboard.style import LOGO, apply_style
 from app.dashboard.views import (
     backtest,
     calculator,
@@ -56,16 +57,13 @@ from app.infrastructure.database.session import create_db_engine, create_session
 from app.infrastructure.logging import configure_logging
 
 PRODUCT = "Producto"
-# Un azul que se lee sobre la barra lateral clara y la oscura.
-LOGO = """<svg xmlns="http://www.w3.org/2000/svg" width="118" height="32" viewBox="0 0 118 32">
-<text x="0" y="23" font-family="Source Sans Pro, Segoe UI, Helvetica, Arial, sans-serif"
-font-size="24" font-weight="700" fill="#3377f2">ResellBot</text></svg>"""
 
 
 @dataclass(frozen=True, slots=True)
 class View:
     title: str
     url_path: str
+    icon: str
     purpose: str
     render: Callable[[Page], None]
     pro_only: bool = False  # en el modo sencillo no sale en el menú, pero se puede abrir
@@ -73,30 +71,36 @@ class View:
 
 SECTIONS = {
     "Inicio": (
-        View("Resumen", "", "Tu capital, lo ganado y lo que pide atención.", overview.render),
+        View(
+            "Resumen", "", "home", "Tu capital, lo ganado y lo que pide atención.", overview.render
+        ),
     ),
     "Mercado": (
         View(
             "Calculadora",
             "calculadora",
+            "calculate",
             "Comprueba al momento si una compra saldría a cuenta.",
             calculator.render,
         ),
         View(
             "Oportunidades",
             "oportunidades",
+            "search_insights",
             "Compara productos y decide cuáles merece la pena revisar.",
             opportunities.render,
         ),
         View(
             PRODUCT,
             "producto",
+            "sell",
             "Tallas, histórico de precios y entrada de datos.",
             product.render,
         ),
         View(
             "Lanzamientos",
             "lanzamientos",
+            "rocket_launch",
             "Fechas de salida, con su fuente y su grado de confirmación.",
             drops.render,
             pro_only=True,
@@ -106,12 +110,14 @@ SECTIONS = {
         View(
             "Inventario",
             "inventario",
+            "inventory_2",
             "Lo que tienes en stock, cuánto costó y desde cuándo.",
             inventory.render,
         ),
         View(
             "Operaciones",
             "operaciones",
+            "receipt_long",
             "Anota y corrige tus compras, ventas y devoluciones.",
             operations.render,
         ),
@@ -120,16 +126,20 @@ SECTIONS = {
         View(
             "Backtesting",
             "backtesting",
+            "history",
             "Comprueba cuánto se habrían equivocado las estimaciones.",
             backtest.render,
             pro_only=True,
         ),
     ),
     "Configuración": (
-        View("Tarifas", "tarifas", "Comisiones de cada marketplace y región.", fees.render),
+        View(
+            "Tarifas", "tarifas", "percent", "Comisiones de cada marketplace y región.", fees.render
+        ),
         View(
             "Fuentes y sistema",
             "sistema",
+            "settings",
             "Tareas, fuentes de datos, errores y límites de capital.",
             system.render,
             pro_only=True,
@@ -139,6 +149,7 @@ SECTIONS = {
         View(
             GUIDE,
             "guia",
+            "menu_book",
             "Qué hace ResellBot, por dónde empezar y qué significa cada cosa.",
             guide.render,
         ),
@@ -186,6 +197,7 @@ def _pages(views: dict[str, tuple[str, View]], *, simple: bool) -> dict[str, Str
         title: st.Page(
             view.render,
             title=title,
+            icon=f":material/{view.icon}:",
             url_path=view.url_path,
             default=not view.url_path,
             visibility="hidden" if simple and view.pro_only else "visible",
@@ -207,6 +219,7 @@ def main() -> None:
     configure_logging(settings)
     prefix = "[SIMULACIÓN] " if settings.simulation_mode else ""
     st.set_page_config(page_title=f"{prefix}ResellBot", layout="wide")
+    apply_style()
     views = {view.title: (section, view) for section, group in SECTIONS.items() for view in group}
     if not is_allowed(settings):
         # Registra las direcciones para que, tras la contraseña, se abra la página pedida.
@@ -216,7 +229,7 @@ def main() -> None:
     simple = current_mode(sessions) is Mode.SIMPLE
     pages = _pages(views, simple=simple)
     restore_remembered()
-    st.logo(LOGO, size="large")
+    st.logo(LOGO)
     chosen = st.navigation(_menu(pages), expanded=True)
     # Un enlace de Telegram (/?producto=3) abre directamente la ficha, solo al entrar.
     linked = st.query_params.get("producto")

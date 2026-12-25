@@ -357,3 +357,35 @@ def test_marketplaces_are_compared_with_the_same_sale_price(session: Session) ->
     first = opportunities.marketplace_options(session, unknown)[0]
     assert first.base.profit_minor is None
     assert first.max_unit_price_minor == cheap.max_unit_price_minor
+
+
+def test_sales_spread_says_which_sales_cover_the_costs(session: Session) -> None:
+    # Coste 100 y envío 5, con 10 % de comisión y 3 % de reserva: hace falta vender a 120,69 €.
+    for days, price in enumerate((11000, 12000, 12100, 13000, 15000, 15000), start=1):
+        variant_id = _observe(session, days, price)
+    opportunity = opportunities.calculate_opportunity(session, variant_id, BUY, SELL, now=NOW)
+    spread = opportunities.sales_spread(opportunity, 4)
+    assert (spread.lowest_minor, spread.highest_minor) == (11000, 15000)
+    assert spread.break_even_minor == 12069
+    assert (spread.sales, spread.winning_sales) == (6, 4)
+    assert spread.counts == (1, 2, 1, 2)
+    assert spread.winning == (False, True, True, True)
+
+
+def test_sales_spread_needs_sales_and_every_cost(session: Session) -> None:
+    variant_id = _observe(session, 1, observation_type=ObservationType.ASK)
+    asked = opportunities.calculate_opportunity(session, variant_id, BUY, SELL, now=NOW)
+    assert opportunities.sales_spread(asked, 4) is None
+    for days in range(2, 6):
+        _observe(session, days)
+    unknown_fee = SellingCosts(None, 500)
+    for buying, selling in ((AcquisitionCosts(None), SELL), (BUY, unknown_fee)):
+        found = opportunities.calculate_opportunity(session, variant_id, buying, selling, now=NOW)
+        assert opportunities.sales_spread(found, 4) is None
+
+
+def test_sales_spread_with_every_sale_at_the_limit(session: Session) -> None:
+    for days in range(1, 5):
+        variant_id = _observe(session, days, 12069)
+    opportunity = opportunities.calculate_opportunity(session, variant_id, BUY, SELL, now=NOW)
+    assert opportunities.sales_spread(opportunity, 4).counts == (4, 0, 0, 0)
