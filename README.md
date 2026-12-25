@@ -5,8 +5,8 @@ streetwear y coleccionables. Recopila datos de fuentes **autorizadas**, estima
 márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 
 > Estado: funciones de la versión 1.0 implementadas. Los datos se
-> escriben a mano, entran por CSV o son de demostración. El conector de StockX está apagado hasta que
-> pongas tus credenciales ([cómo](docs/STOCKX.md)). [Novedades](docs/NOVEDADES.md).
+> escriben a mano, entran por CSV o son de demostración. Los conectores de
+> [StockX](docs/STOCKX.md) y [GOAT](docs/GOAT.md) están apagados hasta que pongas tus credenciales. [Novedades](docs/NOVEDADES.md).
 
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
 límites, y Telegram solo envía información. Ver
@@ -263,7 +263,7 @@ en la fuente y no afecta al resto; si se repite, [se suspende](docs/FUENTES.md#c
 2. Implementa la interfaz con pruebas y añádela a `registry.py`.
 
 Las fuentes estudiadas y su situación están en [docs/FUENTES.md](docs/FUENTES.md); cómo conectar
-StockX, en [docs/STOCKX.md](docs/STOCKX.md).
+StockX y GOAT, en [docs/STOCKX.md](docs/STOCKX.md) y [docs/GOAT.md](docs/GOAT.md).
 
 ## Modelo de datos
 
@@ -367,7 +367,7 @@ app/
 │                      # oportunidades, alertas, inventario, capital y tareas
 ├── infrastructure/
 │   ├── database/      # tablas, sesión y copias de seguridad
-│   ├── connectors/    # interfaz común, CSV manual, demostración y StockX
+│   ├── connectors/    # interfaz común, CSV manual, demostración, StockX y GOAT
 │   ├── telegram/      # envío de mensajes y lectura de comandos
 │   ├── scheduler.py   # APScheduler
 │   └── logging.py     # logs JSON saneados

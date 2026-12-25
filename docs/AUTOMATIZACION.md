@@ -24,10 +24,10 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 | `backup`               | Copia la base de datos en este equipo                | 24 h    | Sí      |
 | `daily_summary`        | Resumen diario                                       | 09:00   | No      |
 
-- **Hoy no hay conectores reales**, así que `refresh_observations` no consulta nada. Los
-  datos de demostración nunca se cargan solos.
-- **Tiempo máximo:** 2 minutos. Al agotarse se pide a la tarea que pare y no se permite otra
-  ejecución hasta que lo haga.
+- `refresh_observations` solo consulta las fuentes que hayas activado ([StockX](STOCKX.md) y
+  [GOAT](GOAT.md)). Los datos de demostración nunca se cargan solos.
+- **Tiempo máximo:** 2 minutos, o 10 al consultar las fuentes de precios. Al agotarse
+  se pide a la tarea que pare y no se permite otra ejecución hasta que lo haga.
 - **Reintentos:** si falla, a los 1, 5 y 15 minutos; después, a su hora normal. Un error de
   permiso no se reintenta antes de su hora.
 - **Pausa:** la general detiene las tareas no críticas. `stale_orders` sigue porque afecta a

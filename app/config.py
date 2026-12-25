@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     stockx_token_file: str = Field(default="data/stockx_token.json", min_length=1)
     # El usuario confirma que StockX aprobó su acceso y que sus condiciones permiten este uso
     stockx_terms_accepted: bool = False
+    # GOAT (opcional): token de la API de alias. Ver docs/GOAT.md
+    goat_api_token: SecretStr | None = None
+    # El usuario confirma que alias le permite este uso y guardar los precios
+    goat_terms_accepted: bool = False
     # Si se define, el panel la pide antes de mostrar nada
     dashboard_password: SecretStr | None = None
 
@@ -128,6 +132,7 @@ class Settings(BaseSettings):
         "telegram_chat_id",
         "dashboard_url",
         "dashboard_password",
+        "goat_api_token",
         "stockx_api_key",
         "stockx_client_id",
         "stockx_client_secret",

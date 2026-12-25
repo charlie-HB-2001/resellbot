@@ -18,6 +18,7 @@ from app.infrastructure.connectors.base import (
     PermissionDeniedError,
     RateLimitError,
 )
+from app.infrastructure.connectors.matching import take_turns
 from app.infrastructure.connectors.registry import build_connectors
 from app.infrastructure.connectors.stockx import (
     MAX_SKUS_PER_RUN,
@@ -207,7 +208,7 @@ def test_many_skus_take_turns() -> None:
     skus = [f"SKU-{n:03}" for n in range(MAX_SKUS_PER_RUN * 2 + 5)]
     seen: set[str] = set()
     for turn in range(3):
-        chosen = StockXConnector._select(skus, NOW + turn * MIN_INTERVAL)
+        chosen = take_turns(skus, MAX_SKUS_PER_RUN, NOW + turn * MIN_INTERVAL, MIN_INTERVAL)
         assert len(set(chosen)) == MAX_SKUS_PER_RUN
         seen.update(chosen)
     assert seen == set(skus)

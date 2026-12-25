@@ -1,9 +1,9 @@
 # Fuentes de datos
 
 Orden de uso: entrada manual, CSV del usuario, datos de demostración y, solo tras verificar
-sus condiciones, APIs oficiales o feeds. No hay scraping. La primera fuente externa es
-[StockX](STOCKX.md), con su API oficial: está apagada hasta que pongas tus credenciales y confirmes
-sus condiciones.
+sus condiciones, APIs oficiales o feeds. No hay scraping. Las fuentes externas son
+[StockX](STOCKX.md) y [GOAT](GOAT.md), con sus API oficiales: están apagadas hasta que pongas tus
+credenciales y confirmes sus condiciones.
 
 ## Fichas
 
@@ -25,7 +25,7 @@ Comprobado el 24/12/2026 en la documentación pública de cada una.
 | Fuente | Qué ofrece su API oficial | Situación |
 |--------|---------------------------|-----------|
 | StockX | Precio pedido más bajo y puja más alta por talla. Sin ventas completadas | Conector hecho; exige que StockX apruebe tu acceso y [aclarar sus condiciones](STOCKX.md#condiciones-de-stockx) |
-| GOAT (alias) | Precios y [ventas recientes](https://docs.alias.org/) por producto | Candidata siguiente: el token lo concede el equipo de alias |
+| GOAT (alias) | Precios y [ventas recientes](https://docs.alias.org/) por producto | [Conector hecho](GOAT.md); el token lo concede el equipo de alias |
 | Vinted | Solo gestiona [tus propios anuncios](https://pro-docs.svc.vinted.com), con precio sugerido, para empresas Vinted Pro admitidas | Sin conector: usa el CSV |
 | eBay | Anuncios activos; las ventas, solo para socios aprobados | Sin conector: su [licencia](https://developer.ebay.com/join/api-license-agreement) prohíbe usar sus datos «to suggest or model prices» |
 
