@@ -585,7 +585,7 @@ def test_new_product_and_variant_stay_selected(panel: AppTest, session: Session)
     _click(panel, "Guardar producto")
     assert "Zeta Dos" in panel.success[0].value
     assert "Zeta Dos" in [s.value for s in panel.subheader]
-    assert "no tiene variantes" in _texts(panel)
+    assert "no tiene tallas" in _texts(panel)
     assert "Guardar precio" not in [b.label for b in panel.button]
     assert panel.session_state["product_tabs"] == "Añadir datos"
     assert [e.label for e in panel.expander if e.proto.expanded] == ["Añadir una variante"]
@@ -598,6 +598,27 @@ def test_new_product_and_variant_stay_selected(panel: AppTest, session: Session)
         "EU 40",
         "EU 41",
     ]
+
+
+def test_product_and_size_are_saved_in_one_step(panel: AppTest, session: Session) -> None:
+    panel.run()
+    _go(panel, "Producto")
+    panel.text_input(key="product_brand").input("Zeta")
+    panel.text_input(key="product_name").input("Dos")
+    panel.text_input(key="product_sku").input("zd-1")
+    next(b for b in panel.button if b.label == "Guardar producto").click().run()
+    assert "escribe también la talla" in panel.error[0].value
+    panel.text_input(key="product_size").input("42")
+    _click(panel, "Guardar producto")
+    assert "Zeta Dos, talla EU 42" in panel.success[0].value
+    variant = session.scalar(select(Variant))
+    assert (variant.size, variant.sku) == ("EU 42", "ZD-1")
+    assert [e.label for e in panel.expander if e.proto.expanded] == ["Pegar varios precios"]
+    # Otra talla del mismo producto, con la numeración de la caja.
+    panel.text_input(key="variant_size").input("9,5")
+    panel.selectbox(key="variant_system").select("US M")
+    _click(panel, "Guardar variante")
+    assert "US 9.5 M" in panel.success[0].value
 
 
 def test_csv_is_previewed_before_saving(panel: AppTest, session: Session) -> None:

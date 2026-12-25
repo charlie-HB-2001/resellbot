@@ -69,7 +69,7 @@ PAGES = {
     "Producto": PageGuide(
         "La ficha de cada producto: sus tallas y los precios que has ido guardando.",
         (
-            "En «Añadir datos», crea el producto y después su talla.",
+            "En «Añadir datos», crea el producto con la talla que te interesa.",
             "Anota los precios de uno en uno o pega varios de golpe.",
             "En «Precios» ves cómo han ido. En «Datos» puedes descartar uno mal escrito.",
         ),

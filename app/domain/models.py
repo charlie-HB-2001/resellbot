@@ -139,6 +139,17 @@ def normalize_size(raw: str) -> str:
     raise SizeError(f"Talla no reconocida: {raw!r}")
 
 
+def size_in_system(raw: str, system: str) -> str:
+    """La talla con el sistema elegido (``"42"`` y ``"EU"`` → ``"EU 42"``, ``"9"`` y ``"US M"`` →
+    ``"US 9 M"``). Si ya lo lleva escrito, o es de letras, el elegido no cuenta.
+    """
+    text = " ".join(raw.replace(",", ".").split())
+    if not _NUMERIC.match(text):
+        return normalize_size(raw)
+    name, _, gender = system.partition(" ")
+    return normalize_size(f"{name} {text} {gender}")
+
+
 @dataclass(frozen=True, slots=True)
 class ObservationInput:
     """Observación de mercado normalizada, independiente de la fuente.

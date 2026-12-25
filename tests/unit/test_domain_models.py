@@ -11,6 +11,7 @@ from app.domain.models import (
     is_confirmed_release,
     is_realized_sale,
     normalize_size,
+    size_in_system,
 )
 
 
@@ -51,3 +52,17 @@ def test_normalize_size_keeps_system(raw: str, expected: str) -> None:
 def test_ambiguous_size_rejected(raw: str) -> None:
     with pytest.raises(SizeError):
         normalize_size(raw)
+
+
+@pytest.mark.parametrize(
+    ("raw", "system", "expected"),
+    [
+        ("42", "EU", "EU 42"),
+        (" 42 2/3 ", "EU", "EU 42 2/3"),
+        ("9,5", "US W", "US 9.5 W"),
+        ("us 9 m", "EU", "US 9 M"),  # manda lo que se escribe
+        ("xl", "EU", "XL"),
+    ],
+)
+def test_a_bare_number_takes_the_chosen_system(raw: str, system: str, expected: str) -> None:
+    assert size_in_system(raw, system) == expected

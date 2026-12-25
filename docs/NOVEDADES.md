@@ -2,6 +2,11 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.12.0 (25/12/2026)
+
+- Añadir un producto y su talla en un solo formulario. Basta con escribir `42`: se entiende como EU, y al
+  lado puedes elegir US o UK.
+
 ## 0.11.0 (25/12/2026)
 
 - Nueva estética: panel oscuro con verde, dibujo de puntos en la cabecera, logotipo propio, iconos en el

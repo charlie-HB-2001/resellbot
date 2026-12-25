@@ -74,7 +74,7 @@ def render(page: Page) -> None:
     else:
         empty_state(
             page,
-            "Todavía no hay oportunidades. Hace falta un producto con una variante y precios de "
+            "Todavía no hay oportunidades. Hace falta un producto con su talla y precios de "
             "mercado, que se añaden en «Producto». Después, calcula una en esta página.",
             "Producto",
         )
