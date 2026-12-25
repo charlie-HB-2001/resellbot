@@ -57,7 +57,7 @@ PAGES = {
         (
             "En «Calcular oportunidad», elige el producto y escribe tus gastos.",
             "Pulsa «Calcular» y lee el resultado con sus motivos.",
-            "Marca una fila de la lista para ver el precio máximo y los riesgos.",
+            "Abre una de la lista para ver el precio máximo y los riesgos.",
         ),
         "Es una estimación con tus datos: si hay pocas ventas o son viejas, fíate menos.",
         (
@@ -69,9 +69,10 @@ PAGES = {
     "Producto": PageGuide(
         "La ficha de cada producto: sus tallas y los precios que has ido guardando.",
         (
-            "En «Añadir datos», crea el producto con la talla que te interesa.",
+            "En «Añadir datos», crea el producto con la talla que te interesa, o pega una lista.",
             "Anota los precios de uno en uno o pega varios de golpe.",
             "En «Precios» ves cómo han ido. En «Datos» puedes descartar uno mal escrito.",
+            "En «Resumen», pon a qué precio quieres que te avise de una talla.",
         ),
         "Una **venta completada** es dinero que alguien pagó. Un **anuncio** es solo lo que piden.",
         (
@@ -91,7 +92,7 @@ PAGES = {
         "Lo que has comprado y todavía no has vendido.",
         (
             "Mira qué lleva más tiempo parado: sale lo primero.",
-            "Marca una fila y escribe el envío para ver el precio mínimo al que venderla.",
+            "Abre una y escribe el envío para ver el precio mínimo al que venderla.",
             "Pulsa «Registrar anuncio o venta» cuando la publiques o la vendas.",
         ),
         "Una compra aparece aquí cuando la marcas como «Recibida».",
@@ -134,6 +135,7 @@ PAGES = {
             "Elige si lo que apuntas es de práctica o real.",
             "Pega la clave de cada servicio, guárdala y pulsa «Probar».",
             "Pon cuánto dinero quieres dedicar y qué parte no se toca.",
+            "Descarga una copia de tus datos de vez en cuando. Aquí también se restaura.",
         ),
         "Solo se puede cambiar en el equipo donde está instalado. Las claves no se vuelven a "
         "enseñar.",
@@ -232,13 +234,25 @@ QUESTIONS = (
         "Datos: márcalo y descártalo.",
     ),
     Question(
+        "Estoy en la tienda y quiero saber si merece la pena",
+        "Si sabes a cuánto se vende, usa la Calculadora. Si el producto ya está guardado y tienes "
+        "Telegram, escribe a tu bot el SKU y la talla, como `DD1391-100 42`: te dice a cuánto se "
+        "vende y cuánto pagar como mucho.",
+    ),
+    Question(
+        "¿Cómo lo actualizo?",
+        "El panel de tu equipo avisa cuando hay una versión nueva. En Windows, pulsa «Actualizar» "
+        "en «Ajustes». Tus datos y tus claves se conservan.",
+    ),
+    Question(
         "¿Se incluyen los impuestos?",
         "Los que pagas al comprar, sí, si los anotas. Los de tu beneficio, no: consúltalo con "
         "una gestoría.",
     ),
     Question(
         "¿Se pueden perder mis datos?",
-        "En tu equipo se guardan en disco, y el programador hace una copia al día. En la app "
+        "En tu equipo se guardan en disco, y se hace una copia al día que puedes restaurar en "
+        "«Ajustes». En la app "
         "publicada en internet se borran cuando se reinicia: úsala solo para probar.",
     ),
 )
