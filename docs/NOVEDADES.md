@@ -11,6 +11,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - El panel avisa cuando hay una versión nueva. En Windows, «Ajustes > Versión > Actualizar» la instala sin
   preguntas, cierra el panel y lo vuelve a abrir. Para tener ese botón, ejecuta el instalador una última vez.
 - El instalador de Windows está ahora en el repositorio, en `instalador/windows`.
+- En modo Sencillo, Oportunidades, Inventario, Operaciones y Resumen enseñan tarjetas en lugar de tablas:
+  en el móvil se leen enteros el nombre y la talla, y el detalle se abre justo debajo.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
 ## 0.13.0 (25/12/2026)

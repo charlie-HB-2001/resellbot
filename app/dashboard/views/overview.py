@@ -16,6 +16,7 @@ from app.application.summary import (
     pending_sales_profit,
     upcoming_drops,
 )
+from app.dashboard.cards import show_cards, variant_card
 from app.dashboard.common import Page, open_form
 from app.dashboard.components import page_link
 from app.dashboard.first_steps import show_next_step
@@ -232,15 +233,29 @@ def _opportunities_to_review(page: Page) -> None:
     st.subheader("Oportunidades por revisar")
     open_ones = opportunities.list_opportunities(page.session)
     found = [o for o in open_ones if o.status == OpportunityStatus.REVIEW]
-    if found:
+    if found and page.simple:
+        show_cards(
+            "to_review",
+            [
+                variant_card(
+                    o.id,
+                    o.variant,
+                    ("Revisar", "green"),
+                    [("Beneficio estimado", money(o.estimated_profit_minor, o.currency))],
+                    is_demo=o.uses_demo_data,
+                )
+                for o in found[:MAX_ROWS]
+            ],
+        )
+    elif found:
         st.dataframe(
             [
                 {
                     "Producto": products.variant_label(o.variant),
                     "Datos": "FICTICIOS" if o.uses_demo_data else "Reales",
                     "Beneficio estimado": money(o.estimated_profit_minor, o.currency),
+                    "Puntuación": o.score,
                 }
-                | ({} if page.simple else {"Puntuación": o.score})
                 for o in found[:MAX_ROWS]
             ],
             hide_index=True,

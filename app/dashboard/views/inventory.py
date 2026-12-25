@@ -13,6 +13,7 @@ from app.application import inventory, products
 from app.application.inventory import CurrencySummary
 from app.application.selling import selling_options
 from app.application.summary import latest_estimate
+from app.dashboard.cards import show_cards, variant_card
 from app.dashboard.common import Page, draft_key, open_form
 from app.dashboard.components import (
     download_csv,
@@ -39,7 +40,6 @@ STATES = ("Con unidades anunciadas", "Con unidades sin anunciar")
 
 
 # Lo que la tabla no enseña en el modo sencillo.
-PRO_COLUMNS = ("Antigüedad", "Anunciadas", "Coste del lote", "Condición", "Fecha de compra", "Lote")
 
 
 class LotOrder(StrEnum):
@@ -124,10 +124,25 @@ def render(page: Page) -> None:
 
 
 def _simple_list(page: Page, stock: list[Stock]) -> None:
-    st.caption("Lo más antiguo, primero. Marca una fila para ver a cuánto venderla.")
-    if chosen := _table(page, _sorted(stock, LotOrder.AGE)):
-        with st.container(border=True):
-            _detail(page, chosen)
+    st.caption("Lo más antiguo, primero. Abre una para ver a cuánto venderla.")
+    by_id = {s.lot.id: s for s in stock}
+    show_cards(
+        "lot",
+        [
+            variant_card(
+                s.lot.id,
+                s.lot.variant,
+                ("Sin anunciar", "orange") if s.unlisted else ("Anunciada", "blue"),
+                (
+                    ("Unidades", str(s.lot.quantity_available)),
+                    ("Coste por unidad", money(s.lot.unit_cost_basis_minor, s.lot.currency)),
+                    ("Días en stock", "Sin fecha" if s.days is None else str(s.days)),
+                ),
+            )
+            for s in _sorted(stock, LotOrder.AGE)
+        ],
+        lambda chosen: _detail(page, by_id[chosen]),
+    )
 
 
 def _summary(totals: list[CurrencySummary], stock: list[Stock], *, simple: bool) -> None:
@@ -273,8 +288,6 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
             "Producto": st.column_config.Column(width=190),
             "Coste por unidad": st.column_config.NumberColumn(format=number_format),
             "Coste del lote": st.column_config.NumberColumn(format=number_format),
-            **(dict.fromkeys(PRO_COLUMNS) if page.simple else {}),
-            **({"Moneda": None} if page.simple and only_euros else {}),
         },
     )
     return next((s for s in found if s.lot.id == chosen), None)

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
 
 import altair as alt
 import streamlit as st
 
 from app.application import history, inventory, products, results
 from app.application.summary import pending_sales_profit
+from app.dashboard.cards import show_cards, variant_card
 from app.dashboard.common import Page, texts
 from app.dashboard.components import (
     SERIES_COLORS,
@@ -115,7 +115,6 @@ def _selected[T: (Purchase, Sale)](
     records: list[T],
     rows: list[dict[str, object]],
     colors: dict,
-    hidden: Sequence[str] = (),
 ) -> T | None:
     """La lista, y la operación marcada en ella."""
     chosen = select_row(
@@ -123,7 +122,6 @@ def _selected[T: (Purchase, Sale)](
         [r.id for r in records],
         rows,
         column_config={
-            **dict.fromkeys(hidden),
             "Producto": st.column_config.Column(width=190),
             "Estado": state_column(
                 "Estado", {status_text(status): color for status, color in colors.items()}
@@ -137,6 +135,9 @@ def _purchases(page: Page, purchases: list[Purchase]) -> None:
     st.subheader("Compras")
     if not purchases:
         st.info("No hay compras. Registra aquí las que ya hayas hecho tú.")
+        return
+    if page.simple:
+        _purchase_cards(page, purchases)
         return
     st.caption("Marca una fila para ver su detalle y su historial.")
     chosen = _selected(
@@ -156,13 +157,31 @@ def _purchases(page: Page, purchases: list[Purchase]) -> None:
             for p in purchases
         ],
         PURCHASE_COLORS,
-        hidden=("Compra", "Tienda", "Modo") if page.simple else (),
     )
-    if not page.simple:
-        download_csv("Descargar las compras (CSV)", "compras", _export_purchases(page, purchases))
+    download_csv("Descargar las compras (CSV)", "compras", _export_purchases(page, purchases))
     if chosen:
         with st.container(border=True):
             _purchase_detail(page, chosen)
+
+
+def _purchase_cards(page: Page, purchases: list[Purchase]) -> None:
+    by_id = {p.id: p for p in purchases}
+    show_cards(
+        "purchases",
+        [
+            variant_card(
+                p.id,
+                p.variant,
+                (status_text(p.status), PURCHASE_COLORS[PurchaseStatus(p.status)]),
+                (
+                    ("Unidades", str(p.quantity)),
+                    ("Coste total", money(inventory.purchase_total_cost(p), p.currency)),
+                ),
+            )
+            for p in purchases
+        ],
+        lambda chosen: _purchase_detail(page, by_id[chosen]),
+    )
 
 
 def _export_purchases(page: Page, purchases: list[Purchase]) -> list[dict[str, object]]:
@@ -283,6 +302,9 @@ def _sales(page: Page, sales: list[Sale], report: results.ResultsReport) -> None
         remember("only_waiting")
         if st.toggle("Ver solo las pendientes de cobro", key="only_waiting"):
             sales = waiting
+    if page.simple:
+        _sale_cards(page, sales, report)
+        return
     st.caption("Marca una fila para ver su detalle y su historial.")
     rows = []
     for sale in sales:
@@ -303,14 +325,35 @@ def _sales(page: Page, sales: list[Sale], report: results.ResultsReport) -> None
                 "Modo": "SIMULADA" if sale.inventory_lot.purchase.is_simulated else "Real",
             }
         )
-    chosen = _selected(
-        "sales", sales, rows, SALE_COLORS, hidden=("Venta", "Modo") if page.simple else ()
-    )
-    if not page.simple:
-        download_csv("Descargar estas ventas (CSV)", "ventas", _export_sales(page, sales))
+    chosen = _selected("sales", sales, rows, SALE_COLORS)
+    download_csv("Descargar estas ventas (CSV)", "ventas", _export_sales(page, sales))
     if chosen:
         with st.container(border=True):
             _sale_detail(page, chosen, report)
+
+
+def _sale_cards(page: Page, sales: list[Sale], report: results.ResultsReport) -> None:
+    cards = []
+    for sale in sales:
+        profit = inventory.sale_realized_profit(sale)
+        facts = [
+            ("Unidades", str(sale.quantity)),
+            ("Importe", money(sale.gross_sale_minor, sale.currency)),
+        ]
+        if profit is not None:
+            facts.append(("Resultado", money(profit, sale.currency)))
+        elif _collection(sale) != "—":
+            facts.append(("Cobro", "Pendiente"))
+        cards.append(
+            variant_card(
+                sale.id,
+                sale.inventory_lot.variant,
+                (status_text(sale.status), SALE_COLORS[SaleStatus(sale.status)]),
+                facts,
+            )
+        )
+    by_id = {s.id: s for s in sales}
+    show_cards("sales", cards, lambda chosen: _sale_detail(page, by_id[chosen], report))
 
 
 def _collection(sale: Sale) -> str:

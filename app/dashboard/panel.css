@@ -96,6 +96,22 @@ h1 {
   background: #171717;
 }
 
+/* Lista de tarjetas: el nombre manda y las cifras acompañan. */
+[class*="st-key-card_"][class*="_item_"] {
+  gap: 0.5rem;
+}
+[class*="_item_"] > [data-testid="stElementContainer"]:first-child [data-testid="stText"] {
+  font-weight: 600;
+  font-size: 1.0625rem;
+}
+[class*="_item_"] [data-testid="stHorizontalBlock"] {
+  row-gap: 0.5rem;
+}
+[class*="_item_"] [data-testid="stMetricValue"],
+[class*="_item_"] [data-testid="stMetricValue"] p {
+  font-size: 1.125rem;
+}
+
 [data-testid="stBaseButton-primary"],
 [data-testid="stBaseButton-primaryFormSubmit"] {
   border-color: #3ecf8e80;
