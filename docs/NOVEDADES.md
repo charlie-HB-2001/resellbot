@@ -9,6 +9,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - En modo Sencillo, cada página te recuerda el paso que toca, con un botón que abre su formulario. Hay dos
   pasos nuevos: marcar la compra como recibida y anotar el cobro.
 - «La he comprado: apuntarla»: desde una oportunidad, abre la compra con el precio y los gastos ya escritos.
+- En el móvil y en modo Sencillo, la cabecera ocupa menos y el aviso de simulación completo sale solo en
+  «Resumen». Los datos ficticios se ofrecen solo mientras no hayas añadido ningún producto.
 - La talla que estabas mirando sale elegida en los demás formularios.
 
 ## 0.11.0 (25/12/2026)

@@ -62,7 +62,8 @@ def _start(page: Page) -> None:
     st.subheader("Paso a paso")
     show_all_steps(page)
     st.caption(
-        "¿Solo quieres probar? En «Producto», «Añadir datos» puedes cargar productos ficticios. "
+        "¿Solo quieres probar? Antes de añadir tu primer producto, en «Producto», «Añadir datos», "
+        "puedes cargar productos ficticios. "
         "Salen marcados como DEMO."
     )
 

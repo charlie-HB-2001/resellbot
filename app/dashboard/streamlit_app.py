@@ -57,6 +57,7 @@ from app.infrastructure.database.migrate import (
 from app.infrastructure.database.session import create_db_engine, create_session_factory
 from app.infrastructure.logging import configure_logging
 
+HOME = "Resumen"
 PRODUCT = "Producto"
 STEP_PAGES = {PRODUCT, "Oportunidades", "Inventario", "Operaciones"}
 
@@ -249,6 +250,7 @@ def main() -> None:
         view.purpose,
         simulation=settings.simulation_mode,
         cloud=on_community_cloud(),
+        brief=simple and view.title != HOME,
     )
     if simple and view.pro_only:
         st.info("Esta página es del modo Pro: tiene más detalle y no sale en el menú sencillo.")

@@ -90,6 +90,7 @@ SIZE_SYSTEMS = {
     "US W": "US de mujer",
     "UK": "UK",
 }
+SOURCE_EXAMPLE = "Dónde lo has visto: Wallapop, StockX…"
 SKU_HELP = "El código de modelo que viene en la caja, por ejemplo DD1391-100."
 SIMPLE_KINDS = [ObservationType.COMPLETED_SALE, ObservationType.ACTIVE_LISTING]
 PERIODS = {
@@ -233,14 +234,20 @@ def _heading(page: Page, product: Product, linked_drops: list[Drop]) -> None:
             else "ninguno con fecha"
         ),
     }
-    st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
+    if page.simple:
+        # Lo vacío y lo que lleva a páginas del modo Pro solo ocupa sitio.
+        facts = {"Categoría": facts["Categoría"], "SKU": facts["SKU"]}
+        facts = {name: value for name, value in facts.items() if value != "sin indicar"}
+    if facts:
+        st.text(" · ".join(f"{name}: {value}" for name, value in facts.items()))
     urls = [d.official_url for d in (*coming, *linked_drops) if is_web_url(d.official_url)]
     if urls:
         st.link_button("Abrir la página oficial", urls[0], icon=":material/open_in_new:")
 
 
 def _summary(page: Page, product: Product) -> None:
-    st.text(product.description or "Sin descripción.")
+    if product.description or not page.simple:
+        st.text(product.description or "Sin descripción.")
     if not product.variants:
         st.info(f"Este producto no tiene tallas. Añade la primera en «{ADD_DATA}».")
         return
@@ -250,14 +257,20 @@ def _summary(page: Page, product: Product) -> None:
     row.metric("Precios guardados", len(observations), width="content")
     row.metric("De ellos, ventas completadas", len(sales), width="content")
     row.metric("Precio más reciente", _last_date(page, observations), width="content")
-    st.markdown("**Variantes**")
+    st.markdown("**Tallas**" if page.simple else "**Variantes**")
     st.dataframe(
         [
             {
                 "Talla": v.size,
                 "SKU": v.sku or "—",
-                "Color": v.colorway or "Desconocido",
-                "Región": v.region or "Desconocida",
+                **(
+                    {}
+                    if page.simple
+                    else {
+                        "Color": v.colorway or "Desconocido",
+                        "Región": v.region or "Desconocida",
+                    }
+                ),
                 "Precios": len(_in_use(v.observations)),
                 "Precio más reciente": _last_date(page, _in_use(v.observations)),
             }
@@ -531,14 +544,15 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
         _variant_form(session, product, simple=page.simple)
     if variant:
         _observation_form(session, page.settings, variant, simple=page.simple)
-        _paste_form(session, page.settings, variant)
+        _paste_form(session, page.settings, variant, simple=page.simple)
     if product:
         _edit_product(session, product)
     if variant:
         _edit_variant(session, variant, simple=page.simple)
     if not page.simple:
         _csv_import(session, page.settings)
-    _connector_data(session, page.settings)
+    # En Sencillo, los ficticios son para probar antes de empezar, no para mezclarlos con lo tuyo.
+    _connector_data(session, page.settings, demo=not page.simple or product is None)
 
 
 def _size_fields(form: str) -> Callable[[], str]:
@@ -735,9 +749,11 @@ def _show_preview(parsed: FetchResult, preview: ImportReport, timezone: ZoneInfo
         st.info("El archivo no tiene filas con datos.")
 
 
-def _connector_data(session: Session, settings: Settings) -> None:
+def _connector_data(session: Session, settings: Settings, *, demo: bool) -> None:
     for key, connector in build_connectors(settings).items():
         info = connector.info
+        if info.source_type == SourceType.DEMO and not demo:
+            continue
         st.markdown(f"**{info.source_name}**: {info.permission_note}.")
         if st.button("Cargar datos de esta fuente", key=f"run_{key}"):
 
@@ -757,7 +773,7 @@ def _observation_form(
         st.text(f"Se guarda en: {title}")
         st.caption("Un anuncio es un precio pedido. Usa «Venta completada» solo si se vendió.")
         left, right = st.columns(2)
-        source = left.text_input("Fuente", key="obs_source")
+        source = left.text_input("Fuente", key="obs_source", placeholder=SOURCE_EXAMPLE)
         kinds = SIMPLE_KINDS if simple else list(ObservationType)
         kind = left.selectbox("Tipo", kinds, format_func=label, key="obs_type")
         price = left.text_input("Precio", key="obs_price")
@@ -796,7 +812,7 @@ def _observation_form(
             submit(session, save_observation)
 
 
-def _paste_form(session: Session, settings: Settings, variant: Variant) -> None:
+def _paste_form(session: Session, settings: Settings, variant: Variant, *, simple: bool) -> None:
     title = products.variant_label(variant)
     with form_expander("Pegar varios precios", "paste_expander"), st.form("paste"):
         st.text(f"Se guardan en: {title}")
@@ -812,7 +828,7 @@ def _paste_form(session: Session, settings: Settings, variant: Variant) -> None:
             placeholder="31/12/2026 189,50\n30/12/2026 18:30 192",
         )
         left, right = st.columns(2)
-        source = left.text_input("Fuente", key="paste_source")
+        source = left.text_input("Fuente", key="paste_source", placeholder=SOURCE_EXAMPLE)
         kind = left.selectbox(
             "Tipo",
             [ObservationType.COMPLETED_SALE, ObservationType.ACTIVE_LISTING],
@@ -824,7 +840,9 @@ def _paste_form(session: Session, settings: Settings, variant: Variant) -> None:
         condition = right.selectbox(
             "Condición", [Condition.NEW, Condition.USED], format_func=label, key="paste_condition"
         )
-        region = right.text_input("Región (vacía si no se conoce)", key="paste_region")
+        region = ""
+        if not simple:
+            region = right.text_input("Región (vacía si no se conoce)", key="paste_region")
         if st.form_submit_button("Guardar precios"):
 
             def save() -> str:
