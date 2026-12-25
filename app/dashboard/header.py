@@ -18,9 +18,15 @@ ORIGINS = (
 )
 
 
-def show_header(title: str, purpose: str, *, simulation: bool, cloud: bool) -> DeltaGenerator:
-    """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada."""
-    with st.container(key="page_header"):
+def show_header(
+    title: str, purpose: str, *, simulation: bool, cloud: bool, brief: bool = False
+) -> DeltaGenerator:
+    """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada.
+
+    ``brief`` deja solo la etiqueta del modo y, en el móvil, quita el dibujo: es para las páginas
+    que se abren a trabajar, donde lo útil debe quedar a la vista.
+    """
+    with st.container(key="page_header_brief" if brief else "page_header"):
         st.title(title)
         st.write(purpose)
         status = st.container(horizontal=True, vertical_alignment="center")
@@ -35,6 +41,8 @@ def show_header(title: str, purpose: str, *, simulation: bool, cloud: bool) -> D
             "compras y ventas, abre ResellBot en tu equipo.",
             icon=":material/cloud_off:",
         )
+    elif brief:
+        pass
     elif simulation:
         st.caption(
             "Lo que registres se guarda como simulado, aparte de lo real. Para registrar "

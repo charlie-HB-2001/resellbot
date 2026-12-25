@@ -125,6 +125,27 @@ def test_changing_mode_with_a_pro_tab_open(panel: AppTest, variant: Variant) -> 
         _switch(panel, "pro")
 
 
+def test_simple_product_page_shows_only_what_is_needed(panel: AppTest, session: Session) -> None:
+    panel.run()
+    assert "SIMULATION_MODE=false" in _texts(panel)
+    _go(panel, "Producto")
+    assert "SIMULATION_MODE=false" not in _texts(panel)
+    demo = "Cargar datos de esta fuente"
+    panel.session_state["product_tabs"] = "Añadir datos"
+    panel.run()
+    assert demo in [b.label for b in panel.button]
+    session.add(Variant(product=Product(brand="Marca", name="Modelo"), size="EU 42"))
+    session.commit()
+    panel.run()
+    assert demo not in [b.label for b in panel.button]
+    assert "Región" not in panel.dataframe[0].value.columns
+    assert "sin indicar" not in _texts(panel) and "Sin descripción" not in _texts(panel)
+    _switch(panel, "pro")
+    assert "Región" in panel.dataframe[0].value.columns
+    assert "Variantes: 1" in _texts(panel) and "SIMULATION_MODE=false" in _texts(panel)
+    assert demo in [b.label for b in panel.button]
+
+
 def test_simple_calculator_answers_yes_or_no(panel: AppTest) -> None:
     panel.run()
     _go(panel, "Calculadora")

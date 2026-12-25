@@ -47,7 +47,7 @@ h1 {
   letter-spacing: -0.03em;
 }
 
-.st-key-page_header {
+[class*="st-key-page_header"] {
   padding: 1.75rem 1.5rem;
   border: 1px solid #2e2e2e;
   border-radius: 0.75rem;
@@ -187,6 +187,14 @@ h1 {
     background:
       url("app/static/banner.png") right top / auto 72px no-repeat,
       #121212;
+  }
+  .st-key-page_header_brief {
+    padding: 1rem;
+    background: #121212;
+  }
+  .st-key-page_header_brief h1 {
+    padding: 0;
+    font-size: 1.75rem;
   }
   .login-art {
     min-height: 9rem;
