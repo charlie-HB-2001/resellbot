@@ -24,6 +24,7 @@ from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import (
     Opportunity,
     Product,
+    Sale,
     Variant,
 )
 
@@ -316,6 +317,37 @@ def test_from_the_opportunity_to_the_purchase_without_typing_again(
     _click(panel, "Revisar compra")
     _click(panel, "Guardar compra")
     assert "Paso 5 de 7" in _texts(panel)
+
+
+def test_sale_fee_can_be_a_percentage(session: Session, variant: Variant, panel: AppTest) -> None:
+    inventory.create_purchase(
+        session,
+        variant_id=variant.id,
+        quantity=1,
+        unit_purchase_price_minor=10000,
+        status=PurchaseStatus.RECEIVED,
+        simulation=True,
+    )
+    session.commit()
+    panel.run()
+    _go(panel, "Inventario")
+    _click(panel, "Apuntar la venta")
+    assert "Lote" not in [s.label for s in panel.selectbox]
+    panel.text_input(key="sale_gross").input("189,99")
+    panel.text_input(key="sale_fee").input("200 %")
+    next(b for b in panel.button if b.label == "Revisar venta").click().run()
+    assert "no puede superar el 100 %" in panel.error[0].value
+    panel.text_input(key="sale_fee").input("9,5 %")
+    _click(panel, "Revisar venta")
+    _click(panel, "Guardar venta")
+    sale = session.scalar(select(Sale))
+    assert (sale.gross_sale_minor, sale.platform_fee_minor) == (18999, 1805)
+    # Al venderse por otro importe, el porcentaje se aplica al importe final.
+    panel.text_input(key=f"gross_sale_minor_{sale.id}").input("180")
+    panel.text_input(key=f"platform_fee_minor_{sale.id}").input("10%")
+    _click(panel, "Guardar cambio")
+    session.expire_all()
+    assert (sale.gross_sale_minor, sale.platform_fee_minor) == (18000, 1800)
 
 
 def test_first_step_without_products(session: Session) -> None:

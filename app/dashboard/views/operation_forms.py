@@ -27,10 +27,23 @@ from app.dashboard.common import (
     variant_select,
 )
 from app.dashboard.components import empty_state
-from app.dashboard.formatting import amount, editable_amount, label, local_time, local_to_utc, money
+from app.dashboard.formatting import (
+    amount,
+    editable_amount,
+    label,
+    local_time,
+    local_to_utc,
+    money,
+    percent_to_basis_points,
+)
 from app.domain.models import PurchaseStatus, RecordType, SaleStatus
 from app.domain.money import BASE_CURRENCY
-from app.domain.profitability import AcquisitionCosts, allocate_unit_costs, net_sale_revenue
+from app.domain.profitability import (
+    AcquisitionCosts,
+    SellingCosts,
+    allocate_unit_costs,
+    net_sale_revenue,
+)
 from app.infrastructure.database.models import InventoryLot, Purchase, Sale, Variant
 
 IGNORE_LIMITS = "Registrar aunque supere un límite de capital"
@@ -53,6 +66,7 @@ FIELD_LABELS = {
     "marketplace": "Dónde",
     "sale_reference": "Referencia de la venta",
 }
+FEE_HELP = "En dinero, o en porcentaje de la venta: por ejemplo, 10 %."
 SETTLE = "Marcar como cobrada (liquidada)"
 # Estos cambios no tienen vuelta atrás: piden una confirmación aparte.
 FINAL_PURCHASE = (PurchaseStatus.CANCELLED, PurchaseStatus.RETURNED)
@@ -102,6 +116,15 @@ def _keep_draft(form: str, prefix: str, data: dict[str, Any]) -> None:
 
 def _edit_draft(form: str) -> None:
     st.session_state.update(st.session_state.pop(draft_key(form))["written"])
+
+
+def _fee(text: str, gross_minor: int, currency: str) -> int:
+    """La comisión en dinero, aunque se escriba en porcentaje: ``10 %`` de la venta."""
+    number = text.strip()
+    if not number.endswith("%"):
+        return amount(text, "Comisión", currency)
+    rate = percent_to_basis_points(number.removesuffix("%"), "Comisión")
+    return SellingCosts(rate, 0).fees_minor(gross_minor)
 
 
 def _review(
@@ -372,6 +395,13 @@ def _change_summary(title: str, before: str, after: str, effect: str, settings: 
 # --- Ventas -------------------------------------------------------------------
 
 
+def _lot_text(lot: InventoryLot, *, simple: bool) -> str:
+    name, left = products.variant_label(lot.variant), f"{lot.quantity_available} disponibles"
+    if simple:
+        return f"{name} · {left} · compra {lot.purchase_id}"
+    return f"{lot.id} · {name} · {left} · {lot.currency}"
+
+
 def sale_form(page: Page, lots: list[InventoryLot]) -> None:
     if not lots:
         st.info("Para anotar un anuncio o una venta hace falta una compra recibida con unidades.")
@@ -388,22 +418,16 @@ def sale_form(page: Page, lots: list[InventoryLot]) -> None:
             st.markdown("**Producto**")
             left, right = st.columns([3, 1])
             lot_id = left.selectbox(
-                "Lote",
+                "Lo que vendes" if page.simple else "Lote",
                 list(by_id),
-                format_func=texts(
-                    by_id,
-                    lambda i: (
-                        f"{i} · {products.variant_label(by_id[i].variant)} · "
-                        f"{by_id[i].quantity_available} disponibles · {by_id[i].currency}"
-                    ),
-                ),
+                format_func=texts(by_id, lambda i: _lot_text(by_id[i], simple=page.simple)),
                 key="sale_lot",
             )
             quantity = right.number_input("Unidades", min_value=1, value=1, key="sale_quantity")
-            st.markdown("**Importe y costes, en la moneda del lote**")
+            st.markdown(f"**Importe y costes{'' if page.simple else ', en la moneda del lote'}**")
             left, right = st.columns(2)
             gross = left.text_input("Importe total", key="sale_gross")
-            fee = right.text_input("Comisión total", "0", key="sale_fee")
+            fee = right.text_input("Comisión total", "0", key="sale_fee", help=FEE_HELP)
             shipping = left.text_input("Envío de salida", "0", key="sale_shipping")
             other = right.text_input("Otros costes", "0", key="sale_other")
             st.markdown("**Estado y fecha**")
@@ -433,11 +457,12 @@ def sale_form(page: Page, lots: list[InventoryLot]) -> None:
         try:
             if status == SaleStatus.LISTED and day:
                 raise ValueError("Un anuncio no lleva fecha de venta: déjala vacía")
+            gross_minor = amount(gross, "Importe total", currency)
             data = {
                 "inventory_lot_id": lot_id,
                 "quantity": int(quantity),
-                "gross_sale_minor": amount(gross, "Importe total", currency),
-                "platform_fee_minor": amount(fee, "Comisión", currency),
+                "gross_sale_minor": gross_minor,
+                "platform_fee_minor": _fee(fee, gross_minor, currency),
                 "outbound_shipping_minor": amount(shipping, "Envío", currency),
                 "other_costs_minor": amount(other, "Otros costes", currency),
                 "status": status,
@@ -463,7 +488,11 @@ def _sale_review(page: Page, lot: InventoryLot, data: dict[str, Any]) -> None:
     )
     facts = {
         "Producto": products.variant_label(lot.variant),
-        "Lote": f"{lot.id}, con {lot.quantity_available} disponibles",
+        **(
+            {"Disponibles": str(lot.quantity_available)}
+            if page.simple
+            else {"Lote": f"{lot.id}, con {lot.quantity_available} disponibles"}
+        ),
         "Unidades": str(data["quantity"]),
         "Importe total": money(data["gross_sale_minor"], currency),
         "Comisión, envío y otros": " + ".join(
@@ -471,7 +500,9 @@ def _sale_review(page: Page, lot: InventoryLot, data: dict[str, Any]) -> None:
             for name in ("platform_fee_minor", "outbound_shipping_minor", "other_costs_minor")
         ),
         "Quedaría después de esos costes": money(net, currency),
-        "Coste por unidad del lote": money(lot.unit_cost_basis_minor, currency),
+        "Lo que te costó cada unidad" if page.simple else "Coste por unidad del lote": money(
+            lot.unit_cost_basis_minor, currency
+        ),
         "Estado": status_text(status),
         "Fecha de venta": (
             "no se ha vendido"
@@ -534,7 +565,8 @@ def sale_status_form(page: Page, sales: list[Sale]) -> None:
                 ("other_costs_minor", "Otros costes finales"),
             ):
                 stored = editable_amount(getattr(sale, name), sale.currency)
-                fields[name] = st.text_input(title, stored, key=f"{name}_{sale_id}")
+                tip = FEE_HELP if name == "platform_fee_minor" else None
+                fields[name] = st.text_input(title, stored, key=f"{name}_{sale_id}", help=tip)
         restock = False
         if status is SaleStatus.REFUNDED:
             fields["refund_minor"] = st.text_input("Importe reembolsado", key=f"refund_{sale_id}")
@@ -556,8 +588,14 @@ def sale_status_form(page: Page, sales: list[Sale]) -> None:
 
             def move() -> str:
                 changes = {
-                    name: amount(text, "Importe", sale.currency) for name, text in fields.items()
+                    name: amount(text, "Importe", sale.currency)
+                    for name, text in fields.items()
+                    if name != "platform_fee_minor"
                 }
+                if "platform_fee_minor" in fields:
+                    changes["platform_fee_minor"] = _fee(
+                        fields["platform_fee_minor"], changes["gross_sale_minor"], sale.currency
+                    )
                 changes |= (
                     {"settled_at": datetime.now(UTC)} if status is None else {"status": status}
                 )
