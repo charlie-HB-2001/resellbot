@@ -44,6 +44,7 @@ from app.dashboard.views import (
     opportunities,
     overview,
     product,
+    settings_page,
     system,
 )
 from app.infrastructure.database.backup import BackupError
@@ -59,6 +60,7 @@ from app.infrastructure.logging import configure_logging
 
 HOME = "Resumen"
 PRODUCT = "Producto"
+SETTINGS = "Ajustes"
 STEP_PAGES = {PRODUCT, "Oportunidades", "Inventario", "Operaciones"}
 
 
@@ -138,6 +140,13 @@ SECTIONS = {
     "Configuración": (
         View(
             "Tarifas", "tarifas", "percent", "Comisiones de cada marketplace y región.", fees.render
+        ),
+        View(
+            SETTINGS,
+            "ajustes",
+            "tune",
+            "Conexiones, avisos y presupuesto, sin tocar archivos.",
+            settings_page.render,
         ),
         View(
             "Fuentes y sistema",

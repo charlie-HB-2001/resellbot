@@ -70,6 +70,7 @@ PAGES = (
     "Operaciones",
     "Lanzamientos",
     "Tarifas",
+    "Ajustes",
     "Backtesting",
     "Fuentes y sistema",
     "Cómo funciona",
@@ -770,7 +771,7 @@ def test_published_app_never_invites_real_data(
     for page in ("Resumen", "Operaciones", "Fuentes y sistema"):
         _go(panel, page)
         assert any("se pierde cuando se reinicia" in w.value for w in panel.main.warning)
-        assert not any("SIMULATION_MODE=false" in c.value for c in panel.caption)
+        assert not any("cámbialo en «Ajustes»" in c.value for c in panel.caption)
     assert any("no puede funcionar" in c.value for c in panel.caption)
 
 

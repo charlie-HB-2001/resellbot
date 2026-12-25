@@ -31,7 +31,8 @@ pip install -e ".[dev]"
 cp .env.example .env               # Windows: copy .env.example .env
 ```
 
-Edita `.env` si lo necesitas. Nunca subas `.env` al repositorio.
+Las claves, los avisos y el presupuesto se cambian en «Ajustes», que edita `.env` por ti. El resto, a mano.
+Nunca subas `.env` al repositorio.
 
 Crea la base de datos (o actualízala tras descargar cambios):
 
@@ -72,7 +73,7 @@ Para probarlo sin datos propios, abre «Producto», ve a «Añadir datos» si ya
 alguno y pulsa «Cargar datos de esta fuente»: añade productos **ficticios** marcados como DEMO.
 
 Páginas: Inicio (Resumen), Mercado (Calculadora, Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
-Operaciones), Análisis (Backtesting), Configuración (Tarifas, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
+Operaciones), Análisis (Backtesting), Configuración (Tarifas, Ajustes, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
 La estética está en `.streamlit/config.toml` (colores y tipografía) y `app/dashboard/panel.css` (el resto).

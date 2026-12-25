@@ -128,9 +128,9 @@ def test_changing_mode_with_a_pro_tab_open(panel: AppTest, variant: Variant) -> 
 
 def test_simple_product_page_shows_only_what_is_needed(panel: AppTest, session: Session) -> None:
     panel.run()
-    assert "SIMULATION_MODE=false" in _texts(panel)
+    assert "cámbialo en «Ajustes»" in _texts(panel)
     _go(panel, "Producto")
-    assert "SIMULATION_MODE=false" not in _texts(panel)
+    assert "cámbialo en «Ajustes»" not in _texts(panel)
     demo = "Cargar datos de esta fuente"
     panel.session_state["product_tabs"] = "Añadir datos"
     panel.run()
@@ -143,7 +143,7 @@ def test_simple_product_page_shows_only_what_is_needed(panel: AppTest, session: 
     assert "sin indicar" not in _texts(panel) and "Sin descripción" not in _texts(panel)
     _switch(panel, "pro")
     assert "Región" in panel.dataframe[0].value.columns
-    assert "Variantes: 1" in _texts(panel) and "SIMULATION_MODE=false" in _texts(panel)
+    assert "Variantes: 1" in _texts(panel) and "cámbialo en «Ajustes»" in _texts(panel)
     assert demo in [b.label for b in panel.button]
 
 

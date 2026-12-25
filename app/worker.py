@@ -14,11 +14,18 @@ from uuid import uuid4
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.application import flags
+from app.application.settings_editor import SettingsWatch
 from app.application.tasks import TaskServices, build_tasks
 from app.config import Settings
 from app.infrastructure.connectors.registry import build_connectors
 from app.infrastructure.scheduler import TaskScheduler
-from app.infrastructure.telegram.client import TelegramClient, build_client, build_notifier
+from app.infrastructure.telegram.client import (
+    POLL_SECONDS,
+    TIMEOUT_SECONDS,
+    TelegramClient,
+    build_client,
+    build_notifier,
+)
 from app.infrastructure.telegram.polling import poll_forever
 
 logger = logging.getLogger(__name__)
@@ -36,6 +43,7 @@ class Worker:
         settings: Settings,
         sessions: sessionmaker[Session],
         client: TelegramClient | None = None,
+        watch: SettingsWatch | None = None,
     ) -> None:
         self._settings = settings
         self._sessions = sessions
@@ -44,6 +52,8 @@ class Worker:
         services = TaskServices(settings, build_notifier(settings), build_connectors(settings))
         self.scheduler = TaskScheduler(sessions, build_tasks(services))
         self.stop_event = threading.Event()
+        self._watch = SettingsWatch() if watch is None else watch
+        self.reload_requested = False
 
     def _beat(self) -> None:
         with self._sessions() as session:
@@ -57,7 +67,10 @@ class Worker:
             session.commit()
 
     def run(self) -> None:
-        """Bloquea hasta que se active ``stop_event``."""
+        """Bloquea hasta que se active ``stop_event`` o cambie la configuración.
+
+        En ese caso ``reload_requested`` queda activo: hay que crear otro ``Worker``.
+        """
         self._beat()
         with self._sessions() as session:
             # Al arrancar puede haber cambiado el token: se le da otra oportunidad.
@@ -84,9 +97,16 @@ class Worker:
                     raise
                 except Exception as exc:
                     logger.error("No se pudo guardar la señal de vida", exc_info=exc)
+                if self._watch.changed():
+                    self.reload_requested = True
+                    logger.info("La configuración ha cambiado: se vuelve a cargar")
+                    break
         finally:
             self.stop_event.set()
             self.scheduler.stop()
+            if self.reload_requested and polling is not None:
+                # Telegram no admite dos lecturas a la vez del mismo bot.
+                polling.join(POLL_SECONDS + TIMEOUT_SECONDS)
             self._forget()
             logger.info("Programador detenido")
 

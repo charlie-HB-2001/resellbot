@@ -128,6 +128,16 @@ PAGES = {
         "Una vez guardada, la usan la Calculadora, Oportunidades e Inventario.",
         ("«Probar una tarifa» calcula lo que te quedaría de una venta de ejemplo.",),
     ),
+    "Ajustes": PageGuide(
+        "Las claves, los avisos y el presupuesto, sin abrir ningún archivo.",
+        (
+            "Elige si lo que apuntas es de práctica o real.",
+            "Pega la clave de cada servicio, guárdala y pulsa «Probar».",
+            "Pon cuánto dinero quieres dedicar y qué parte no se toca.",
+        ),
+        "Solo se puede cambiar en el equipo donde está instalado. Las claves no se vuelven a "
+        "enseñar.",
+    ),
     "Fuentes y sistema": PageGuide(
         "La sala de máquinas: tareas automáticas, Telegram, conexiones de precios y copias.",
         (
@@ -193,8 +203,8 @@ QUESTIONS = (
     Question(
         "¿Qué es SIMULACIÓN?",
         "Un modo para practicar: lo que registras se guarda aparte y no se mezcla con lo real. "
-        "No tiene que ver con Sencillo y Pro. Para anotar operaciones reales, pon "
-        "`SIMULATION_MODE=false` en el archivo `.env` de tu equipo y reinicia.",
+        "No tiene que ver con Sencillo y Pro. Para anotar operaciones reales, "
+        "cámbialo en «Ajustes», en el panel de tu equipo.",
     ),
     Question(
         "¿De dónde salen los precios?",

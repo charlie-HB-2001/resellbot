@@ -2,6 +2,13 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.14.0 (25/12/2026)
+
+- «Ajustes»: página nueva para poner las claves de Packet, GOAT, StockX y Telegram, elegir entre práctica y
+  real, y cambiar los avisos y el presupuesto. Ya no hace falta abrir el archivo `.env` ni reiniciar.
+  Cada conexión se puede probar, y Telegram busca tu chat solo.
+- En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
+
 ## 0.13.0 (25/12/2026)
 
 - Tus dibujos en el panel: una zapatilla junto al nombre ResellBot y otra de fondo en la cabecera de cada

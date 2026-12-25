@@ -15,7 +15,7 @@ vende. Usa el panel en tu equipo, no en Streamlit Community Cloud, que pierde lo
 ## La operación
 
 1. Haz una copia: `python scripts/backup_db.py backup`.
-2. Pon `SIMULATION_MODE=false` en `.env` y reinicia. Lo simulado queda aparte.
+2. En «Ajustes», pasa a modo real. Lo simulado queda aparte.
 3. Calcula la oportunidad. Sigue solo si el resultado es «Revisar» y el escenario
    **conservador** deja beneficio. «Cuánto pagar como máximo por unidad» te da el tope: no lo
    superes en la tienda.

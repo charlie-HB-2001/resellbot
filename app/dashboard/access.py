@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import streamlit as st
@@ -12,6 +13,7 @@ from app.config import Settings
 from app.dashboard.style import LOGO
 
 CLOUD_DOMAIN = ".streamlit.app"
+CLOUD_FOLDER = Path("/mount/src")  # donde Community Cloud pone el código
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
 FAILURE_DELAY_SECONDS = 1.0
 
@@ -35,6 +37,21 @@ def is_cloud_address(address: str | None) -> bool:
 def on_community_cloud() -> bool:
     """La base de datos de Streamlit Community Cloud se borra al reiniciar la aplicación."""
     return is_cloud_address(st.context.headers.get("Host")) or is_cloud_address(st.context.url)
+
+
+def settings_locked(settings: Settings) -> str | None:
+    """Por qué no se puede cambiar la configuración desde aquí, o ``None`` si se puede."""
+    if on_community_cloud() or CLOUD_FOLDER in Path.cwd().parents:
+        return (
+            "Esta es la app publicada y la puede abrir cualquiera: aquí no se guardan claves ni "
+            "ajustes. Abre el panel de tu equipo, con el acceso directo «ResellBot - Panel»."
+        )
+    if settings.dashboard_password is None and not is_local_host(st.context.headers.get("Host")):
+        return (
+            "Este panel se está abriendo desde otro equipo y no pide contraseña. Ábrelo en el "
+            "equipo donde está instalado, o define DASHBOARD_PASSWORD (ver docs/SEGURIDAD.md)."
+        )
+    return None
 
 
 def is_allowed(settings: Settings) -> bool:

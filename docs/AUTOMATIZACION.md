@@ -62,6 +62,8 @@ conexión antes de confirmarlo, ese aviso puede llegar dos veces.
 
 ## 3. Telegram
 
+Lo más fácil es «Ajustes > Telegram»: pega el token y pulsa «Buscar mi chat». A mano:
+
 1. Habla con [@BotFather](https://t.me/BotFather), usa `/newbot` y copia el token.
 2. Escribe cualquier mensaje a tu bot.
 3. Averigua tu chat ID: abre `https://api.telegram.org/bot<TOKEN>/getUpdates` en tu

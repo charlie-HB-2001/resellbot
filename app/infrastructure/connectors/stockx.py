@@ -11,6 +11,7 @@ import json
 import os
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from app.domain.errors import ErrorKind
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
 from app.domain.money import BASE_CURRENCY, MoneyError, parse_amount
 from app.infrastructure.connectors.base import (
+    KNOWN_SKU,
     Availability,
     CatalogVariant,
     ConnectorError,
@@ -254,6 +256,19 @@ class StockXConnector(MarketConnector):
         if self._auth.connected:
             return Availability(True)
         return Availability(False, f"StockX sin conectar. {CONNECT_HINT}")
+
+    def check(self) -> None:
+        headers = {
+            "Authorization": f"Bearer {self._auth.access_token()}",
+            "x-api-key": self._api_key,
+        }
+        with (
+            httpx.Client(
+                timeout=TIMEOUT_SECONDS, transport=self._transport, headers=headers
+            ) as client,
+            suppress(ValueError),
+        ):  # responde, aunque no tenga ese producto
+            self._find_product(client, KNOWN_SKU)
 
     def fetch(self, scope: FetchScope) -> FetchResult:
         groups: dict[str, list[CatalogVariant]] = {}

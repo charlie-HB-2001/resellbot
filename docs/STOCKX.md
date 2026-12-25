@@ -16,7 +16,8 @@ pedidos: solo consulta el catálogo.
 1. Pide acceso en [developer.stockx.com](https://developer.stockx.com). StockX decide si lo aprueba.
 2. Lee sus [condiciones](https://developer.stockx.com/portal/license-agreement) y resuelve la duda
    de abajo antes de poner `STOCKX_TERMS_ACCEPTED=true`.
-3. Crea una aplicación con una dirección de retorno y copia sus datos a `.env`:
+3. Crea una aplicación con una dirección de retorno y copia sus datos en «Ajustes > StockX».
+   O a mano, en `.env`:
 
    ```
    STOCKX_API_KEY=
@@ -28,7 +29,7 @@ pedidos: solo consulta el catálogo.
 
 4. Ejecuta `python scripts/connect_stockx.py`, inicia sesión en el enlace y pega la dirección a la
    que te lleva.
-5. Reinicia el programador y el panel.
+5. Si has editado `.env` a mano, reinicia el panel. El programador lo nota solo.
 
 Desde entonces se consulta como mucho cada 6 horas, 20 SKU por carga. Con más SKU, las cargas se
 turnan. En «Producto» hay un botón para cargar a mano.

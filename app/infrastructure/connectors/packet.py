@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -19,6 +20,7 @@ from app.domain.models import Condition, ObservationInput, ObservationType, Sour
 from app.domain.money import BASE_CURRENCY, ExchangeRate, Money, convert
 from app.domain.sources import PACKET_STOCKX
 from app.infrastructure.connectors.base import (
+    KNOWN_SKU,
     Availability,
     CatalogVariant,
     ConnectorError,
@@ -118,6 +120,17 @@ class PacketConnector(MarketConnector):
 
     def availability(self) -> Availability:
         return Availability(True)
+
+    def check(self) -> None:
+        with (
+            httpx.Client(
+                timeout=TIMEOUT_SECONDS,
+                transport=self._transport,
+                headers={"Authorization": f"Bearer {self._api_key}"},
+            ) as client,
+            suppress(ValueError),
+        ):  # responde, aunque no tenga ese producto
+            self._find_product(client, KNOWN_SKU)
 
     def fetch(self, scope: FetchScope) -> FetchResult:
         result = FetchResult()

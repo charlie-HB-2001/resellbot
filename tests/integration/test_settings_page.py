@@ -1,0 +1,222 @@
+"""«Ajustes»: guardar claves y ajustes, probar conexiones y no poder hacerlo desde fuera."""
+
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pytest
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+from streamlit.testing.v1 import AppTest
+
+from app.application import flags
+from app.application.connectors import check_connector
+from app.application.settings_editor import save_settings
+from app.application.telegram_setup import find_private_chat
+from app.config import get_settings
+from app.dashboard import access
+from app.dashboard.views import settings_page
+from app.infrastructure.connectors.base import ConnectorError, RateLimitError
+from app.infrastructure.connectors.goat import GoatConnector
+from app.infrastructure.connectors.packet import PacketConnector
+from app.infrastructure.database.models import Source
+from app.infrastructure.database.session import create_session_factory
+from app.worker import Worker
+
+SCRIPT = Path(__file__).resolve().parents[2] / "app" / "dashboard" / "streamlit_app.py"
+NOW = datetime(2026, 12, 25, 12, tzinfo=UTC)
+
+
+@pytest.fixture
+def panel(engine: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch) -> AppTest:
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    found = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
+    pages = found._registered_pages.items()
+    found._page_hash = next(key for key, info in pages if info["page_name"] == "Ajustes")
+    return found.run()
+
+
+def _field(panel: AppTest, name: str):
+    return next(w for w in panel.text_input if w.key.startswith(f"{name}_"))
+
+
+def _press(panel: AppTest, key: str) -> None:
+    panel.button(key=key).click().run()
+    assert not panel.exception
+
+
+def _submit(panel: AppTest, form: str) -> None:
+    next(b for b in panel.button if b.form_id == form).click().run()
+    assert not panel.exception
+
+
+def test_save_a_key_without_showing_it_again(panel: AppTest) -> None:
+    _field(panel, "PACKET_API_KEY").input("clave-secreta")
+    next(c for c in panel.checkbox if "Packet" in c.label).check()
+    _submit(panel, "form_packet_stockx")
+    assert panel.success[0].value == "Packet: guardado."
+    assert get_settings().packet_api_key.get_secret_value() == "clave-secreta"
+    assert get_settings().packet_terms_accepted
+    field = _field(panel, "PACKET_API_KEY")
+    assert field.value == "" and "Guardada" in field.placeholder
+    # Guardar otra vez sin escribir nada conserva la clave.
+    _submit(panel, "form_packet_stockx")
+    assert get_settings().packet_api_key.get_secret_value() == "clave-secreta"
+    _press(panel, "remove_Packet")
+    assert get_settings().packet_api_key is None
+    assert not get_settings().packet_terms_accepted
+
+
+def test_incomplete_service_explains_what_is_missing(panel: AppTest) -> None:
+    _field(panel, "STOCKX_API_KEY").input("clave")
+    _submit(panel, "form_stockx")
+    assert "falta STOCKX_CLIENT_ID" in panel.error[0].value
+    assert not Path(".env").exists()
+
+
+def test_real_mode_needs_confirmation(panel: AppTest) -> None:
+    assert panel.button(key="switch_simulation").disabled
+    next(c for c in panel.checkbox if "de verdad" in c.label).check().run()
+    _press(panel, "switch_simulation")
+    assert not get_settings().simulation_mode
+    assert not panel.sidebar.warning
+    _press(panel, "switch_simulation")
+    assert get_settings().simulation_mode
+
+
+def test_budget_and_alerts(panel: AppTest) -> None:
+    panel.text_input(key="set_total").input("1.200,50")
+    panel.text_input(key="set_each").input("150")
+    _submit(panel, "budget")
+    limits = get_settings().capital
+    assert (limits.total_budget_minor, limits.reserve_minor) == (120050, 20000)
+    assert limits.max_per_operation_minor == 15000
+    panel.text_input(key="set_each").input("")
+    _submit(panel, "budget")
+    assert get_settings().capital.max_per_operation_minor is None
+    panel.text_input(key="set_reserve").input("5000")
+    _submit(panel, "budget")
+    assert "reserva no puede superar" in panel.error[0].value
+    panel.number_input(key="set_score").set_value(75)
+    _submit(panel, "alerts")
+    assert get_settings().alert_min_score == 75
+
+
+@pytest.mark.parametrize(
+    ("host", "password", "locked"),
+    [
+        ("localhost:8501", None, False),
+        ("192.168.1.20:8501", None, True),
+        ("192.168.1.20:8501", "una frase muy larga", False),
+        ("resellbot.streamlit.app", "una frase muy larga", True),
+    ],
+)
+def test_only_where_it_is_installed(
+    monkeypatch: pytest.MonkeyPatch, host: str, password: str | None, locked: bool
+) -> None:
+    class Context:
+        headers = {"Host": host}
+        url = f"http://{host}/"
+
+    monkeypatch.setattr(access.st, "context", Context())
+    if password:
+        monkeypatch.setenv("DASHBOARD_PASSWORD", password)
+    assert (access.settings_locked(get_settings()) is not None) == locked
+
+
+def test_locked_page_has_no_fields(
+    engine: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings_page, "settings_locked", lambda _: "Aquí no")
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    panel = AppTest.from_file(str(SCRIPT), default_timeout=30).run()
+    pages = panel._registered_pages.items()
+    panel._page_hash = next(key for key, info in pages if info["page_name"] == "Ajustes")
+    panel.run()
+    assert "Aquí no" in [i.value for i in panel.info]
+    assert not panel.text_input and not panel.number_input
+
+
+# --- Probar una conexión --------------------------------------------------------------
+
+
+def _packet(handler) -> PacketConnector:
+    return PacketConnector(
+        "clave",
+        terms_accepted=True,
+        transport=httpx.MockTransport(handler),
+        clock=lambda: NOW,
+        sleep=lambda _: None,
+    )
+
+
+def test_check_resumes_a_suspended_source(session: Session) -> None:
+    calls: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"data": []})
+
+    with pytest.raises(ConnectorError, match="rechaza la clave"):
+        check_connector(session, _packet(lambda _: httpx.Response(401)), NOW)
+    session.rollback()
+    assert "acepta la clave" in check_connector(session, _packet(answer), NOW)
+    source = session.scalar(select(Source))
+    source.suspended_at, source.last_error_kind = NOW, "permission"
+    check_connector(session, _packet(answer), NOW)
+    assert source.suspended_at is None
+    assert len(calls) == 2
+
+
+def test_check_respects_a_source_that_asks_to_wait(session: Session) -> None:
+    busy = _packet(lambda _: httpx.Response(429, headers={"Retry-After": "600"}))
+    with pytest.raises(RateLimitError):
+        check_connector(session, busy, NOW)
+
+    def never(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("no debe consultar")
+
+    with pytest.raises(RateLimitError, match="suspendida"):
+        check_connector(session, _packet(never), NOW + timedelta(minutes=5))
+
+
+def test_check_needs_the_terms(session: Session) -> None:
+    with pytest.raises(ConnectorError, match="GOAT_TERMS_ACCEPTED"):
+        check_connector(session, GoatConnector("t", terms_accepted=False), NOW)
+
+
+def test_private_chat_is_found_and_groups_are_ignored() -> None:
+    def said(chat: dict) -> dict:
+        return {"update_id": 1, "message": {"chat": chat, "text": "hola"}}
+
+    group = said({"id": -5, "type": "group", "title": "Grupo"})
+    person = said({"id": 7, "type": "private", "first_name": "Ana"})
+    assert find_private_chat([group, {"update_id": 2}]) is None
+    assert find_private_chat([person, group]).chat_id == "7"
+
+
+# --- El programador usa los cambios ---------------------------------------------------
+
+
+def test_worker_asks_to_reload_when_settings_change(
+    engine: Engine, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.worker.HEARTBEAT_SECONDS", 0.05)
+    save_settings({"ALERT_MIN_SCORE": "70"})
+    worker = Worker(get_settings(), create_session_factory(engine))
+    thread = threading.Thread(target=worker.run)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while flags.active_worker(session) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not worker.reload_requested
+        save_settings({"ALERT_MIN_SCORE": "75"})
+        thread.join(15)
+        assert not thread.is_alive() and worker.reload_requested
+    finally:
+        worker.stop_event.set()
+        thread.join(15)
+    assert flags.active_worker(session) is None

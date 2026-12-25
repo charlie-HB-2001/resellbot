@@ -253,6 +253,34 @@ def _claim(session: Session, source: Source, now: datetime) -> bool:
     return claimed.rowcount == 1
 
 
+def check_connector(
+    session: Session, connector: MarketConnector, now: datetime | None = None
+) -> str:
+    """Prueba una conexión con una consulta y, si va bien, levanta su suspensión.
+
+    ``ConnectorError`` si la fuente no responde bien. No guarda precios. El llamador hace
+    ``commit``.
+    """
+    now, info = now or datetime.now(UTC), connector.info
+    if not info.permission_verified:
+        raise ConnectorError(info.permission_note, kind=ErrorKind.CONFIGURATION)
+    source = _ensure_source(session, info)
+    waiting = source.last_error_kind == ErrorKind.RATE_LIMIT.value
+    if waiting and (reason := suspension_reason(source, now)):
+        raise RateLimitError(reason)  # pidió esperar: probar otra vez lo empeora
+    try:
+        connector.check()
+    except (LookupError, TypeError, AttributeError):
+        raise ConnectorError(f"{info.source_name} responde con un formato inesperado") from None
+    except RateLimitError as exc:
+        _record_failure(source, exc, sanitize(exc), now)
+        session.commit()
+        raise
+    _clear_failures(source)
+    session.flush()
+    return f"{info.source_name} acepta la clave y responde."
+
+
 def run_connector(
     session: Session,
     connector: MarketConnector,
