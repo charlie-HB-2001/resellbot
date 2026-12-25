@@ -1,7 +1,7 @@
-"""Conector de KicksDB con respuestas simuladas según su documentación."""
+"""Conector de Packet con respuestas simuladas según su documentación."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -15,13 +15,12 @@ from app.infrastructure.connectors.base import (
     PermissionDeniedError,
     RateLimitError,
 )
-from app.infrastructure.connectors.kicksdb import MAX_SKUS_PER_RUN, SHOPS, KicksDbConnector
+from app.infrastructure.connectors.packet import MAX_SKUS_PER_RUN, PacketConnector
 from app.infrastructure.connectors.registry import build_connectors
 
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
 RATES = """<Cube xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">
 <Cube time="2026-12-23"><Cube currency="USD" rate="1.25"/></Cube></Cube>"""
-STOCKX, GOAT = SHOPS
 
 
 def _shoe(size: str, number: int = 7, brand: str = "Nike") -> CatalogVariant:
@@ -30,10 +29,9 @@ def _shoe(size: str, number: int = 7, brand: str = "Nike") -> CatalogVariant:
 
 class Server:
     def __init__(self) -> None:
-        self.found = [{"id": "otro", "sku": "DD1391-101"}, {"id": 55, "sku": "DD1391 100"}]
         self.product = {
-            "name": "Dunk Low 'Panda'",
-            "slug": "dunk-low-panda-dd1391-100",
+            "id": "55",
+            "sku": "DD1391 100",
             "variants": [
                 {
                     "id": "v9",
@@ -47,7 +45,6 @@ class Server:
                     "lowest_ask": 200,
                     "currency": "USD",
                     "hidden": False,
-                    "available": True,
                     "updated_at": "2026-12-24T06:00:00Z",
                 },
                 {
@@ -59,6 +56,7 @@ class Server:
                 },
             ],
         }
+        self.found = [{"id": "otro", "sku": "DD1391-101"}, self.product]
         self.failure: httpx.Response | None = None
         self.requests: list[httpx.Request] = []
 
@@ -68,8 +66,7 @@ class Server:
             return httpx.Response(200, text=RATES)
         if self.failure is not None:
             return self.failure
-        found = request.url.path.endswith("/products")
-        return httpx.Response(200, json={"data": self.found if found else self.product})
+        return httpx.Response(200, json={"data": self.found})
 
 
 @pytest.fixture
@@ -79,10 +76,10 @@ def server() -> Server:
 
 @pytest.fixture
 def fetch(server: Server) -> Callable:
-    def run(*variants: CatalogVariant, shop=STOCKX):
-        connector = KicksDbConnector(
+    def run(*variants: CatalogVariant):
+        connector = PacketConnector(
             "clave-privada",
-            shop,
+            terms_accepted=True,
             transport=httpx.MockTransport(server),
             clock=lambda: NOW,
             sleep=lambda _: None,
@@ -102,41 +99,18 @@ def test_stockx_price_is_converted_to_euros(fetch, server, size: str) -> None:
     assert not result.errors
     ((number, saved),) = result.rows
     assert (number, saved.price_minor, saved.currency) == (7, 16000, "EUR")  # 200 / 1,25
-    assert (saved.source, saved.region) == ("StockX (KicksDB)", "US")
+    assert (saved.source, saved.region) == ("StockX (Packet)", "US")
     assert (saved.observation_type, saved.condition) == (ObservationType.ASK, Condition.NEW)
     assert "200,00 USD" in saved.source_reference
-    ecb, search, detail = server.requests
+    ecb, search = server.requests
     assert "authorization" not in ecb.headers
     assert search.headers["authorization"] == "Bearer clave-privada"
-    assert search.url.path == "/v3/stockx/products" and search.url.params["query"] == "DD1391-100"
-    assert detail.url.path == "/v3/stockx/products/55"
-    assert dict(detail.url.params) == {
-        "display[variants]": "true",
+    assert (search.url.host, search.url.path) == ("api.pckt.sh", "/v1/kdb/stockx/products")
+    assert dict(search.url.params) == {
+        "query": "DD1391-100",
         "market": "US",
-        "currency": "USD",
+        "display[variants]": "true",
     }
-
-
-def test_goat_price_does_not_assume_a_new_pair(fetch) -> None:
-    ((_, saved),) = fetch(_shoe("EU 42.5"), shop=GOAT).rows
-    assert (saved.source, saved.condition) == ("GOAT (KicksDB)", Condition.UNKNOWN)
-
-
-@pytest.mark.parametrize(
-    ("slug", "size", "found"),
-    [
-        ("dunk-low", "US 9 M", True),
-        ("dunk-low", "US 9 W", False),  # es la 7,5 de hombre
-        ("wmns-dunk-low", "US 9 W", True),
-        ("wmns-dunk-low", "US 9 M", False),
-        ("dunk-low-gs", "US 9 M", False),
-    ],
-)
-def test_goat_size_follows_the_gender_in_the_name(fetch, server, slug, size, found) -> None:
-    server.product["slug"] = slug
-    assert bool(fetch(_shoe(size), shop=GOAT).rows) is found
-    # Sin tabla de la marca también se exige la letra que toca.
-    assert bool(fetch(_shoe(size, brand="Asics"), shop=GOAT).rows) is found
 
 
 def test_doubtful_prices_are_rejected(fetch, server) -> None:
@@ -152,23 +126,20 @@ def test_doubtful_prices_are_rejected(fetch, server) -> None:
     assert "no tiene ese SKU" in _reasons(fetch(_shoe("US 9 M")))
 
 
-def test_free_plan_is_never_exceeded(fetch, server) -> None:
+def test_each_run_spends_one_request_per_sku_and_takes_turns(fetch, server) -> None:
     variants = [CatalogVariant(n, "Nike", "X", f"SKU-{n}", "US 9 M") for n in range(20)]
-    server.found = [{"id": n, "sku": f"SKU-{n}"} for n in range(20)]
+    server.found = [server.product | {"sku": f"SKU-{n}"} for n in range(20)]
     result = fetch(*variants)
-    asked = len(server.requests) - 1  # menos la del BCE
-    assert asked == MAX_SKUS_PER_RUN * 2
-    assert asked * len(SHOPS) * 31 <= 1000
+    assert len(server.requests) - 1 == MAX_SKUS_PER_RUN  # menos la del BCE
     assert len(result.rows) == MAX_SKUS_PER_RUN and "próxima carga" in _reasons(result)
 
 
-def test_used_up_quota_waits_for_the_next_month(fetch, server) -> None:
-    server.failure = httpx.Response(401, headers={"X-Quota-Current": "1000"})
-    with pytest.raises(RateLimitError) as limited:
+def test_failures_say_what_to_check(fetch, server) -> None:
+    server.failure = httpx.Response(402)
+    with pytest.raises(RateLimitError, match="créditos"):
         fetch(_shoe("US 9 M"))
-    assert NOW + limited.value.retry_after == datetime(2027, 1, 1, 1, tzinfo=UTC)
-    server.failure = httpx.Response(401, headers={"X-Quota-Current": "12"})
-    with pytest.raises(PermissionDeniedError, match="KICKSDB_API_KEY") as rejected:
+    server.failure = httpx.Response(401)
+    with pytest.raises(PermissionDeniedError, match="PACKET_API_KEY") as rejected:
         fetch(_shoe("US 9 M"))
     assert "clave-privada" not in str(rejected.value)
     server.failure = httpx.Response(500)
@@ -176,10 +147,15 @@ def test_used_up_quota_waits_for_the_next_month(fetch, server) -> None:
         fetch(_shoe("US 9 M"))
 
 
-def test_needs_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert not any(c.info.is_backup for c in build_connectors(Settings()).values())
-    monkeypatch.setenv("KICKSDB_API_KEY", "clave-privada")
-    backups = [c.info for c in build_connectors(Settings()).values() if c.info.is_backup]
-    assert [i.source_name for i in backups] == ["StockX (KicksDB)", "GOAT (KicksDB)"]
-    assert all(i.min_interval == timedelta(hours=24) for i in backups)
+def test_needs_a_key_and_accepted_terms(monkeypatch: pytest.MonkeyPatch) -> None:
+    def backups():
+        return [c.info for c in build_connectors(Settings()).values() if c.info.is_backup]
+
+    assert backups() == []
+    monkeypatch.setenv("PACKET_API_KEY", "clave-privada")
+    (info,) = backups()
+    assert info.source_name == "StockX (Packet)" and not info.permission_verified
+    assert "PACKET_TERMS_ACCEPTED" in info.permission_note
+    monkeypatch.setenv("PACKET_TERMS_ACCEPTED", "true")
+    assert backups()[0].permission_verified
     assert "clave-privada" not in repr(Settings())
