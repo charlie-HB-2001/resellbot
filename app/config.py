@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import fields
 from datetime import time, timedelta
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -54,6 +55,8 @@ class Settings(BaseSettings):
     daily_summary_time: time = time(9)
     # Copias diarias que se conservan en data/backups/diarias
     backup_keep: int = Field(default=14, ge=1, le=365)
+    # Otra carpeta donde dejar también cada copia: OneDrive, un disco externo...
+    backup_folder: str | None = None
     # El panel de este equipo pregunta a GitHub si hay una versión nueva
     update_check: bool = True
     # JSON, p. ej. {"send_alerts": 5}. Ver docs/AUTOMATIZACION.md
@@ -144,12 +147,20 @@ class Settings(BaseSettings):
         "stockx_client_id",
         "stockx_client_secret",
         "stockx_redirect_uri",
+        "backup_folder",
         mode="before",
     )
     @classmethod
     def _empty_as_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("backup_folder")
+    @classmethod
+    def _full_path(cls, value: str | None) -> str | None:
+        if value is not None and not Path(value).is_absolute():
+            raise ValueError("Escribe la ruta completa de la carpeta de copias")
         return value
 
     @field_validator("log_level", mode="before")

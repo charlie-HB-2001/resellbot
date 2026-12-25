@@ -25,6 +25,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - En las listas largas del modo Sencillo hay un buscador por nombre, talla o SKU.
 - «Ajustes > Copias de seguridad»: haz una copia, descárgala o restaura otra sin parar nada. Antes de
   restaurar se guarda lo que hay, y si la copia no vale no cambia nada.
+- En «Ajustes > Copias de seguridad» puedes elegir otra carpeta, como una de OneDrive, donde dejar también
+  cada copia: si se estropea el disco, no pierdes tus datos.
 - «Ajustes > Packet» dice cuándo fue la última carga, cuántas consultas llevas este mes y cuántos créditos
   son, más o menos.
 - Escríbele a tu bot un SKU o un nombre, por ejemplo `DD1391-100 42`: te dice a cuánto se vende, a cuánto la

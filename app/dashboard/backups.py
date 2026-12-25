@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 import streamlit as st
 
-from app.dashboard.common import Page
+from app.application.backups import make_backup
+from app.application.settings_editor import save_settings
+from app.dashboard.common import Page, submit
 from app.dashboard.formatting import local_time
 from app.infrastructure.database.backup import (
     BackupError,
-    daily_backup,
+    copies_in_folder,
     list_backups,
     list_daily_backups,
     sqlite_path_from_url,
@@ -34,7 +37,7 @@ def show_backups(page: Page) -> None:
     )
     row = st.container(horizontal=True)
     if row.button("Hacer una copia ahora", icon=":material/save:", key="backup_now"):
-        _back_up(page, path)
+        _back_up(page)
     if found := list_daily_backups(path):
         row.download_button(
             "Descargar la última",
@@ -46,6 +49,7 @@ def show_backups(page: Page) -> None:
             key="download_backup",
         )
         st.caption(f"La última es del {_date(page, found[0])}.")
+    _other_folder(page, found[0] if found else None)
     _restore(page, path)
 
 
@@ -53,19 +57,55 @@ def _date(page: Page, backup: Path) -> str:
     return local_time(datetime.fromtimestamp(backup.stat().st_mtime, UTC), page.settings.timezone)
 
 
-def _back_up(page: Page, path: Path) -> None:
-    unarchivable = [
-        c.info.source_name
-        for c in page.services().connectors.values()
-        if c.info.max_retention is not None
-    ]
+def _back_up(page: Page) -> None:
     try:
-        daily_backup(path, keep=page.settings.backup_keep, unarchivable_sources=unarchivable)
-    except (BackupError, OSError) as exc:
-        st.error(f"No se ha podido hacer la copia: {exc}")
+        made = make_backup(page.settings, page.services().connectors.values())
+    except (BackupError, OSError, sqlite3.Error) as exc:
+        reason = str(exc) if isinstance(exc, BackupError) else type(exc).__name__
+        st.error(f"No se ha podido hacer la copia: {reason}")
+        return
+    if made.folder_error is not None:
+        st.warning(f"Copia hecha solo en este equipo. {made.folder_error}.")
         return
     st.session_state["flash"] = "Copia hecha y comprobada."
     st.rerun()
+
+
+def _other_folder(page: Page, latest: Path | None) -> None:
+    """Una segunda carpeta: si se estropea el disco, las copias de aquí no sirven."""
+    current = page.settings.backup_folder
+    with st.form("backup_folder"):
+        folder = st.text_input(
+            "Guardar cada copia también en esta carpeta",
+            current or "",
+            key="set_backup_folder",
+            placeholder=r"C:\Users\tu nombre\OneDrive\Copias ResellBot",
+            help="Una de OneDrive o de otro disco. Tiene que existir ya. Vacío: solo aquí. Lleva "
+            "tus compras y ventas, pero no tus claves.",
+        ).strip()
+        if st.form_submit_button("Guardar carpeta"):
+
+            def save() -> str:
+                if folder and not Path(folder).is_dir():
+                    raise ValueError(f"No existe la carpeta {folder}. Créala antes.")
+                save_settings({"BACKUP_FOLDER": folder})
+                return (
+                    "Carpeta guardada. Haz una copia ahora para comprobarla."
+                    if folder
+                    else "Las copias se guardan solo en este equipo."
+                )
+
+            submit(page.session, save)
+    if current is None or latest is None:
+        return
+    try:
+        copies = copies_in_folder(Path(current), latest.name) if Path(current).is_dir() else []
+        if copies:
+            st.caption(f"En esa carpeta, la última es del {_date(page, copies[0])}.")
+        else:
+            st.warning("En esa carpeta no hay ninguna copia. Comprueba que existe y haz una.")
+    except OSError as exc:
+        st.warning(f"No se puede leer esa carpeta ({type(exc).__name__}).")
 
 
 def _restore(page: Page, path: Path) -> None:

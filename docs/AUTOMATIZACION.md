@@ -36,7 +36,8 @@ sin él; desde «Fuentes y sistema» puedes ejecutar cada tarea a mano.
 - **Copias:** `backup` guarda una copia verificada al día en `backups/diarias`, junto a la base de
   datos (por defecto, `data/backups/diarias`), y conserva las últimas `BACKUP_KEEP`. Si el equipo
   estaba apagado, la hace al arrancar. No incluye los precios de fuentes que prohíben archivarlos.
-  Descarga una de vez en cuando desde «Fuentes y sistema > Copias» y guárdala en otro sitio.
+  Con `BACKUP_FOLDER` (o en «Ajustes > Copias de seguridad») deja cada copia también en otra carpeta.
+  Si no la eliges, descarga una de vez en cuando y guárdala en otro sitio.
 - **Recalcular** solo guarda un cálculo nuevo si cambia el resultado. También repite el último
   cálculo de una variante si lo descartó el motor, y la oportunidad vuelve a abrirse si ya no sale
   «Descartar». Las que descartaste tú se quedan como están.

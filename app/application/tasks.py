@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.application.alerts import AlertPolicy, is_web_url, product_url, send_pending_alerts
 from app.application.attention import attention_items, stale_orders
+from app.application.backups import make_backup
 from app.application.capital import capital_status
 from app.application.connectors import RunStatus, run_connector
 from app.application.drops import release_text
@@ -33,7 +34,7 @@ from app.domain.errors import ErrorKind
 from app.domain.models import PurchaseStatus, ReleaseStatus, SourceType, WatchDirection
 from app.domain.money import BASE_CURRENCY, Money
 from app.infrastructure.connectors.base import MarketConnector
-from app.infrastructure.database.backup import BackupError, daily_backup, sqlite_path_from_url
+from app.infrastructure.database.backup import BackupError
 from app.infrastructure.database.models import Opportunity
 
 RELEASE_LABELS = {
@@ -322,24 +323,16 @@ def send_daily_summary(ctx: TaskContext, services: TaskServices) -> str:
 
 
 def back_up(ctx: TaskContext, services: TaskServices) -> str:
-    """Copia la base de datos en su misma carpeta. No envía nada fuera del equipo."""
-    settings = services.settings
-    unarchivable = [
-        c.info.source_name for c in services.connectors.values() if c.info.max_retention is not None
-    ]
+    """Copia la base de datos en este equipo y, si se ha elegido, en otra carpeta."""
     try:
-        created = daily_backup(
-            sqlite_path_from_url(settings.database_url),
-            keep=settings.backup_keep,
-            unarchivable_sources=unarchivable,
-            now=services.clock(),
-        )
+        made = make_backup(services.settings, services.connectors.values(), services.clock())
     except (BackupError, OSError, sqlite3.Error) as exc:
         reason = str(exc) if isinstance(exc, BackupError) else type(exc).__name__
         raise TaskFailed(
             f"No se pudo hacer la copia: {reason}", kind=ErrorKind.PERSISTENCE
         ) from exc
-    return f"Copia verificada: {created.name}"
+    text = f"Copia verificada: {made.path.name}"
+    return text if made.folder_error is None else f"{text}. Solo aquí: {made.folder_error}"
 
 
 # (clave, título, función, minutos entre ejecuciones, crítica)

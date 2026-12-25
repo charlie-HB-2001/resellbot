@@ -6,15 +6,19 @@ esté abierta por otro proceso (a diferencia de copiar el archivo a mano).
 
 from __future__ import annotations
 
+import re
+import shutil
 import sqlite3
 import time
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
 
 LOCK_SECONDS = 15.0
+_BACKUP_NAME = re.compile(r"-\d{8}T\d{6}Z\.db$")
 
 
 class BackupError(RuntimeError):
@@ -106,6 +110,43 @@ def daily_backup(
 def list_daily_backups(db_path: Path) -> list[Path]:
     """Copias automáticas, de la más nueva a la más antigua. El nombre lleva la fecha."""
     return sorted(daily_folder(db_path).glob(f"{db_path.stem}-*.db"), reverse=True)
+
+
+def copy_to_folder(backup: Path, folder: Path, keep: int) -> Path:
+    """Deja ``backup`` también en ``folder`` y borra de allí las copias que pasan de ``keep``.
+
+    Solo toca archivos con el nombre exacto de una copia: la carpeta puede tener otras cosas.
+    """
+    if not folder.is_dir():
+        raise BackupError(f"No existe la carpeta {folder}")
+    if folder.resolve() == backup.parent.resolve():
+        raise BackupError("Esa es la carpeta donde ya se guardan las copias: elige otra")
+    target = folder / backup.name
+    partial = folder / f"{backup.name}.parcial"
+    try:
+        shutil.copyfile(backup, partial)
+        partial.replace(target)
+        for old in copies_in_folder(folder, backup.name)[keep:]:
+            old.unlink(missing_ok=True)
+    except OSError as exc:
+        raise BackupError(f"No se pudo guardar en {folder} ({type(exc).__name__})") from exc
+    finally:
+        with suppress(OSError):
+            partial.unlink(missing_ok=True)
+    return target
+
+
+def copies_in_folder(folder: Path, name: str) -> list[Path]:
+    """Copias de la misma base que ``name``, de la más nueva a la más antigua."""
+    stem = _BACKUP_NAME.sub("", name)
+    return sorted(
+        (
+            p
+            for p in folder.glob("*.db")
+            if _BACKUP_NAME.search(p.name) and _BACKUP_NAME.sub("", p.name) == stem
+        ),
+        reverse=True,
+    )
 
 
 def list_backups(db_path: Path) -> list[Path]:

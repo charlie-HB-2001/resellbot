@@ -136,7 +136,7 @@ PAGES = {
             "Elige si lo que apuntas es de práctica o real.",
             "Pega la clave de cada servicio, guárdala y pulsa «Probar».",
             "Pon cuánto dinero quieres dedicar y qué parte no se toca.",
-            "Descarga una copia de tus datos de vez en cuando. Aquí también se restaura.",
+            "Elige otra carpeta, como OneDrive, para tus copias. Aquí también se restauran.",
         ),
         "Solo se puede cambiar en el equipo donde está instalado. Las claves no se vuelven a "
         "enseñar.",

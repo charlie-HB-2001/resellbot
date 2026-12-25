@@ -348,8 +348,8 @@ Formato, validaciones e informe de errores en
 ### Copias de seguridad
 
 Con el programador en marcha se guarda una copia al día en `data/backups/diarias` y se conservan las
-14 últimas. En «Ajustes > Copias de seguridad» puedes descargar la más reciente para guardarla fuera de
-tu equipo. También puedes hacerla a mano:
+14 últimas. En «Ajustes > Copias de seguridad» puedes descargar la más reciente, o elegir otra
+carpeta (OneDrive, un disco externo) donde dejar también cada copia (`BACKUP_FOLDER`). También puedes hacerla a mano:
 
 ```bash
 python scripts/backup_db.py backup                 # crea backups/resellbot-AAAAMMDDTHHMMSSZ.db

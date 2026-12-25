@@ -27,6 +27,7 @@ EDITABLE = frozenset(
         "STOCKX_CLIENT_SECRET",
         "STOCKX_REDIRECT_URI",
         "STOCKX_TERMS_ACCEPTED",
+        "BACKUP_FOLDER",
         "ALERT_MIN_SCORE",
         "DAILY_SUMMARY_TIME",
         "CAPITAL__TOTAL_BUDGET_MINOR",

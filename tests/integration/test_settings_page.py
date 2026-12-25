@@ -337,6 +337,19 @@ def test_published_app_does_not_look_for_versions(
 # --- Copias ---------------------------------------------------------------------------
 
 
+def test_choose_another_folder_for_the_backups(panel: AppTest, tmp_path: Path) -> None:
+    folder = tmp_path / "Mis copias"
+    panel.text_input(key="set_backup_folder").input(str(folder))
+    _submit(panel, "backup_folder")
+    assert "No existe la carpeta" in panel.error[0].value
+    folder.mkdir()
+    _submit(panel, "backup_folder")
+    assert get_settings().backup_folder == str(folder)
+    _press(panel, "backup_now")
+    assert len(list(folder.iterdir())) == 1
+    assert any("En esa carpeta, la última es" in c.value for c in panel.caption)
+
+
 def test_back_up_and_restore_from_the_panel(panel: AppTest, session: Session, db_url: str) -> None:
     config = Config(str(SCRIPT.parents[2] / "alembic.ini"))
     config.attributes.update({"db_url": db_url, "configure_logger": False})
