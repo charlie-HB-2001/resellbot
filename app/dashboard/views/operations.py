@@ -13,7 +13,6 @@ from app.application.summary import pending_sales_profit
 from app.dashboard.common import Page, texts
 from app.dashboard.components import (
     SERIES_COLORS,
-    chart_theme,
     download_csv,
     mode_tabs,
     product_button,
@@ -490,7 +489,7 @@ def _monthly_chart(months: list[results.MonthResult], currency: str) -> None:
                 ]
             )
         )
-        .mark_bar(color=SERIES_COLORS[chart_theme()][0], cornerRadiusEnd=4, size=24)
+        .mark_bar(color=SERIES_COLORS[0], cornerRadiusEnd=4, size=24)
         .encode(
             x=alt.X("Mes:N", title=None, sort=None, axis=alt.Axis(labelAngle=0, grid=False)),
             y=alt.Y("Beneficio:Q", title=title),

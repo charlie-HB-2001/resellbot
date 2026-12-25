@@ -7,6 +7,7 @@ eligen las observaciones y se guarda todo lo necesario para repetir el cálculo.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -43,6 +44,7 @@ from app.domain.profitability import (
     Scenario,
     SellingCosts,
     max_unit_price,
+    min_sale_price,
 )
 from app.domain.scoring import CALCULATION_VERSION, percent, summarize_shortfalls
 from app.domain.sources import without_replaced_backups
@@ -642,6 +644,57 @@ def max_purchase_prices(
         name: max_unit_price(ProfitEstimate(**saved[name]), acquisition, roi_basis_points)
         for name in (Scenario.CONSERVATIVE, Scenario.BASE)
     }
+
+
+@dataclass(frozen=True, slots=True)
+class SalesSpread:
+    """Las ventas comparables repartidas en tramos iguales de precio, de menor a mayor."""
+
+    lowest_minor: int
+    highest_minor: int
+    counts: tuple[int, ...]  # ventas en cada tramo
+    winning: tuple[bool, ...]  # si vendiendo en ese tramo no se pierde dinero
+    sales: int
+    winning_sales: int
+    break_even_minor: int  # desde qué precio de venta no se pierde
+
+
+def sales_spread(opportunity: Opportunity, buckets: int) -> SalesSpread | None:
+    """A cuánto se vendió y con qué ventas se habrían cubierto los costes del escenario base.
+
+    ``None`` si faltan ventas completadas o algún coste.
+    """
+    if not comparable_sales(opportunity):
+        return None
+    inputs = json.loads(opportunity.calculation_inputs)
+    cost = AcquisitionCosts(**inputs["acquisition"]).total_minor
+    if cost is None:
+        return None
+    limit = min_sale_price(
+        cost,
+        SellingCosts(**inputs["selling"]),
+        return_reserve_basis_points=inputs["config"]["return_reserve_basis_points"],
+    )
+    if limit is None:
+        return None
+    prices = [o["price_minor"] for o in split_observations(opportunity)[0]]
+    # El límite entra en el dibujo aunque todas las ventas queden al mismo lado.
+    lowest, highest = min(*prices, limit), max(*prices, limit)
+    width = max(highest - lowest, 1)
+
+    def bucket(price: int) -> int:
+        return min((price - lowest) * buckets // width, buckets - 1)
+
+    counts = Counter(map(bucket, prices))
+    return SalesSpread(
+        lowest,
+        highest,
+        tuple(counts[i] for i in range(buckets)),
+        tuple(i >= bucket(limit) for i in range(buckets)),
+        len(prices),
+        sum(price >= limit for price in prices),
+        limit,
+    )
 
 
 @dataclass(frozen=True, slots=True)

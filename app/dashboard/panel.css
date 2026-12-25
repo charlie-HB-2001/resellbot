@@ -1,0 +1,184 @@
+/* Adornos del panel sobre el tema de .streamlit/config.toml. Las imágenes son relativas a la
+   dirección de la página, que tiene un solo nivel, para que funcionen también en la nube. */
+
+/* --- Etiquetas pequeñas en letra de máquina --- */
+
+[data-testid="stMetricLabel"] p,
+[data-testid="stNavSectionHeader"],
+[data-testid="stNavSectionHeader"] *:not([data-testid="stIconMaterial"]),
+.st-key-breadcrumb p {
+  font-family: "Geist Mono", monospace;
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #a0a0a0;
+}
+
+.st-key-breadcrumb [data-testid="stCaptionContainer"] {
+  opacity: 1;
+}
+
+.stMarkdownBadge {
+  font-family: "Geist Mono", monospace;
+  font-size: 0.6875rem !important;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.6rem !important;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 999px !important;
+}
+.stMarkdownBadge strong {
+  font-weight: 500;
+}
+
+/* --- Cabecera con el dibujo de puntos --- */
+
+h1 {
+  letter-spacing: -0.03em;
+}
+
+.st-key-page_header {
+  padding: 1.75rem 1.5rem;
+  border: 1px solid #2e2e2e;
+  border-radius: 0.75rem;
+  background:
+    linear-gradient(90deg, #121212 55%, rgb(18 18 18 / 55%) 75%, rgb(18 18 18 / 10%)),
+    url("app/static/banner.png") right center / auto 288px no-repeat,
+    #121212;
+  image-rendering: pixelated;
+}
+
+/* --- Tarjetas, botones y campos --- */
+
+[class*="st-key-card_"] {
+  background: #171717;
+}
+
+[data-testid="stBaseButton-primary"],
+[data-testid="stBaseButton-primaryFormSubmit"] {
+  border-color: #3ecf8e80;
+}
+
+/* El verde de los botones es para llevar texto blanco encima: como letra se lee mejor el claro. */
+[data-testid="stTab"][aria-selected="true"],
+.stButtonGroup button[aria-checked="true"],
+.stButtonGroup button[aria-checked="true"] * {
+  color: #3ecf8e !important;
+}
+
+[data-testid="stTextInputRootElement"]:focus-within,
+[data-testid="stNumberInputContainer"]:focus-within,
+[data-baseweb="select"] > div:focus-within {
+  border-color: #3ecf8e;
+  box-shadow: 0 0 0 3px #3ecf8e33;
+}
+
+/* Las acciones rápidas, como casillas de una misma tira. */
+.st-key-quick_actions {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid #2e2e2e;
+  border-radius: 0.75rem;
+  background: #2e2e2e;
+}
+.st-key-quick_actions > div,
+.st-key-quick_actions .stButton {
+  width: 100% !important;
+}
+.st-key-quick_actions button {
+  width: 100%;
+  min-height: 6.5rem;
+  border: 0;
+  border-radius: 0;
+  background: #171717;
+}
+.st-key-quick_actions button:hover:enabled {
+  background: #1f1f1f;
+}
+.st-key-quick_actions button:focus-visible {
+  outline: 2px solid #3ecf8e;
+  outline-offset: -3px;
+}
+.st-key-quick_actions button span:has(> span > [data-testid="stIconMaterial"]) {
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.st-key-quick_actions [data-testid="stIconMaterial"] {
+  font-size: 1.5rem;
+  color: #3ecf8e;
+}
+
+/* --- El precio que decide, en grande --- */
+
+[class*="st-key-price_hero"] {
+  align-items: center;
+  padding: 2rem 1rem 1.5rem;
+  border: 1px solid #2e2e2e;
+  border-radius: 0.75rem;
+  background: #0c0c0c;
+}
+[class*="st-key-price_hero"] p {
+  text-align: center;
+}
+[class*="st-key-price_hero"] [data-testid="stMetric"] > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+[class*="st-key-price_hero"] [data-testid="stMetricValue"],
+[class*="st-key-price_hero"] [data-testid="stMetricValue"] p {
+  font-size: clamp(2.5rem, 9vw, 4rem);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: #3ecf8e;
+}
+
+.sales-dots {
+  max-width: 40rem;
+  margin: 0 auto;
+  font-family: "Geist Mono", monospace;
+  font-size: 0.75rem;
+  color: #a0a0a0;
+}
+.sales-dots img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.sales-dots p {
+  font-size: 0.75rem;
+  display: flex;
+  justify-content: space-between;
+  margin: 0.5rem 0 0;
+}
+.sales-dots i {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.4rem;
+  border-radius: 50%;
+}
+
+/* --- Entrada con contraseña --- */
+
+.login-art {
+  min-height: 70vh;
+  border-radius: 0.75rem;
+  background: url("app/static/portada.png") center / cover no-repeat #121212;
+  image-rendering: pixelated;
+}
+
+@media (max-width: 640px) {
+  .st-key-page_header {
+    padding: 5.5rem 1rem 1.25rem;
+    background:
+      url("app/static/banner.png") right top / auto 72px no-repeat,
+      #121212;
+  }
+  .login-art {
+    min-height: 9rem;
+  }
+}

@@ -75,6 +75,10 @@ Páginas: Inicio (Resumen), Mercado (Calculadora, Oportunidades, Producto, Lanza
 Operaciones), Análisis (Backtesting), Configuración (Tarifas, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
+La estética está en `.streamlit/config.toml` (colores y tipografía) y `app/dashboard/panel.css` (el resto).
+Las tipografías y los dibujos se sirven desde `app/dashboard/static`: el panel no pide nada a internet.
+La tipografía es Geist, con licencia OFL, incluida en esa carpeta.
+
 El botón «Sencillo | Pro» cambia cuánto se enseña, no los cálculos ni los datos. Sencillo es el que sale la
 primera vez: quita del menú Lanzamientos, Backtesting y Fuentes y sistema (sus enlaces siguen abriendo) y
 deja lo esencial en las demás. Lo que sigue describe el modo Pro. «Cómo funciona» es la guía para quien

@@ -187,7 +187,10 @@ def test_simple_detail_gives_the_safest_limit(
     _go(panel, "Oportunidades")
     limit = opportunities.max_purchase_prices(opportunity)["conservative"]
     euros = f"{limit / 100:.2f}".replace(".", ",")
-    assert f"**Paga como máximo {euros} €.**" in _texts(panel)
+    assert {m.label: m.value for m in panel.metric}["Paga como máximo"] == f"{euros} €"
+    # Coste 100 y envío 7, con 10 % de comisión y 3 % de reserva: se cubre desde 122,99 €.
+    assert "3 de 3 ventas fueron a 122,99 € o más" in _texts(panel)
+    assert any("data:image/svg+xml" in h.proto.body for h in panel.main.get("html"))
     assert "Puntuación" not in {m.label for m in panel.metric}
 
 

@@ -20,9 +20,10 @@ ORIGINS = (
 
 def show_header(title: str, purpose: str, *, simulation: bool, cloud: bool) -> DeltaGenerator:
     """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada."""
-    st.title(title)
-    st.write(purpose)
-    status = st.container(horizontal=True, vertical_alignment="center")
+    with st.container(key="page_header"):
+        st.title(title)
+        st.write(purpose)
+        status = st.container(horizontal=True, vertical_alignment="center")
     if simulation:
         status.badge("**SIMULACIÓN**", icon=":material/science:", color="yellow")
     else:

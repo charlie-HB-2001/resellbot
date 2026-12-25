@@ -32,7 +32,6 @@ from app.config import Settings
 from app.dashboard.common import Page, form_expander, submit, texts
 from app.dashboard.components import (
     SERIES_COLORS,
-    chart_theme,
     download_csv,
     empty_state,
     mode_tabs,
@@ -464,7 +463,7 @@ def _price_chart(page: Page, observations: list[MarketObservation], currency: st
             y=alt.Y("Precio:Q", title=f"Precio ({currency})", scale=alt.Scale(zero=False)),
             color=alt.Color(
                 "Tipo:N",
-                scale=alt.Scale(domain=SERIES, range=SERIES_COLORS[chart_theme()]),
+                scale=alt.Scale(domain=SERIES, range=SERIES_COLORS),
                 legend=alt.Legend(orient="top", title=None, columns=2),
             ),
             shape=alt.Shape(

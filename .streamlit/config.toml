@@ -1,64 +1,65 @@
 # El panel solo es accesible desde este equipo.
 [server]
 address = "127.0.0.1"
+# Tipografías e imágenes de app/dashboard/static: el panel no pide nada a internet.
+enableStaticServing = true
+
+# Sin el botón «Deploy» ni las opciones para programar.
+[client]
+toolbarMode = "viewer"
 
 [browser]
 gatherUsageStats = false
 
-# Tema del panel. Cada color de estado tiene un solo significado:
-# azul = acción o información, verde = correcto, ámbar = aviso, rojo = error o riesgo real.
-# Se definen claro y oscuro: el panel sigue la preferencia del navegador.
+# Tema del panel, siempre oscuro. Lo que el tema no alcanza está en app/dashboard/panel.css.
+# Cada color de estado tiene un solo significado: verde = acción o correcto, azul = información,
+# ámbar = aviso, rojo = error o riesgo real.
 [theme]
-baseRadius = "0.5rem"
-headingFontSizes = ["2rem", "1.5rem", "1.25rem"]
+base = "dark"
+font = "Geist, sans-serif"
+codeFont = "Geist Mono, monospace"
+headingFontSizes = ["2rem", "1.375rem", "1.125rem"]
+headingFontWeights = 600
 metricValueFontSize = "1.75rem"
-metricValueFontWeight = 600
+metricValueFontWeight = 500
+baseRadius = "0.5rem"
 paddingTop = "2rem"
-
-[theme.light]
-primaryColor = "#2563eb"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f3f4f6"
-textColor = "#111827"
-borderColor = "#d1d5db"
-dataframeHeaderTextColor = "#4b5563"
-blueColor = "#2563eb"
-blueTextColor = "#1e40af"
-blueBackgroundColor = "#eff6ff"
-greenColor = "#16a34a"
-greenTextColor = "#166534"
-greenBackgroundColor = "#f0fdf4"
-yellowColor = "#d97706"
-yellowTextColor = "#92400e"
-yellowBackgroundColor = "#fffbeb"
-redColor = "#dc2626"
-redTextColor = "#991b1b"
-redBackgroundColor = "#fef2f2"
-
-[theme.light.sidebar]
-backgroundColor = "#f9fafb"
-secondaryBackgroundColor = "#f3f4f6"
-
-[theme.dark]
-primaryColor = "#3377f2"
-backgroundColor = "#0e1117"
-secondaryBackgroundColor = "#1f2937"
-textColor = "#f3f4f6"
-borderColor = "#374151"
-dataframeHeaderTextColor = "#9ca3af"
+showWidgetBorder = true
+primaryColor = "#188759"
+backgroundColor = "#121212"
+secondaryBackgroundColor = "#1f1f1f"
+textColor = "#ededed"
+borderColor = "#2e2e2e"
+linkColor = "#3ecf8e"
+dataframeBorderColor = "#2e2e2e"
+dataframeHeaderBackgroundColor = "#171717"
+dataframeHeaderTextColor = "#a0a0a0"
 blueColor = "#3b82f6"
 blueTextColor = "#93c5fd"
-blueBackgroundColor = "#16233f"
-greenColor = "#22c55e"
-greenTextColor = "#86efac"
-greenBackgroundColor = "#0f2a1c"
-yellowColor = "#f59e0b"
-yellowTextColor = "#fcd34d"
-yellowBackgroundColor = "#332408"
+blueBackgroundColor = "#14202f"
+greenColor = "#3ecf8e"
+greenTextColor = "#3ecf8e"
+greenBackgroundColor = "#10271c"
+yellowColor = "#f5a623"
+yellowTextColor = "#f7bd55"
+yellowBackgroundColor = "#2b1f0b"
 redColor = "#ef4444"
 redTextColor = "#fca5a5"
-redBackgroundColor = "#3a1418"
+redBackgroundColor = "#32161a"
+grayColor = "#8a8a8a"
+grayTextColor = "#a0a0a0"
+grayBackgroundColor = "#1f1f1f"
 
-[theme.dark.sidebar]
-backgroundColor = "#161b22"
-secondaryBackgroundColor = "#1f2937"
+[theme.sidebar]
+backgroundColor = "#171717"
+secondaryBackgroundColor = "#1f1f1f"
+
+[[theme.fontFaces]]
+family = "Geist"
+url = "app/static/geist-latin-wght-normal.woff2"
+weight = "100 900"
+
+[[theme.fontFaces]]
+family = "Geist Mono"
+url = "app/static/geist-mono-latin-wght-normal.woff2"
+weight = "100 900"

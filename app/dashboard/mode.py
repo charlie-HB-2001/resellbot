@@ -57,7 +57,7 @@ def show_switch(
 ) -> None:
     """La fila de arriba: dónde estás, la ayuda de esta página y el modo."""
     row = st.container(horizontal=True, vertical_alignment="center")
-    row.caption(f"ResellBot · {section}")
+    row.container(key="breadcrumb").caption(f"ResellBot / {section}")
     simple = current_mode(sessions) is Mode.SIMPLE
     if title in PAGES:
         with row.popover("Ayuda", icon=":material/help:", key="page_help"):

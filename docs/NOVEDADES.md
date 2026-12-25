@@ -2,6 +2,14 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.11.0 (25/12/2026)
+
+- Nueva estética: panel oscuro con verde, dibujo de puntos en la cabecera, logotipo propio, iconos en el
+  menú y etiquetas en letra de máquina. El panel ya no cambia a claro con el navegador.
+- En el modo Sencillo, el detalle de una oportunidad empieza por el precio máximo, en grande.
+- «A cuánto se ha vendido»: un gráfico de puntos con las ventas usadas. En verde, los precios a los que no
+  perderías dinero; en azul, los que no cubren tus costes.
+
 ## 0.10.0 (25/12/2026)
 
 - Dos modos, con el botón «Sencillo | Pro» de arriba. Sencillo enseña lo esencial en lenguaje claro; Pro

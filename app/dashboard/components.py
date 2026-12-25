@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import csv
 import io
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -13,25 +14,64 @@ import altair as alt
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
 
+from app.application.opportunities import SalesSpread
 from app.dashboard.common import Page
+from app.dashboard.formatting import money
 
 # Venta, precio pedido y precio oficial. Se distinguen también sin ver bien los colores.
-SERIES_COLORS = {
-    "light": ("#257de0", "#f47230", "#00b894"),
-    "dark": ("#338ced", "#e76624", "#00a888"),
-}
+SERIES_COLORS = ("#3ecf8e", "#3b82f6", "#e76624")
 # Un texto que empieza así se ejecutaría como fórmula al abrir el CSV en una hoja de cálculo.
 FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
-
-
-def chart_theme() -> str:
-    return "dark" if st.context.theme.type == "dark" else "light"
 
 
 def show_chart(chart: alt.TopLevelMixin) -> None:
     """Gráfico con los números como en el resto del panel: coma decimal y punto de miles."""
     numbers = alt.NumberLocale(decimal=",", thousands=".", grouping=[3], currency=["", " €"])
     st.altair_chart(chart.configure(locale=alt.Locale(number=numbers)))
+
+
+DOT_COLUMNS = 48
+DOT_ROWS = 9
+WINNING, LOSING = "#3ecf8e", "#3b82f6"
+
+
+def sales_dots(spread: SalesSpread, currency: str) -> None:
+    """Cada columna es un tramo de precio y sube con las ventas que hubo en él.
+
+    Las dos filas de abajo están siempre: enseñan de qué lado del límite cae cada precio.
+    """
+    st.markdown("**A cuánto se ha vendido**")
+    base, free = 2, DOT_ROWS - 2
+    tallest = max(spread.counts)
+    dots = []
+    for column, (count, wins) in enumerate(zip(spread.counts, spread.winning, strict=True)):
+        # Con más ventas que filas libres, la columna más alta las ocupa todas.
+        height = count if tallest <= free else -(-count * free // tallest)
+        for row in range(base + height):
+            opacity = 1 if height else 0.35
+            dots.append(
+                f'<circle cx="{column * 10 + 5}" cy="{(DOT_ROWS - row) * 10 - 5}" r="3" '
+                f'fill="{WINNING if wins else LOSING}" opacity="{opacity}"/>'
+            )
+    lowest, limit, highest = (
+        money(minor, currency)
+        for minor in (spread.lowest_minor, spread.break_even_minor, spread.highest_minor)
+    )
+    covered = f"{spread.winning_sales} de {spread.sales} ventas"
+    drawing = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {DOT_COLUMNS * 10} {DOT_ROWS * 10}">'
+        f"{''.join(dots)}</svg>"
+    )
+    # Como imagen: st.html quita los <svg> sueltos.
+    source = base64.b64encode(drawing.encode()).decode()
+    st.html(
+        f'<div class="sales-dots"><img src="data:image/svg+xml;base64,{source}" '
+        f'alt="Ventas entre {lowest} y {highest}: {covered} a {limit} o más.">'
+        f"<p><span>{lowest}</span><span>{highest}</span></p>"
+        f'<p><span><i style="background:{LOSING}"></i>Perderías</span>'
+        f'<span><i style="background:{WINNING}"></i>No perderías</span></p></div>'
+    )
+    st.caption(f"{covered} fueron a {limit} o más, que es desde donde no pierdes dinero.")
 
 
 def data_badge(is_demo: bool, row: DeltaGenerator | None = None) -> None:
