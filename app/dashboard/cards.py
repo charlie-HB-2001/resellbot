@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import streamlit as st
 
 from app.dashboard.components import data_badge, open_row
+from app.dashboard.formatting import plain
 from app.infrastructure.database.models import Variant
 
 MAX_CARDS = 5
@@ -53,6 +54,8 @@ def show_cards(
 
     Comparte con ``select_row`` cuál está abierta: ``open_row`` sirve para las dos.
     """
+    if detail is not None and len(cards) > MAX_CARDS:
+        cards = _found(name, cards)
     opened = st.session_state.get(f"open_{name}")
     everything = f"{name}_all_cards"
     shown = cards if st.session_state.get(everything) else cards[:MAX_CARDS]
@@ -73,6 +76,21 @@ def show_cards(
             on_click=st.session_state.update,
             args=({everything: True},),
         )
+
+
+def _found(name: str, cards: Sequence[Card]) -> Sequence[Card]:
+    """Solo las que contienen todas las palabras escritas en el buscador."""
+    words = plain(
+        st.text_input("Buscar", key=f"{name}_search", placeholder="Nombre, talla o SKU")
+    ).split()
+    found = [
+        card
+        for card in cards
+        if all(word in plain(f"{card.title} {card.size} {card.note}") for word in words)
+    ]
+    if not found:
+        st.info("Ninguna coincide.")
+    return found
 
 
 def _face(card: Card) -> None:

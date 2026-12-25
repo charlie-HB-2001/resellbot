@@ -21,6 +21,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
   avisa por Telegram y en «Resumen» cuando un precio guardado llega ahí. No vuelve a avisar si no mejora.
   Para lo que ya tienes en stock, también se pone desde «Inventario».
 - Al registrar una venta «Completada» puedes marcar «Ya la he cobrado»: si vendes en mano, un paso menos.
+- «Inventario» dice a cuánto se vende ahora cada cosa que tienes y cuánto suma todo, con las ventas guardadas.
+- En las listas largas del modo Sencillo hay un buscador por nombre, talla o SKU.
 - «Ajustes > Copias de seguridad»: haz una copia, descárgala o restaura otra sin parar nada. Antes de
   restaurar se guarda lo que hay, y si la copia no vale no cambia nada.
 - «Ajustes > Packet» dice cuándo fue la última carga, cuántas consultas llevas este mes y cuántos créditos

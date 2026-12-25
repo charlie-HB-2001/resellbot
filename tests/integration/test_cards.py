@@ -99,6 +99,10 @@ def test_long_lists_are_cut_but_the_open_one_is_shown(
     assert hidden in shown() and len(shown()) == MAX_CARDS + 1
     panel.button(key="lot_more").click().run()
     assert shown() == set(ids)
+    panel.text_input(key="lot_search").input("largo sku7").run()
+    assert shown() == {ids[-1]}
+    panel.text_input(key="lot_search").input("nada").run()
+    assert not shown() and "Ninguna coincide." in [i.value for i in panel.info]
 
 
 def test_paste_a_list_of_products(session: Session, panel: AppTest) -> None:

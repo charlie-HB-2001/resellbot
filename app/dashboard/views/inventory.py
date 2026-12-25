@@ -13,6 +13,7 @@ from app.application import inventory, products
 from app.application.inventory import CurrencySummary
 from app.application.price_watches import set_watch, watch_states
 from app.application.selling import selling_options
+from app.application.stock_prices import StockPrice, StockValue, stock_prices, stock_value
 from app.application.summary import latest_estimate
 from app.dashboard.cards import show_cards, variant_card
 from app.dashboard.common import Page, draft_key, open_form, submit
@@ -75,6 +76,7 @@ class Stock:
     lot: InventoryLot
     listed: int
     days: int | None
+    price: StockPrice | None  # a cuánto se vende ahora esa talla
 
     @property
     def unlisted(self) -> int:
@@ -94,19 +96,23 @@ class Stock:
 
 def render(page: Page) -> None:
     simulation, now = page.settings.simulation_mode, datetime.now(UTC)
+    lots = inventory.list_lots(page.session, simulation=simulation)
+    prices = stock_prices(page.session, lots, config=page.settings.analysis, now=now)
     stock = [
         Stock(
             lot,
             inventory.listed_units(lot),
             (now - lot.purchase.purchase_at).days if lot.purchase.purchase_at else None,
+            prices.get(lot.id),
         )
-        for lot in inventory.list_lots(page.session, simulation=simulation)
+        for lot in lots
     ]
     totals = inventory.inventory_summary(page.session, simulation=simulation)
     _summary(totals, stock, simple=page.simple)
     if not stock:
         _empty(page)
         return
+    _value(page, stock_value(lots, prices))
     if page.simple:
         _simple_list(page, stock)
         return
@@ -145,12 +151,32 @@ def _simple_list(page: Page, stock: list[Stock]) -> None:
                 (
                     ("Unidades", str(s.lot.quantity_available)),
                     ("Coste por unidad", money(s.lot.unit_cost_basis_minor, s.lot.currency)),
+                    *([("Se vende por", _price(s))] if s.price else []),
                     ("Días en stock", "Sin fecha" if s.days is None else str(s.days)),
                 ),
             )
             for s in _sorted(stock, LotOrder.AGE)
         ],
         lambda chosen: _detail(page, by_id[chosen]),
+    )
+
+
+def _price(stock: Stock) -> str:
+    if stock.price is None:
+        return "Sin ventas recientes"
+    demo = " (DEMO)" if stock.price.is_demo else ""
+    return f"{money(stock.price.price_minor, BASE_CURRENCY)}{demo}"
+
+
+def _value(page: Page, value: StockValue) -> None:
+    if not value.units:
+        return
+    days = page.settings.analysis.sales_window_days
+    st.metric("A precio de venta de ahora", money(value.total_minor, BASE_CURRENCY))
+    st.caption(
+        f"Según la mediana de las ventas de cada talla en los últimos {days} días, antes de "
+        f"comisiones y envíos. Unidades contadas: {value.units}. Sin ventas recientes guardadas: "
+        f"{value.units_without_price}."
     )
 
 
@@ -288,6 +314,7 @@ def _table(page: Page, found: list[Stock]) -> Stock | None:
                 "Sin anunciar": s.unlisted,
                 "Coste por unidad": decimal_amount(s.lot.unit_cost_basis_minor, s.lot.currency),
                 "Coste del lote": decimal_amount(_cost([s], s.lot.currency), s.lot.currency),
+                "Se vende por": _price(s),
                 "Moneda": s.lot.currency,
                 "Condición": label(s.lot.condition),
                 "Fecha de compra": local_time(s.lot.purchase.purchase_at, page.settings.timezone),
@@ -318,6 +345,9 @@ def _export(page: Page, found: list[Stock]) -> list[dict[str, object]]:
             "anunciadas": s.listed,
             "coste_por_unidad": decimal_amount(s.lot.unit_cost_basis_minor, s.lot.currency),
             "coste_del_lote": decimal_amount(_cost([s], s.lot.currency), s.lot.currency),
+            "se_vende_por": decimal_amount(s.price.price_minor, BASE_CURRENCY)
+            if s.price and not s.price.is_demo
+            else "",
             "moneda": s.lot.currency,
             "fecha_de_compra": iso_local(s.lot.purchase.purchase_at, page.settings.timezone),
             "dias_en_stock": "" if s.days is None else s.days,

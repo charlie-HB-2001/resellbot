@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import unicodedata
-
 import streamlit as st
 
 from app.application import opportunities
 from app.dashboard.common import Page
 from app.dashboard.components import page_link
 from app.dashboard.first_steps import show_all_steps
-from app.dashboard.formatting import money
+from app.dashboard.formatting import money, plain
 from app.dashboard.guide_content import (
     PAGES,
     QUESTIONS,
@@ -141,20 +139,14 @@ def _numbers(page: Page) -> None:
     st.caption("Son ayudas para decidir, no una promesa. La última palabra es tuya.")
 
 
-def _plain(text: str) -> str:
-    """Sin tildes ni mayúsculas, para buscar."""
-    decomposed = unicodedata.normalize("NFD", text.casefold())
-    return "".join(c for c in decomposed if not unicodedata.combining(c))
-
-
 def _words() -> None:
-    wanted = _plain(
+    wanted = plain(
         st.text_input("Buscar una palabra", placeholder="Por ejemplo, ROI", key="guide_word")
     ).strip()
     found = {
         word: text
-        for word, text in sorted(WORDS.items(), key=lambda item: _plain(item[0]))
-        if wanted in _plain(f"{word} {text}")
+        for word, text in sorted(WORDS.items(), key=lambda item: plain(item[0]))
+        if wanted in plain(f"{word} {text}")
     }
     if not found:
         st.info("No está en la lista. Prueba con otra palabra.")
