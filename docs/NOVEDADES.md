@@ -2,6 +2,12 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.7.0 (25/12/2026)
+
+- Conector de GOAT: ventas completadas recientes de tus productos, convertidas a EUR. Está apagado
+  hasta que pongas el token que te dé alias ([cómo](GOAT.md)).
+- Al consultar una fuente, lo que ya estaba guardado se cuenta aparte y no como rechazado.
+
 ## 0.6.0 (24/12/2026)
 
 **Decidir**

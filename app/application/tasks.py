@@ -313,6 +313,10 @@ _PERIODIC = (
 )
 
 
+# Consultar varias fuentes respetando sus pausas tarda más que el máximo normal.
+_TIMEOUTS = {"refresh_observations": timedelta(minutes=10)}
+
+
 def build_tasks(services: TaskServices) -> dict[str, TaskDefinition]:
     """Tareas con los intervalos configurados. Falla si se configura una inexistente."""
     settings = services.settings
@@ -338,6 +342,7 @@ def build_tasks(services: TaskServices) -> dict[str, TaskDefinition]:
             run=bind(function),
             interval=timedelta(minutes=intervals.get(key, minutes)),
             critical=critical,
+            timeout=_TIMEOUTS.get(key, timedelta(minutes=2)),
         )
         for key, title, function, minutes, critical in _PERIODIC
     ]

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -32,10 +31,11 @@ from app.infrastructure.connectors.base import (
     FetchScope,
     MarketConnector,
     PermissionDeniedError,
-    RateLimitError,
     RowError,
     SourcePolicy,
 )
+from app.infrastructure.connectors.http import read_json, request
+from app.infrastructure.connectors.matching import size_key, style_key, take_turns
 
 SOURCE_NAME = "StockX"
 API_URL = "https://api.stockx.com/v2"
@@ -51,7 +51,6 @@ MAX_SKUS_PER_RUN = 20
 MIN_INTERVAL = timedelta(hours=6)
 # Sus condiciones prohíben archivar los datos (§1.6): solo se guarda el último precio.
 MAX_RETENTION = timedelta(days=7)
-DEFAULT_RETRY_AFTER = timedelta(hours=1)
 CONNECT_HINT = "Ejecuta: python scripts/connect_stockx.py"
 
 _PRICES = (
@@ -89,31 +88,6 @@ class TokenStore:
         with os.fdopen(descriptor, "w", encoding="utf-8") as file:
             json.dump({"refresh_token": token}, file)
         temporary.replace(self._path)
-
-
-def _retry_after(response: httpx.Response) -> timedelta:
-    value = response.headers.get("Retry-After", "")
-    if value.isascii() and value.isdigit():
-        return timedelta(seconds=min(int(value), 7 * 24 * 3600))
-    return DEFAULT_RETRY_AFTER
-
-
-def _request(client: httpx.Client, method: str, url: str, **kwargs: Any) -> httpx.Response:
-    try:
-        response = client.request(method, url, **kwargs)
-    except httpx.HTTPError as exc:
-        # "from None": la excepción original puede incluir credenciales.
-        raise ConnectorError(f"StockX no responde ({type(exc).__name__})") from None
-    if response.status_code == httpx.codes.TOO_MANY_REQUESTS:
-        raise RateLimitError("StockX pide esperar (HTTP 429)", retry_after=_retry_after(response))
-    return response
-
-
-def _json(response: httpx.Response) -> Any:
-    try:
-        return response.json()
-    except ValueError:
-        raise ConnectorError("Respuesta de StockX ilegible", kind=ErrorKind.INVALID_DATA) from None
 
 
 class StockXAuth:
@@ -175,8 +149,9 @@ class StockXAuth:
 
     def _token(self, data: dict[str, str]) -> dict[str, Any]:
         with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self._transport) as client:
-            response = _request(
+            response = request(
                 client,
+                SOURCE_NAME,
                 "POST",
                 f"{AUTH_URL}/oauth/token",
                 data={"client_id": self._client_id, "client_secret": self._client_secret, **data},
@@ -187,27 +162,13 @@ class StockXAuth:
             )
         if response.status_code != httpx.codes.OK:
             raise ConnectorError(f"StockX no autoriza ahora (HTTP {response.status_code})")
-        tokens = _json(response)
+        tokens = read_json(SOURCE_NAME, response)
         if not isinstance(tokens, dict) or not tokens.get("access_token"):
             raise ConnectorError("Respuesta de StockX ilegible", kind=ErrorKind.INVALID_DATA)
         return tokens
 
 
 # --- Tallas ---------------------------------------------------------------------------
-
-_GENDERS = frozenset({"M", "W"})
-_SYSTEMS = frozenset({"EU", "US", "UK", "JP", "CM"})
-
-
-def _size_key(size: str, kind: str = "") -> tuple[str, str, str]:
-    """``(sistema, género, talla)``; vacío lo que no se indica. No convierte tallas."""
-    words = re.sub(r"(?<=\d)(?=[MW]\b)", " ", f"{kind} {size}".upper()).split()
-    system = next((w for w in words if w in _SYSTEMS), "")
-    numeric = any(any(c.isdigit() for c in w) for w in words)
-    gender = next((w for w in words if w in _GENDERS), "") if numeric else ""
-    value = " ".join(w for w in words if w not in ({system, gender} if numeric else {system}))
-    # En las tallas de letras (S, M, L) StockX puede añadir un sistema que aquí no se usa.
-    return (system if numeric else ""), gender, value
 
 
 def match_variant(size: str, variants: list[Mapping[str, Any]]) -> str:
@@ -218,14 +179,14 @@ def match_variant(size: str, variants: list[Mapping[str, Any]]) -> str:
     """
     if size == "ONE SIZE" and len(variants) == 1:
         return variants[0]["variantId"]
-    system, gender, value = _size_key(size)
+    system, gender, value = size_key(size)
     found: dict[str, set[str]] = {}
     for variant in variants:
         chart = variant["sizeChart"]
         for conversion in [chart["defaultConversion"], *chart["availableConversions"]]:
             if not conversion.get("size"):
                 continue
-            other = _size_key(conversion["size"], conversion.get("type") or "")
+            other = size_key(conversion["size"], conversion.get("type") or "")
             same_gender = not gender or gender == other[1]
             if (system, value) == (other[0], other[2]) and same_gender:
                 found.setdefault(other[1], set()).add(variant["variantId"])
@@ -238,10 +199,6 @@ def match_variant(size: str, variants: list[Mapping[str, Any]]) -> str:
 
 
 # --- Conector -------------------------------------------------------------------------
-
-
-def _style_key(style: str) -> str:
-    return re.sub(r"[\s-]+", "-", style.strip().upper())
 
 
 class StockXConnector(MarketConnector):
@@ -307,7 +264,7 @@ class StockXConnector(MarketConnector):
         if not groups:
             return result
         now = self._clock()
-        selected = self._select(sorted(groups), now)
+        selected = take_turns(sorted(groups), MAX_SKUS_PER_RUN, now, MIN_INTERVAL)
         for sku in sorted(groups.keys() - set(selected)):
             result.errors.append(
                 RowError(groups[sku][0].variant_id, (f"{sku}: queda para la próxima carga",))
@@ -326,15 +283,6 @@ class StockXConnector(MarketConnector):
                 result.errors.append(RowError(number, (f"supera el límite de {scope.limit}",)))
             del result.rows[scope.limit :]
         return result
-
-    @staticmethod
-    def _select(skus: list[str], now: datetime) -> list[str]:
-        """Como mucho ``MAX_SKUS_PER_RUN``; si hay más, cada carga sigue por donde toca."""
-        if len(skus) <= MAX_SKUS_PER_RUN:
-            return skus
-        turn = int(now.timestamp() // MIN_INTERVAL.total_seconds())
-        start = turn * MAX_SKUS_PER_RUN % len(skus)
-        return (skus[start:] + skus[:start])[:MAX_SKUS_PER_RUN]
 
     def _fetch_sku(
         self,
@@ -417,7 +365,7 @@ class StockXConnector(MarketConnector):
         matches = [
             product
             for product in found["products"]
-            if _style_key(sku) in map(_style_key, (product.get("styleId") or "").split("/"))
+            if style_key(sku) in map(style_key, (product.get("styleId") or "").split("/"))
         ]
         if not matches:
             raise ValueError("StockX no tiene ese SKU")
@@ -427,7 +375,7 @@ class StockXConnector(MarketConnector):
 
     def _get(self, client: httpx.Client, path: str, params: dict[str, Any] | None = None) -> Any:
         self._sleep(PAUSE_SECONDS)
-        response = _request(client, "GET", f"{API_URL}{path}", params=params)
+        response = request(client, SOURCE_NAME, "GET", f"{API_URL}{path}", params=params)
         if response.status_code in (401, 403):
             raise PermissionDeniedError(
                 f"StockX rechaza el acceso (HTTP {response.status_code}). Revisa la clave de API"
@@ -436,7 +384,7 @@ class StockXConnector(MarketConnector):
             raise ValueError("StockX no encuentra el producto")
         if response.status_code != httpx.codes.OK:
             raise ConnectorError(f"StockX devuelve un error (HTTP {response.status_code})")
-        return _json(response)
+        return read_json(SOURCE_NAME, response)
 
 
 def build_auth(settings: Settings) -> StockXAuth | None:

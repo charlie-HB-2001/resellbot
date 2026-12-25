@@ -63,6 +63,7 @@ class ImportReport:
     created_products: int = 0
     created_variants: int = 0
     created_sources: list[str] = field(default_factory=list)
+    already_saved: int = 0  # la fuente las repite en cada consulta
     expired: int = 0  # borradas porque la fuente no permite archivarlas
 
     @property
@@ -267,17 +268,25 @@ def add_manual_observation(
         raise RuleViolation(f"Observación no guardada: {exc}") from exc
 
 
-def import_observations(session: Session, parsed: FetchResult) -> ImportReport:
+def import_observations(
+    session: Session, parsed: FetchResult, *, repeats_expected: bool = False
+) -> ImportReport:
     """Guarda las filas válidas e informa de todas las rechazadas.
 
     Una fila rechazada no afecta a las demás: las comprobaciones se hacen antes
     de crear nada que dependa de esa fila. El llamador hace ``commit``.
+
+    ``repeats_expected``: la fuente repite datos ya entregados, así que se cuentan aparte
+    en vez de rechazarlos.
     """
     report = ImportReport(rejected=list(parsed.errors))
     for row_number, obs in parsed.rows:
         try:
             record_observation(session, obs, report)
         except ImportRowRejected as exc:
+            if repeats_expected and isinstance(exc, AlreadyRecorded):
+                report.already_saved += 1
+                continue
             report.rejected.append(RowError(row_number, (str(exc),), exc.kind))
         else:
             report.imported += 1

@@ -272,7 +272,7 @@ def run_connector(
         if not _claim(session, source, now):
             return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
         result = _only_own_source(connector.fetch(scope), info)
-        report = import_observations(session, result)
+        report = import_observations(session, result, repeats_expected=True)
         report.expired = _drop_expired(session, source, info, now)
         source.last_success_at = now
         _clear_failures(source)
@@ -304,10 +304,11 @@ def run_connector(
         "Fuente consultada",
         extra={"source": key, "duration_ms": elapsed_ms(started), "result": RunStatus.OK.value},
     )
+    repeated = f", {report.already_saved} ya guardadas" if report.already_saved else ""
     return ConnectorRun(
         key,
         RunStatus.OK,
-        f"{report.imported} observaciones importadas, {len(report.rejected)} rechazadas",
+        f"{report.imported} observaciones importadas{repeated}, {len(report.rejected)} rechazadas",
         report,
     )
 

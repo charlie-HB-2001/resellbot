@@ -10,7 +10,7 @@ prueba que lo demuestra. Para repetirla: `pytest`, `ruff check .` y `ruff format
 | 0. Preparación | Completa | `pyproject.toml`, `.env.example`, README |
 | 1. Dominio y persistencia | Completa | `app/domain`, `app/infrastructure/database`, `migrations/` |
 | 2. Motor financiero | Completa | [OPORTUNIDADES.md](OPORTUNIDADES.md) |
-| 3. Importación y conectores | Completa; StockX, apagado y sin probar con una cuenta real | [FUENTES.md](FUENTES.md), [STOCKX.md](STOCKX.md) |
+| 3. Importación y conectores | Completa; StockX y GOAT, apagados y sin probar con una cuenta real | [FUENTES.md](FUENTES.md), [STOCKX.md](STOCKX.md), [GOAT.md](GOAT.md) |
 | 4. Aplicación y API | Completa | `app/application`, `app/api` |
 | 5. Scheduler y Telegram | Completa, sin probar con un bot real | [AUTOMATIZACION.md](AUTOMATIZACION.md) |
 | 6. Dashboard | Completa | `app/dashboard` |
@@ -86,6 +86,6 @@ GitHub ejecuta todas las pruebas en cada cambio, con Python 3.12, 3.13 y 3.14.
 
 - Que las estimaciones acierten: hacen falta ventas reales importadas y tiempo.
 - Que Telegram funcione con tu bot: se prueba con respuestas simuladas.
-- Que StockX funcione con tu cuenta: se prueba con respuestas simuladas y está apagado hasta que
-  pongas tus credenciales.
+- Que StockX y GOAT funcionen con tu cuenta: se prueban con respuestas simuladas y están apagados
+  hasta que pongas tus credenciales.
 - Que los CSV se vean bien en tu Excel: se comprueba el formato, no el programa.

@@ -752,3 +752,9 @@ def test_worker_starts_without_token_and_only_once(session: Session, sessions) -
     assert not thread.is_alive()
     session.expire_all()
     assert flags.active_worker(session) is None
+
+
+def test_price_sources_get_more_time_than_the_rest(notifier) -> None:
+    tasks = _tasks(notifier)
+    assert tasks.pop("refresh_observations").timeout == timedelta(minutes=10)
+    assert {task.timeout for task in tasks.values()} == {timedelta(minutes=2)}
