@@ -27,6 +27,7 @@ from app.application.market_data import (
     list_observations,
 )
 from app.application.pasted_prices import add_pasted_prices
+from app.application.pasted_products import PlannedVariant, add_products, read_products
 from app.application.summary import upcoming_drops
 from app.config import Settings
 from app.dashboard.common import LAST_VARIANT, SCROLL_TO, Page, form_expander, submit, texts
@@ -71,6 +72,8 @@ logger = logging.getLogger(__name__)
 # Con esta clave, otra página puede abrir la ficha por una pestaña concreta.
 TABS = "product_tabs"
 ADD_DATA = "Añadir datos"
+PASTED = "products_pasted"
+MAX_PREVIEW = 20
 PRO_TABS = ("Comparar", "Lanzamientos")
 
 # Un color fijo por tipo de precio, en claro y en oscuro.
@@ -547,6 +550,7 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
                 return f"{saved}. Ahora añade su primera talla."
 
             submit(session, save_product)
+    _products_form(session)
     if product:
         _variant_form(session, product, simple=page.simple)
     if variant:
@@ -574,6 +578,64 @@ def _size_fields(form: str) -> Callable[[], str]:
         help="Solo cuenta si la talla es un número. También puedes escribir XL, ONE SIZE o US 9 M.",
     )
     return lambda: size_in_system(size, system) if size.strip() else ""
+
+
+def _products_form(session: Session) -> None:
+    with form_expander("Añadir varios productos de una lista", "products_expander"):
+        st.caption(
+            "Un producto por línea: marca; nombre; SKU; tallas. También puedes copiar esas cuatro "
+            "columnas de una hoja de cálculo. El SKU se puede dejar vacío. Si el producto ya está "
+            "guardado, basta con su SKU y las tallas. De 40 a 45 se escribe 40-45."
+        )
+        text = st.text_area(
+            "Productos y tallas",
+            key=f"products_text_{st.session_state.get(PASTED, 0)}",
+            height=160,
+            placeholder="Nike; Dunk Low; DD1391-100; 40-42 42.5\nadidas; Samba OG; B75806; 41 42",
+        )
+        left, right = st.columns(2)
+        system = left.selectbox(
+            "Numeración",
+            list(SIZE_SYSTEMS),
+            format_func=SIZE_SYSTEMS.get,
+            key="products_system",
+            help="La de las tallas que son solo un número.",
+        )
+        category = right.selectbox(
+            "Categoría de los nuevos", [None, *Category], format_func=label, key="products_category"
+        )
+        st.button("Revisar la lista", key="review_products")
+        if not text.strip():
+            return
+        found = read_products(session, text, system=system)
+        if found.errors:
+            st.error("  \n".join(found.errors[:MAX_PREVIEW]))
+            return
+        _products_preview(found.planned)
+        if not found.new:
+            st.info("Todo lo de la lista ya está guardado.")
+            return
+        if st.button(f"Guardar tallas nuevas: {len(found.new)}", key="save_products"):
+
+            def save() -> str:
+                created, sizes = add_products(session, text, system=system, category=category)
+                st.session_state[PASTED] = st.session_state.get(PASTED, 0) + 1
+                return f"Lista guardada. Productos nuevos: {created}. Tallas nuevas: {sizes}."
+
+            submit(session, save)
+
+
+def _products_preview(planned: Iterable[PlannedVariant]) -> None:
+    lines: dict[str, dict[bool, list[str]]] = {}
+    for item in planned:
+        title = " · ".join(filter(None, (f"{item.brand} {item.name}", item.sku)))
+        lines.setdefault(title, {False: [], True: []})[item.exists].append(item.size)
+    for title, sizes in list(lines.items())[:MAX_PREVIEW]:
+        parts = [f"nuevas {', '.join(sizes[False])}"] if sizes[False] else []
+        parts += [f"ya estaban {', '.join(sizes[True])}"] if sizes[True] else []
+        st.text(f"{title}: {'; '.join(parts)}")
+    if len(lines) > MAX_PREVIEW:
+        st.caption(f"… y {len(lines) - MAX_PREVIEW} productos más.")
 
 
 def _variant_form(session: Session, product: Product, *, simple: bool) -> None:

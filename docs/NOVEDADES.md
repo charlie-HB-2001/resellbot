@@ -13,6 +13,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - El instalador de Windows está ahora en el repositorio, en `instalador/windows`.
 - En modo Sencillo, Oportunidades, Inventario, Operaciones y Resumen enseñan tarjetas en lugar de tablas:
   en el móvil se leen enteros el nombre y la talla, y el detalle se abre justo debajo.
+- «Añadir varios productos de una lista»: pega marca, nombre, SKU y tallas, uno por línea o copiado de una
+  hoja de cálculo. Enseña qué se va a guardar antes de hacerlo y se salta lo que ya estaba.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
 ## 0.13.0 (25/12/2026)

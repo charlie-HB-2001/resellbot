@@ -99,3 +99,20 @@ def test_long_lists_are_cut_but_the_open_one_is_shown(
     assert hidden in shown() and len(shown()) == MAX_CARDS + 1
     panel.button(key="lot_more").click().run()
     assert shown() == set(ids)
+
+
+def test_paste_a_list_of_products(session: Session, panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Producto")
+
+    def text():
+        return next(t for t in panel.text_area if t.key.startswith("products_text"))
+
+    text().input("Nike; Dunk; ; hola").run()
+    assert "Línea 1" in panel.error[0].value
+    text().input("Nike; Dunk; DD1; 41 42").run()
+    assert "Nike Dunk · DD1: nuevas EU 41, EU 42" in [t.value for t in panel.main.text]
+    panel.button(key="save_products").click().run()
+    assert not panel.exception
+    assert panel.success[0].value.endswith("Productos nuevos: 1. Tallas nuevas: 2.")
+    assert text().value == ""
