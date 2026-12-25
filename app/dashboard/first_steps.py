@@ -1,4 +1,4 @@
-"""Los cinco primeros pasos: el siguiente en «Resumen» y todos en la guía."""
+"""Los primeros pasos: el siguiente en cada página y todos en la guía."""
 
 from __future__ import annotations
 
@@ -44,8 +44,9 @@ STEPS = {
         "Calcula si te sale a cuenta",
         "Escribe lo que te costaría, la comisión y los envíos. Verás el beneficio estimado y "
         "cuánto pagar como máximo.",
-        "Calcular",
+        "Ir a calcular",
         "Oportunidades",
+        "calculate_section",
     ),
     FirstStep.PURCHASE: StepText(
         "Compra tú y apúntalo",
@@ -56,13 +57,30 @@ STEPS = {
         "purchase_expander",
         (operations.TABS, operations.PURCHASES),
     ),
-    FirstStep.SALE: StepText(
-        "Vende y anota el cobro",
-        "Cuando te llegue, cambia la compra a «Recibida». Al vender, registra el importe y los "
-        "gastos. El beneficio cuenta cuando marcas la venta como cobrada.",
-        "Ir a las ventas",
+    FirstStep.RECEIVE: StepText(
+        "Cuando te llegue, márcala como recibida",
+        "Entonces pasa a tu inventario y ya puedes apuntar su venta.",
+        "Marcar como recibida",
         "Operaciones",
-        None,
+        "purchase_status_expander",
+        (operations.TABS, operations.PURCHASES),
+    ),
+    FirstStep.SALE: StepText(
+        "Véndelo y apúntalo",
+        "ResellBot no publica ni vende. Registra aquí el anuncio o la venta, con su importe y sus "
+        "gastos.",
+        "Apuntar la venta",
+        "Operaciones",
+        "sale_expander",
+        (operations.TABS, operations.SALES),
+    ),
+    FirstStep.COLLECT: StepText(
+        "Anota el cobro",
+        "Cuando te paguen, marca la venta como completada y después como cobrada. Solo entonces "
+        "cuenta como beneficio.",
+        "Actualizar la venta",
+        "Operaciones",
+        "sale_update_expander",
         (operations.TABS, operations.SALES),
     ),
 }
@@ -76,6 +94,20 @@ def show_next_step(page: Page) -> None:
     with st.container(border=True):
         st.caption(f"Tu siguiente paso · {list(STEPS).index(step) + 1} de {len(STEPS)}")
         _show(page, step, "next", primary=True)
+
+
+def show_step_reminder(page: Page) -> None:
+    """El mismo paso en una línea, para no tener que volver a «Resumen» a mirarlo."""
+    step = next_step(page.session, page.settings)
+    if step is None:
+        return
+    texts = STEPS[step]
+    with st.container(
+        border=True, horizontal=True, vertical_alignment="center", key="step_reminder"
+    ):
+        st.markdown(f"**Paso {list(STEPS).index(step) + 1} de {len(STEPS)}.** {texts.title}")
+        if st.button(texts.button, key="reminder_go", type="primary"):
+            _open(page, texts)
 
 
 def show_all_steps(page: Page) -> None:
@@ -100,7 +132,11 @@ def _show(
     if st.button(
         texts.button, key=f"{place}_{step.value}", type="primary" if primary else "secondary"
     ):
-        if texts.tab:
-            key, tab = texts.tab
-            st.session_state[key] = tab
-        open_form(page, texts.page, texts.form)
+        _open(page, texts)
+
+
+def _open(page: Page, texts: StepText) -> None:
+    if texts.tab:
+        key, tab = texts.tab
+        st.session_state[key] = tab
+    open_form(page, texts.page, texts.form)

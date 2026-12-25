@@ -18,6 +18,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.application import decisions, flags, inventory, opportunities, products, task_runner
+from app.application.alerts import AlertOutcome, AlertPolicy, alert_opportunity
 from app.application.bot import handle_command, parse_update
 from app.application.capital import capital_status
 from app.application.connectors import run_connector
@@ -360,6 +361,19 @@ def test_concurrent_senders_alert_once(session: Session, sessions, notifier) -> 
         thread.join(30)
     assert len(notifier.sent) == 1
     assert session.scalar(select(func.count(Notification.id))) == 1
+
+
+def test_alert_sent_by_another_process_after_loading_it(
+    session: Session, sessions, notifier
+) -> None:
+    loaded = _opportunity(session)
+    policy = AlertPolicy(min_score=0, max_per_hour=10, simulation=False)
+    assert loaded.alerted_at is None
+    with sessions() as own:
+        own.get(Opportunity, loaded.id).alerted_at = NOW
+        own.commit()
+    assert alert_opportunity(session, loaded, notifier, policy, NOW) is AlertOutcome.COOLDOWN
+    assert notifier.sent == []
 
 
 def test_failed_notification_is_retried_later(session: Session, sessions, notifier) -> None:

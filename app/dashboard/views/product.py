@@ -29,7 +29,7 @@ from app.application.market_data import (
 from app.application.pasted_prices import add_pasted_prices
 from app.application.summary import upcoming_drops
 from app.config import Settings
-from app.dashboard.common import Page, form_expander, submit, texts
+from app.dashboard.common import LAST_VARIANT, SCROLL_TO, Page, form_expander, submit, texts
 from app.dashboard.components import (
     SERIES_COLORS,
     download_csv,
@@ -158,6 +158,7 @@ def _choose_product(catalog: list[Product]) -> Product:
                 "product_expander": False,
                 "variant_expander": not sized,
                 "paste_expander": sized,
+                SCROLL_TO: "paste_expander" if sized else "variant_expander",
             }
         )
     linked = st.query_params.get("producto")
@@ -209,6 +210,7 @@ def _choose_variant(variants: list[Variant], product_id: int, *, simple: bool) -
         key=key,
         help="Vale para «Precios», «Datos» y «Añadir un precio a mano».",
     )
+    st.session_state[LAST_VARIANT] = variant_id
     return by_id[variant_id]
 
 

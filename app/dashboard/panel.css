@@ -31,6 +31,16 @@
   font-weight: 500;
 }
 
+/* La barra de arriba tapa lo que se acaba de traer a la vista. */
+[class*="st-key-"] {
+  scroll-margin-top: 4.5rem;
+}
+
+/* Deja sitio al aviso flotante de «guardado», que si no tapa el botón del siguiente paso. */
+.st-key-step_reminder {
+  scroll-margin-top: 10rem;
+}
+
 /* --- Cabecera con el dibujo de puntos --- */
 
 h1 {

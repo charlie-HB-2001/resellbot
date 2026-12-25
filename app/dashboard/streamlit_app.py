@@ -26,8 +26,9 @@ if not getattr(app, "is_current", bool)():
 
 from app.config import get_settings
 from app.dashboard.access import is_allowed, on_community_cloud
-from app.dashboard.common import Page
+from app.dashboard.common import SCROLL_TO, Page, scroll_to_target
 from app.dashboard.components import restore_remembered
+from app.dashboard.first_steps import show_step_reminder
 from app.dashboard.guide_content import GUIDE
 from app.dashboard.header import show_data_status, show_header
 from app.dashboard.mode import Mode, current_mode, show_switch
@@ -57,6 +58,7 @@ from app.infrastructure.database.session import create_db_engine, create_session
 from app.infrastructure.logging import configure_logging
 
 PRODUCT = "Producto"
+STEP_PAGES = {PRODUCT, "Oportunidades", "Inventario", "Operaciones"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,11 +258,17 @@ def main() -> None:
         notice = st.empty()
         if flash := st.session_state.pop("flash", None):
             notice.success(flash)
+            if simple:
+                st.session_state.setdefault(SCROLL_TO, "step_reminder")
             # El aviso de arriba no se ve si el formulario estaba más abajo.
             st.toast(flash.splitlines()[0], icon=":material/check:")
         elif hint := st.session_state.pop("hint", None):
             notice.info(hint)
-        view.render(Page(session, settings, sessions, pages, simple))
+        page = Page(session, settings, sessions, pages, simple)
+        if simple and view.title in STEP_PAGES:
+            show_step_reminder(page)
+        view.render(page)
+        scroll_to_target()
 
 
 main()

@@ -59,7 +59,7 @@ def _start(page: Page) -> None:
         "- **Sí hace:** cuentas, avisos y registro.\n"
         "- **No hace:** comprar, vender ni prometer beneficios."
     )
-    st.subheader("Los cinco pasos")
+    st.subheader("Paso a paso")
     show_all_steps(page)
     st.caption(
         "¿Solo quieres probar? En «Producto», «Añadir datos» puedes cargar productos ficticios. "
