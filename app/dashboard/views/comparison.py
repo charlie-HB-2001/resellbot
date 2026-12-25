@@ -141,10 +141,11 @@ def _refresh(page: Page) -> None:
     if not connected:
         st.caption(
             "Ninguna plataforma conectada: se comparan los precios que anotes o importes. StockX "
-            "y GOAT se consultan solas cuando pongas sus credenciales."
+            "y GOAT se consultan solas cuando pongas sus credenciales; KicksDB, de "
+            "respaldo, con su clave."
         )
         return
-    names = " y ".join(c.info.source_name for c in connected.values())
+    names = ", ".join(c.info.source_name for c in connected.values())
     if not st.button(f"Consultar {names}", icon=":material/refresh:", key="compare_refresh"):
         return
 

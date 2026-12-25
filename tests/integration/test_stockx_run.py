@@ -10,8 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.application.connectors import RunStatus, run_connector, tracked_variants
+from app.application.opportunities import load_price_points
 from app.config import Settings
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
+from app.domain.sources import KICKSDB_STOCKX
 from app.infrastructure.connectors.base import FetchResult, FetchScope
 from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.database.migrate import upgrade_schema
@@ -178,3 +180,39 @@ def test_connecting_again_lifts_the_suspension(db_url: str) -> None:
         session.expire_all()
         assert session.scalar(select(Source)).suspended_at is None
     engine.dispose()
+
+
+class Backup(Marketplace):
+    @property
+    def info(self):
+        return replace(super().info, key="respaldo", source_name=KICKSDB_STOCKX, is_backup=True)
+
+    def fetch(self, scope: FetchScope) -> FetchResult:
+        rows = super().fetch(scope).rows
+        return FetchResult(
+            rows=[(n, replace(o, source=KICKSDB_STOCKX, price_minor=9000)) for n, o in rows]
+        )
+
+
+def test_backup_only_fills_what_stockx_and_goat_do_not_have(session: Session) -> None:
+    covered, missing = _variant(session, "CON-DATO"), _variant(session, "SIN-DATO")
+    # Antes de conectar StockX, el respaldo da las dos.
+    assert run_connector(session, Backup(), now=NOW).report.imported == 2
+    official = Marketplace()
+    run_connector(
+        session,
+        official,
+        scope=FetchScope(variants=tracked_variants(session)[:1]),
+        now=NOW,
+    )
+    backup, later = Backup(), NOW + timedelta(hours=7)
+    run_connector(session, backup, now=later)
+    assert [v.variant_id for v in backup.scopes[0].variants] == [missing.id]
+
+    # El precio que ya había del respaldo deja de contar donde está el de StockX.
+    since = NOW - timedelta(days=1)
+    points = {
+        v: [p.source for p in load_price_points(session, v.id, since, later)[0]]
+        for v in (covered, missing)
+    }
+    assert points == {covered: ["StockX"], missing: [KICKSDB_STOCKX]}

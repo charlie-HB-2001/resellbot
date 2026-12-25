@@ -23,12 +23,11 @@ from app.domain.money import BASE_CURRENCY
 from app.domain.pricing import LISTING_TYPES, median
 from app.domain.profitability import SellingCosts
 from app.domain.sizes import equivalent_sizes
+from app.domain.sources import PREFERRED
 from app.infrastructure.database.models import FeeSchedule, MarketObservation, Product, Variant
 
 # Un anuncio de hace días puede haber desaparecido: solo cuentan los de la última consulta.
 SAME_CHECK = timedelta(hours=24)
-# Su palabra vale más: las demás plataformas solo dan la referencia si faltan estas.
-PREFERRED = frozenset({"stockx", "goat"})
 
 
 class PriceKind(StrEnum):

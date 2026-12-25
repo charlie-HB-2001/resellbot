@@ -21,7 +21,9 @@ from app.application.errors import ConflictError, classify_error, get_or_fail
 from app.application.market_data import ImportReport, import_observations
 from app.domain.errors import ErrorKind, error_label
 from app.domain.models import SourceType
+from app.domain.pricing import LISTING_TYPES
 from app.domain.sanitizing import sanitize
+from app.domain.sources import PREFERRED
 from app.infrastructure.connectors.base import (
     CatalogVariant,
     ConnectorError,
@@ -39,6 +41,8 @@ logger = logging.getLogger(__name__)
 # Una fuente que falla tantas veces seguidas descansa este tiempo; después se prueba una vez.
 MAX_CONSECUTIVE_FAILURES = 3
 SUSPENSION = timedelta(hours=24)
+# Con un precio propio de StockX o GOAT así de reciente no se pregunta al respaldo.
+OFFICIAL_PRICE_AGE = timedelta(days=7)
 
 UNVERIFIED_MESSAGE = (
     "Permiso de acceso sin verificar: conector desactivado. "
@@ -109,6 +113,25 @@ def tracked_variants(session: Session) -> tuple[CatalogVariant, ...]:
     return tuple(
         CatalogVariant(v.id, v.product.brand, v.product.name, v.sku, v.size) for v in variants
     )
+
+
+def _without_official_price(
+    session: Session, variants: tuple[CatalogVariant, ...], now: datetime
+) -> tuple[CatalogVariant, ...]:
+    """Las que no tienen un precio pedido reciente de StockX ni de GOAT."""
+    covered = set(
+        session.scalars(
+            select(MarketObservation.variant_id)
+            .join(Source)
+            .where(
+                func.lower(Source.name).in_(PREFERRED),
+                MarketObservation.observation_type.in_([t.value for t in LISTING_TYPES]),
+                MarketObservation.observed_at >= now - OFFICIAL_PRICE_AGE,
+                MarketObservation.discard_reason.is_(None),
+            )
+        )
+    )
+    return tuple(v for v in variants if v.variant_id not in covered)
 
 
 def _drop_expired(session: Session, source: Source, info: ConnectorInfo, now: datetime) -> int:
@@ -268,7 +291,11 @@ def run_connector(
         availability = connector.availability()
         if not availability.available:
             raise ConnectorError(availability.reason or "Fuente no disponible")
-        scope = scope or FetchScope(variants=tracked_variants(session))
+        if scope is None:
+            variants = tracked_variants(session)
+            if info.is_backup:
+                variants = _without_official_price(session, variants, now)
+            scope = FetchScope(variants=variants)
         if not _claim(session, source, now):
             return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
         result = _only_own_source(connector.fetch(scope), info)
