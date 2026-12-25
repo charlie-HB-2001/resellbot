@@ -2,9 +2,9 @@
 
 Orden de uso: entrada manual, CSV del usuario, datos de demostración y, solo tras verificar
 sus condiciones, APIs oficiales o feeds. ResellBot no hace scraping. Las fuentes externas son
-[StockX](STOCKX.md) y [GOAT](GOAT.md), con sus API oficiales, y [KicksDB](KICKSDB.md) como respaldo:
-están apagadas hasta que pongas tus credenciales. KicksDB no es oficial: es una excepción aprobada
-por el usuario el 25/12/2026.
+[StockX](STOCKX.md) y [GOAT](GOAT.md), con sus API oficiales, y [Packet](PACKET.md) como respaldo:
+están apagadas hasta que pongas tus credenciales. Packet no es oficial: es una excepción aprobada
+por el usuario el 25/12/2026 para KicksDB, su antecesor.
 
 ## Fichas
 
@@ -38,13 +38,13 @@ Comprobado el 24/12/2026 en la documentación pública de cada una.
 |-------------|--------------------|-----------------------|------------|
 | StockX      | A mano o CSV       | Conector              | [STOCKX.md](STOCKX.md) |
 | GOAT        | Conector           | A mano o CSV          | [GOAT.md](GOAT.md) |
-| KicksDB     | No                 | Solo precio pedido    | [KICKSDB.md](KICKSDB.md), de respaldo |
+| Packet     | No                 | Solo precio pedido    | [PACKET.md](PACKET.md), de respaldo |
 | Flight Club | A mano o CSV       | A mano o CSV          | Sin conector |
 | Otras       | A mano o CSV       | A mano o CSV          | Escribe su nombre en «Fuente» |
 
 **Prioridad.** La columna «Referencia» sale de StockX y GOAT. Las demás plataformas solo se usan si esas
 dos no tienen el dato. Entre varias, las ventas dan la mediana; el precio pedido, el más barato; las
-pujas, la más alta. El motor de oportunidades usa todas las ventas guardadas, pero deja fuera KicksDB si hay un dato propio de
+pujas, la más alta. El motor de oportunidades usa todas las ventas guardadas, pero deja fuera Packet si hay un dato propio de
 StockX o GOAT.
 
 La idea viene de [Sneaks-API](https://github.com/druv5319/Sneaks-API), pero no se usa su código: consulta

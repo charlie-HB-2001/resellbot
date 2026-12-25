@@ -9,13 +9,14 @@ from app.config import Settings
 from app.infrastructure.connectors.base import MarketConnector
 from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.connectors.goat import build_goat
-from app.infrastructure.connectors.kicksdb import build_kicksdb
+from app.infrastructure.connectors.packet import build_packet
 from app.infrastructure.connectors.stockx import build_stockx
 
 
 def build_connectors(settings: Settings) -> dict[str, MarketConnector]:
     connectors: list[MarketConnector] = [DemoConnector()]
     # Sin credenciales, una fuente no aparece.
-    connectors += [c for c in (build_stockx(settings), build_goat(settings)) if c is not None]
-    connectors += build_kicksdb(settings)  # al final: es el respaldo de las anteriores
+    # Packet, al final: es el respaldo de las anteriores.
+    found = (build_stockx(settings), build_goat(settings), build_packet(settings))
+    connectors += [c for c in found if c is not None]
     return {connector.info.key: connector for connector in connectors}

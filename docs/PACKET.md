@@ -1,0 +1,42 @@
+# Conectar Packet (respaldo)
+
+[Packet](https://pckt.sh) reúne precios de StockX y de otras plataformas. Es del equipo de KicksDB, que ya
+no admite cuentas nuevas. **No es oficial**: StockX no lo autoriza, y es Packet quien recoge los datos. Se
+añadió como respaldo por decisión del usuario.
+
+## Cuándo se usa
+
+- Solo pregunta por las tallas sin un precio pedido de StockX o GOAT en los últimos 7 días.
+- La «Referencia» de «Comparar» y las oportunidades lo dejan de lado en cuanto hay un dato propio de StockX o GOAT.
+- Aparece como «StockX (Packet)», nunca mezclado con la fuente oficial.
+
+## Qué trae
+
+- El **precio pedido más bajo** por talla en **EE. UU.**, pasado de USD a EUR con el cambio del BCE. Es una
+  estimación, y en Europa el precio será otro. Al fijar una región distinta en una oportunidad no cuenta.
+- No trae ventas completadas.
+- Tampoco trae GOAT: Packet tiene sus precios, pero su documentación técnica no dice si van en dólares o en
+  centavos, y no se supone.
+
+## Pasos
+
+1. Crea una cuenta gratuita en [pckt.sh](https://pckt.sh) y copia tu clave de API.
+2. Lee sus condiciones y comprueba que te permiten guardar sus datos.
+3. Añade a `.env`:
+
+   ```
+   PACKET_API_KEY=
+   PACKET_TERMS_ACCEPTED=true
+   ```
+
+4. Reinicia el programador y el panel.
+
+Se carga una vez al día, con 8 SKU como máximo; con más, las cargas se turnan. Son hasta 248 consultas al
+mes. Su plan gratuito va por créditos: mira en tu cuenta cuántos tienes y cuántos gasta cada consulta. No
+compartas la clave ni la pegues en un chat.
+
+## Pendiente de comprobar
+
+Sigue la [especificación pública de su API](https://api.pckt.sh/openapi.json), leída el 25/12/2026, pero las
+pruebas usan respuestas simuladas. Falta probarlo con una clave real, y con ella ver cómo responde Packet
+cuando se acaban los créditos.

@@ -2,12 +2,17 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.9.1 (25/12/2026)
+
+- El respaldo de precios pasa de KicksDB, que ya no admite cuentas nuevas, a su sucesor,
+  [Packet](PACKET.md). De momento trae solo StockX, sin GOAT. Está apagado hasta que pongas tu clave.
+
 ## 0.9.0 (25/12/2026)
 
 - Convertidor de tallas EU, US y UK en «Calculadora», con las guías de Nike, adidas y New Balance.
 - «Comparar» junta en una fila la misma talla escrita en EU y en US, y GOAT ya admite tallas EU de esas
   marcas.
-- [KicksDB](KICKSDB.md), respaldo automático de precios pedidos cuando faltan los de StockX y GOAT. Está
+- KicksDB, respaldo automático de precios pedidos cuando faltan los de StockX y GOAT. Está
   apagado hasta que pongas tu clave.
 - «Comparar» da un precio de referencia: mandan StockX y GOAT, y el resto solo cuenta si falta su dato.
 

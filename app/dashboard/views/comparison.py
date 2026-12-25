@@ -141,7 +141,7 @@ def _refresh(page: Page) -> None:
     if not connected:
         st.caption(
             "Ninguna plataforma conectada: se comparan los precios que anotes o importes. StockX "
-            "y GOAT se consultan solas cuando pongas sus credenciales; KicksDB, de "
+            "y GOAT se consultan solas cuando pongas sus credenciales; Packet, de "
             "respaldo, con su clave."
         )
         return
