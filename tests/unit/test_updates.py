@@ -55,8 +55,10 @@ def test_update_runs_a_copy_of_the_installer(
     project = tmp_path / "resellbot"
     (project / INSTALLER).parent.mkdir(parents=True)
     (project / INSTALLER).write_text("instalador", encoding="utf-8")
-    monkeypatch.setattr(updates.os, "name", "posix")
-    assert not updates.can_update(project)
+    (tmp_path / updates.MARKER).touch()
+    for windows in (True, False):
+        monkeypatch.setattr(updates, "WINDOWS", windows)
+        assert updates.can_update(project) is windows
 
     opened: list[tuple] = []
     monkeypatch.setattr(updates.os, "startfile", lambda *a: opened.append(a), raising=False)

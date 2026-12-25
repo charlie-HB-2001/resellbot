@@ -20,6 +20,7 @@ RETRY_SECONDS = 15 * 60
 TIMEOUT_SECONDS = 5.0
 
 INSTALLER = Path("instalador/windows/Instalar-ResellBot.cmd")
+WINDOWS = os.name == "nt"
 MARKER = "instalador.txt"  # lo deja el instalador en la carpeta que contiene el proyecto
 
 _VERSION = re.compile(r'^VERSION = "(\d+)\.(\d+)\.(\d+)"', re.MULTILINE)
@@ -85,7 +86,7 @@ class UpdateWatch:
 def can_update(project: Path | None = None) -> bool:
     """Si este ResellBot lo puso el instalador de Windows y puede actualizarse solo."""
     folder = project or Path.cwd()
-    return os.name == "nt" and (folder.parent / MARKER).is_file() and (folder / INSTALLER).is_file()
+    return WINDOWS and (folder.parent / MARKER).is_file() and (folder / INSTALLER).is_file()
 
 
 def start_update(project: Path | None = None) -> None:

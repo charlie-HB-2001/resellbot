@@ -1,0 +1,33 @@
+name: Instalador de Windows
+
+on:
+  pull_request:
+    paths:
+      - "instalador/**"
+      - "pyproject.toml"
+      - "scripts/**"
+      - "migrations/**"
+      - ".github/workflows/instalador.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Instala, usa y actualiza ResellBot en un Windows recién creado, que se borra al terminar.
+  instalar:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Instalar, abrir el panel y actualizar
+        shell: powershell
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: ./instalador/windows/probar.ps1 -Commit $env:COMMIT

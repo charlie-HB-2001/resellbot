@@ -1,5 +1,6 @@
 """Conector de StockX con respuestas simuladas: ninguna prueba sale a la red."""
 
+import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -232,7 +233,9 @@ def test_token_file_is_private(tmp_path: Path) -> None:
     path = tmp_path / "token.json"
     TokenStore(path).save("uno")
     TokenStore(path).save("dos")
-    assert TokenStore(path).load() == "dos" and path.stat().st_mode & 0o077 == 0
+    assert TokenStore(path).load() == "dos"
+    if os.name == "posix":  # en Windows mandan los permisos de la carpeta
+        assert path.stat().st_mode & 0o077 == 0
 
 
 def test_terms_must_be_accepted(make) -> None:

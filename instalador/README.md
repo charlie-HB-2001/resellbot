@@ -12,3 +12,6 @@
 
 Guárdalo en UTF-8 sin BOM y con saltos de línea de Windows (CRLF). El panel usa el que está instalado, así
 que un cambio aquí se aplica a partir de la actualización siguiente.
+
+`windows/probar.ps1` instala, usa y actualiza ResellBot de verdad en un Windows de GitHub en cada propuesta que
+toca el instalador. No lo ejecutes en tu equipo.

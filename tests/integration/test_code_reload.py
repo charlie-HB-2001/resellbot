@@ -1,5 +1,6 @@
 """El panel no mezcla módulos de dos versiones tras una actualización."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,13 @@ def _run(tmp_path: Path, before: str, after: str) -> None:
     done = subprocess.run(
         [sys.executable, "-c", SCRIPT.format(before=before, after=after)],
         cwd=tmp_path,
-        env={"PYTHONPATH": str(tmp_path), "PATH": "", "DATABASE_URL": "sqlite:///data/t.db"},
+        env={
+            "PYTHONPATH": str(tmp_path),
+            "PATH": "",
+            "PYTHONUTF8": "1",
+            "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),  # Windows no abre la red sin ella
+            "DATABASE_URL": "sqlite:///data/t.db",
+        },
         capture_output=True,
         text=True,
     )
