@@ -50,6 +50,7 @@ from app.infrastructure.database.models import (
     InventoryLot,
     MarketObservation,
     Opportunity,
+    PriceWatch,
     Product,
     Purchase,
     Sale,
@@ -1255,6 +1256,20 @@ def test_lot_detail_shows_the_lowest_price_worth_accepting(
     assert list(table["Marketplace"]) == ["Barato (ES)", "Caro (ES)"]
     assert list(table["Para no perder dinero"]) == ["28,73 €", "32,46 €"]
     assert table["Para un ROI del 50 %"][0] == "40,23 €"
+
+
+def test_watch_the_sale_price_from_the_stock(
+    panel: AppTest, session: Session, stock: dict[str, int]
+) -> None:
+    variant = session.get(InventoryLot, stock["viejo"]).variant_id
+    _open_lot(panel, stock)
+    panel.text_input(key=f"lot_watch_above_{variant}").input("150,50")
+    _click(panel, "Guardar aviso")
+    watch = session.scalar(select(PriceWatch))
+    assert (watch.variant_id, watch.direction, watch.target_minor) == (variant, "above", 150_50)
+    panel.text_input(key=f"lot_watch_above_{variant}").input("")
+    _click(panel, "Guardar aviso")
+    assert session.scalar(select(func.count(PriceWatch.id))) == 0
 
 
 def test_open_lot_survives_filters_order_and_a_page_change(

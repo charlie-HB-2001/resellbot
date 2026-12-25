@@ -11,10 +11,11 @@ import streamlit as st
 
 from app.application import inventory, products
 from app.application.inventory import CurrencySummary
+from app.application.price_watches import set_watch, watch_states
 from app.application.selling import selling_options
 from app.application.summary import latest_estimate
 from app.dashboard.cards import show_cards, variant_card
-from app.dashboard.common import Page, draft_key, open_form
+from app.dashboard.common import Page, draft_key, open_form, submit
 from app.dashboard.components import (
     download_csv,
     empty_state,
@@ -24,12 +25,20 @@ from app.dashboard.components import (
     select_row,
     show_active_filters,
 )
-from app.dashboard.formatting import amount, decimal_amount, iso_local, label, local_time, money
+from app.dashboard.formatting import (
+    amount,
+    decimal_amount,
+    editable_amount,
+    iso_local,
+    label,
+    local_time,
+    money,
+)
 from app.dashboard.views import operations
-from app.domain.models import SaleStatus
+from app.domain.models import Condition, SaleStatus, WatchDirection
 from app.domain.money import BASE_CURRENCY, MoneyError
 from app.domain.scoring import percent
-from app.infrastructure.database.models import InventoryLot
+from app.infrastructure.database.models import InventoryLot, Variant
 
 # Tramos solo para mirar: no aconsejan rebajar ni vender.
 OLDEST = "Más de 90 días"
@@ -358,6 +367,8 @@ def _detail(page: Page, chosen: Stock) -> None:
         )
     if lot.quantity_available:
         _selling_price(page, chosen)
+        if lot.condition == Condition.NEW and lot.currency == BASE_CURRENCY:  # lo que se vigila
+            _sale_watch(page, lot.variant)
     actions = st.container(horizontal=True)
     product_button(page, lot.variant.product_id, "lot_product_sheet", actions)
     if actions.button("Registrar anuncio o venta", key="lot_sale"):
@@ -377,6 +388,34 @@ def _detail(page: Page, chosen: Stock) -> None:
         st.session_state[operations.TABS] = operations.SALES
         st.session_state["move_sale"] = pending.id
         open_form(page, "Operaciones", "sale_update_expander")
+
+
+def _sale_watch(page: Page, variant: Variant) -> None:
+    """El mismo aviso que en la ficha del producto, a mano donde se decide cuándo vender."""
+    saved = next(
+        (
+            s.watch.target_minor
+            for s in watch_states(page.session, datetime.now(UTC), variant_id=variant.id)
+            if s.watch.direction == WatchDirection.ABOVE
+        ),
+        None,
+    )
+    with st.form(f"lot_watch_{variant.id}", border=False):
+        row = st.container(horizontal=True, vertical_alignment="bottom")
+        text = row.text_input(
+            "Avísame si la pagan a este precio o más (EUR)",
+            "" if saved is None else editable_amount(saved, BASE_CURRENCY),
+            key=f"lot_watch_above_{variant.id}",
+            help="Vacío: sin aviso. Mira los precios guardados, sin restar envío ni comisiones.",
+        )
+        if row.form_submit_button("Guardar aviso"):
+
+            def save() -> str:
+                target = amount(text, "El precio") if text.strip() else None
+                set_watch(page.session, variant.id, WatchDirection.ABOVE, target)
+                return "Aviso quitado." if target is None else "Aviso guardado."
+
+            submit(page.session, save)
 
 
 def _selling_price(page: Page, chosen: Stock) -> None:
