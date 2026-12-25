@@ -4,8 +4,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
 
 ## 0.13.0 (25/12/2026)
 
-- Tus dibujos en el panel: una zapatilla junto al nombre ResellBot y otra en la cabecera de cada página,
-  también en el móvil.
+- Tus dibujos en el panel: una zapatilla junto al nombre ResellBot y otra de fondo en la cabecera de cada
+  página, ampliada y con transparencia.
 
 ## 0.12.0 (25/12/2026)
 
