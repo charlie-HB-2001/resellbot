@@ -221,18 +221,20 @@ h1 {
 }
 
 @media (max-width: 640px) {
+  /* El texto ocupa todo el ancho: el dibujo va entero en una franja propia, encima del texto. */
   [class*="st-key-page_header"] {
-    padding: 1rem;
+    padding: 7.25rem 1rem 1rem;
   }
   [class*="st-key-page_header"]::before {
-    background-size: 36rem auto;
+    background-position: right -3rem top -5rem;
+    background-size: 28rem auto;
+    mask-image: linear-gradient(#000 3rem, transparent 8rem);
   }
-  /* Aquí el texto ocupa todo el ancho: el dibujo va arriba a la derecha y más tenue. */
   [class*="st-key-page_header"]::after {
-    background-position: right -2.5rem top -1rem;
-    background-size: 17rem auto;
-    opacity: 0.45;
-    mask-image: linear-gradient(215deg, #000 15%, transparent 60%);
+    background-position: right 0.75rem top 0.5rem;
+    background-size: 9.5rem auto;
+    opacity: 0.8;
+    mask-image: none;
   }
   [class*="st-key-page_header"] h1 {
     padding: 0;
