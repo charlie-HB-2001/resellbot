@@ -286,7 +286,7 @@ def test_calculator_compares_fees_and_saves_nothing(panel: AppTest, session: Ses
     fees.create_fee_schedule(session, marketplace="Caro", region="ES", fee_basis_points=2000)
     session.commit()
     panel.text_input(key="quick_fee").input("10").run()
-    (table,) = (t.value for t in panel.dataframe)
+    (table,) = (t.value for t in panel.dataframe if "Marketplace" in t.value)
     assert list(table["Marketplace"]) == ["Comisión a mano", "Caro (ES)"]
     # 200 - 10 % - 3 % de reserva = 174, y 174 / 1,2 = 145
     assert table["Beneficio"].iloc[0] == "—"
@@ -299,6 +299,18 @@ def test_calculator_compares_fees_and_saves_nothing(panel: AppTest, session: Ses
         panel.text_input(key="quick_sale").input(written).run()
         assert not panel.exception and error in panel.error[0].value
     assert session.scalar(select(func.count()).select_from(Opportunity)) == 0
+
+
+def test_sizes_are_converted_with_the_chart_of_the_brand(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Calculadora")
+    panel.selectbox(key="size_value").select("42").run()
+    assert panel.dataframe[0].value.to_dict("records") == [
+        {"EU": "42", "US de hombre": "8.5", "US de mujer": "10", "UK": "7.5"}
+    ]
+    panel.selectbox(key="size_brand").select("New Balance").run()
+    assert "US de mujer" not in panel.dataframe[0].value
+    assert not panel.exception
 
 
 def test_backtest_shows_the_small_sample_warning(panel: AppTest) -> None:
@@ -515,6 +527,7 @@ def test_platforms_are_compared_by_size(panel: AppTest, session: Session, monkey
     # «Todo» junta tipos distintos, cada uno en su columna y sin decir quién gana.
     assert row("GOAT · ventas") == {
         "Talla": "US 9 M · SKU-9",
+        "Referencia": f"{Money(20500, 'EUR')} · ventas GOAT y StockX",
         "GOAT · ventas": str(Money(21000, "EUR")),
         "StockX · ventas": str(Money(20000, "EUR")),
         "StockX · pedido": str(Money(15000, "EUR")),

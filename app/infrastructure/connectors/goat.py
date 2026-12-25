@@ -19,6 +19,7 @@ import httpx
 from app.config import Settings
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
 from app.domain.money import BASE_CURRENCY, Money, convert
+from app.domain.sizes import equivalent_sizes
 from app.infrastructure.connectors.base import (
     Availability,
     CatalogVariant,
@@ -57,10 +58,11 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def us_size(size: str, item: Mapping[str, Any]) -> str:
+def us_size(size: str, item: Mapping[str, Any], brand: str = "") -> str:
     """Talla US que pide la API para ``size``, o ``ValueError`` si no hay una segura.
 
-    Solo usa las tallas y equivalencias que publica alias para ese producto.
+    Usa las tallas que publica alias para ese producto y, si la variante está en otro sistema,
+    la tabla de su marca.
     """
     allowed = item.get("allowed_sizes") or []
     unit = item["size_unit"].removeprefix("SIZE_UNIT_")
@@ -68,13 +70,15 @@ def us_size(size: str, item: Mapping[str, Any]) -> str:
         if len(allowed) != 1:
             raise ValueError("GOAT vende este producto por tallas")
         return _equivalent(allowed[0], unit)
+    if unit == "US" and not size.startswith("US "):
+        size = _from_brand_chart(size, (item.get("gender") or "").lower(), brand) or size
     system, gender, value = size_key(size)
     if not system:  # tallas de letras
         found = [a for a in allowed if (a.get("display_name") or "").strip().upper() == value]
     else:
         if system != unit:
             raise ValueError(
-                f"GOAT usa tallas {unit} para este producto y no da la equivalencia de {size}; "
+                f"GOAT usa tallas {unit} para este producto y {size} no tiene equivalencia; "
                 f"corrige la talla de la variante a la {unit} de la etiqueta"
             )
         if system == "US":
@@ -87,6 +91,16 @@ def us_size(size: str, item: Mapping[str, Any]) -> str:
     if len(found) != 1:
         raise ValueError(f"GOAT no tiene la talla {size}")
     return _equivalent(found[0], unit)
+
+
+def _from_brand_chart(size: str, item_gender: str, brand: str) -> str | None:
+    row = equivalent_sizes(brand, size)
+    if row is None:
+        return None
+    if item_gender == "women":
+        return f"US {row.us_women} W" if row.us_women else None
+    # Las infantiles tienen otra numeración.
+    return f"US {row.us_men} M" if item_gender == "men" else None
 
 
 def _equivalent(allowed: Mapping[str, Any], unit: str) -> str:
@@ -224,7 +238,7 @@ class GoatConnector(MarketConnector):
                 "/pricing_insights/recent_sales",
                 {
                     "catalog_id": catalog_id,
-                    "size": us_size(variant.size, item),
+                    "size": us_size(variant.size, item, variant.brand),
                     "product_condition": "PRODUCT_CONDITION_NEW",
                     "packaging_condition": "PACKAGING_CONDITION_GOOD_CONDITION",
                     "limit": SALES_PER_VARIANT,

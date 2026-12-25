@@ -6,7 +6,7 @@ márgenes y ayuda a priorizar oportunidades y gestionar inventario.
 
 > Estado: funciones de la versión 1.0 implementadas. Los datos se
 > escriben a mano, entran por CSV o son de demostración. Los conectores de
-> [StockX](docs/STOCKX.md) y [GOAT](docs/GOAT.md) están apagados hasta que pongas tus credenciales. [Novedades](docs/NOVEDADES.md).
+> [StockX](docs/STOCKX.md), [GOAT](docs/GOAT.md) y su respaldo, [KicksDB](docs/KICKSDB.md), están apagados hasta que pongas tus credenciales. [Novedades](docs/NOVEDADES.md).
 
 La versión 1 **no realiza compras automáticas**, no elude CAPTCHA, colas ni
 límites, y Telegram solo envía información. Ver
@@ -80,7 +80,7 @@ más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo ve
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
-de alta el producto ni guardar nada.
+de alta el producto ni guardar nada. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).
 
 «Oportunidades» filtra y ordena los cálculos guardados. Al marcar una fila se abre su detalle: costes,
 escenarios, precio máximo de compra, puntuación, riesgos y los precios que se usaron. Las decisiones hipotéticas no registran
@@ -172,8 +172,11 @@ el motivo de cada rechazo, y no se guarda nada hasta pulsar «Importar filas vá
 condición. «Todo» junta los tres tipos, cada uno en su columna; si eliges ventas completadas (mediana de
 60 días), precio pedido (el más barato) o pujas (la más alta), dice además qué plataforma gana. Puede restar la comisión de cada una con las [tarifas](#tarifas) guardadas.
 Compara lo que ya está en la base: lo que traen las fuentes conectadas y lo que anotes con el nombre de
-la plataforma en «Fuente» ([de dónde salen](docs/FUENTES.md#comparar-plataformas)). No convierte tallas:
-«EU 42» y «US 8.5 M» son filas distintas.
+la plataforma en «Fuente» ([de dónde salen](docs/FUENTES.md#comparar-plataformas)). «Referencia» usa
+StockX y GOAT; las demás plataformas son un respaldo que solo cuenta si esas dos no tienen el dato.
+
+Las tallas equivalentes van en la misma fila: «EU 42» y «US 8.5 M» en unas Nike. Se convierten con la
+guía de cada marca (Nike, Jordan, adidas, Yeezy y New Balance); en las demás, cada sistema va aparte.
 
 ## Lanzamientos
 
@@ -270,7 +273,8 @@ en la fuente y no afecta al resto; si se repite, [se suspende](docs/FUENTES.md#c
 2. Implementa la interfaz con pruebas y añádela a `registry.py`.
 
 Las fuentes estudiadas y su situación están en [docs/FUENTES.md](docs/FUENTES.md); cómo conectar
-StockX y GOAT, en [docs/STOCKX.md](docs/STOCKX.md) y [docs/GOAT.md](docs/GOAT.md).
+StockX, GOAT y KicksDB, en [docs/STOCKX.md](docs/STOCKX.md), [docs/GOAT.md](docs/GOAT.md) y
+[docs/KICKSDB.md](docs/KICKSDB.md).
 
 ## Modelo de datos
 
@@ -374,7 +378,7 @@ app/
 │                      # oportunidades, alertas, inventario, capital y tareas
 ├── infrastructure/
 │   ├── database/      # tablas, sesión y copias de seguridad
-│   ├── connectors/    # interfaz común, CSV manual, demostración, StockX y GOAT
+│   ├── connectors/    # interfaz común, CSV manual, demostración, StockX, GOAT y KicksDB
 │   ├── telegram/      # envío de mensajes y lectura de comandos
 │   ├── scheduler.py   # APScheduler
 │   └── logging.py     # logs JSON saneados

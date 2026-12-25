@@ -11,11 +11,55 @@ from app.dashboard.formatting import amount, money, optional_amount, percent_to_
 from app.domain.money import BASE_CURRENCY
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.domain.scoring import percent
+from app.domain.sizes import CHARTS
 
 IMPOSSIBLE = "Ni gratis"
 
 
 def render(page: Page) -> None:
+    _quick(page)
+    st.divider()
+    _sizes()
+
+
+def _sizes() -> None:
+    st.subheader("Convertidor de tallas")
+    left, middle, right = st.columns(3)
+    chart = left.selectbox("Marca", list(CHARTS), key="size_brand")
+    rows = CHARTS[chart]
+    systems = {
+        "EU": lambda row: row.eu,
+        "US de hombre": lambda row: row.us_men,
+        "US de mujer": lambda row: row.us_women,
+        "UK": lambda row: row.uk,
+    }
+    if rows[0].us_women is None:
+        del systems["US de mujer"]
+    system = middle.selectbox("Sistema", list(systems), key="size_system")
+    value = systems[system]
+    size = right.selectbox(
+        "Talla",
+        list(dict.fromkeys(map(value, rows))),
+        index=None,
+        placeholder="Elige una",
+        key="size_value",
+    )
+    remember("size_brand", "size_system", "size_value")
+    st.dataframe(
+        [
+            {name: read(row) for name, read in systems.items()}
+            for row in rows
+            if size is None or value(row) == size
+        ],
+        hide_index=True,
+    )
+    st.caption(
+        "Tallas de adulto según la guía de cada marca. En otras marcas cambian: mira la etiqueta. "
+        "En una variante escribe la US con su letra, como «US 8.5 M» o «US 10 W»."
+    )
+
+
+def _quick(page: Page) -> None:
     left, right = st.columns(2)
     price = left.text_input("Lo que te cuesta (EUR)", key="quick_price")
     sale = right.text_input("Por cuánto la venderías (EUR)", key="quick_sale")

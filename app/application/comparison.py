@@ -1,7 +1,8 @@
 """Precios de un producto por talla y plataforma, para verlos juntos. No guarda nada.
 
-Solo usa lo que ya está guardado: cada plataforma es una fuente con su nombre. No convierte
-monedas ni tallas, y nunca mezcla ventas, precios pedidos y pujas.
+Solo usa lo que ya está guardado: cada plataforma es una fuente con su nombre. Junta las tallas
+que la tabla de la marca da por iguales, no convierte monedas y nunca mezcla ventas, precios
+pedidos y pujas.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ from app.domain.models import Condition, ObservationType, SourceType
 from app.domain.money import BASE_CURRENCY
 from app.domain.pricing import LISTING_TYPES, median
 from app.domain.profitability import SellingCosts
+from app.domain.sizes import equivalent_sizes
+from app.domain.sources import PREFERRED
 from app.infrastructure.database.models import FeeSchedule, MarketObservation, Product, Variant
 
 # Un anuncio de hace días puede haber desaparecido: solo cuentan los de la última consulta.
@@ -53,9 +56,18 @@ class PlatformPrice:
 
 
 @dataclass(frozen=True, slots=True)
+class ReferencePrice:
+    price_minor: int
+    platforms: tuple[str, ...]
+    is_preferred: bool  # ``False`` si es un respaldo: ni StockX ni GOAT tienen este dato
+
+
+@dataclass(frozen=True, slots=True)
 class SizeComparison:
     variant: Variant
+    same_size: tuple[Variant, ...]  # la misma talla escrita en otro sistema
     prices: Mapping[str, PlatformPrice]
+    reference: ReferencePrice
 
     def amounts(self, *, net: bool = False) -> dict[str, int | None]:
         """Importe de cada plataforma. Los DEMO no compiten con los reales."""
@@ -118,9 +130,43 @@ def variant_order(variant: Variant) -> tuple[tuple[str, str, float], int]:
     return _size_order(variant.size), variant.id
 
 
-def mixes_size_systems(variants: Iterable[Variant]) -> bool:
-    """Con «EU 42» y «US 9» en filas distintas, la misma zapatilla no se compara."""
-    return len({_size_order(v.size)[0] for v in variants}) > 1
+def unconverted_sizes(product: Product, variants: Iterable[Variant]) -> bool:
+    """Si hay varios sistemas y alguna talla sin equivalencia: podría repetirse en dos filas."""
+    sizes = [v.size for v in variants]
+    systems = {_size_order(size)[0] for size in sizes}
+    return len(systems) > 1 and any(equivalent_sizes(product.brand, s) is None for s in sizes)
+
+
+def _group_sizes(product: Product) -> list[list[Variant]]:
+    """Variantes que son el mismo artículo y talla, aunque estén en EU, US o UK."""
+    groups: dict[tuple[object, ...], list[Variant]] = {}
+    for variant in sorted(product.variants, key=variant_order):
+        size = equivalent_sizes(product.brand, variant.size) or variant.id
+        key = (size, variant.sku, (variant.colorway or "").casefold(), variant.region)
+        groups.setdefault(key, []).append(variant)
+    # La US primero: es la que usan StockX y GOAT.
+    return [sorted(g, key=lambda v: not v.size.startswith("US ")) for g in groups.values()]
+
+
+def _reference(
+    kind: PriceKind,
+    found: Mapping[str, Sequence[MarketObservation]],
+    prices: Mapping[str, PlatformPrice],
+) -> ReferencePrice:
+    """StockX y GOAT; si no tienen el dato, las demás; y los DEMO, solo a falta de todo."""
+
+    def tier(name: str) -> int:
+        return 2 if prices[name].is_demo else 0 if name.casefold() in PREFERRED else 1
+
+    best = min(map(tier, prices))
+    names = tuple(sorted((n for n in prices if tier(n) == best), key=str.casefold))
+    if kind is PriceKind.SALES:
+        price = median([o.price_minor for name in names for o in found[name]])
+    else:
+        choose = min if kind is PriceKind.ASKS else max
+        price = choose(prices[name].price_minor for name in names)
+        names = tuple(name for name in names if prices[name].price_minor == price)
+    return ReferencePrice(price, names, best == 0)
 
 
 def _summarize(
@@ -176,9 +222,17 @@ def compare_platforms(
     for fee in list_fee_schedules(session):
         if fee.currency == BASE_CURRENCY:
             fees.setdefault(fee.marketplace.casefold(), []).append(fee)
+    groups = _group_sizes(product)
+    group_of = {variant.id: n for n, group in enumerate(groups) for variant in group}
     grouped: dict[int, dict[str, list[MarketObservation]]] = {}
+    seen: dict[tuple[object, ...], int] = {}
     currency = other_condition = older = 0
     for o in observations:
+        # Una fuente puede haber dado la misma venta para la talla en EU y en US.
+        event = (group_of[o.variant_id], o.source_id, o.observation_type, o.observed_at)
+        event += (o.price_minor, o.source_reference, o.condition, o.currency)
+        if seen.setdefault(event, o.variant_id) != o.variant_id:
+            continue
         if o.currency != BASE_CURRENCY:
             currency += 1
         elif o.condition != condition.value:
@@ -186,17 +240,19 @@ def compare_platforms(
         elif not now - timedelta(days=days) <= o.observed_at <= now:
             older += 1
         else:
-            grouped.setdefault(o.variant_id, {}).setdefault(o.source.name, []).append(o)
-    sizes = [
-        SizeComparison(
-            variant,
-            {
-                name: _summarize(kind, found, fees.get(name.casefold(), ()))
-                for name, found in grouped[variant.id].items()
-            },
+            by_source = grouped.setdefault(group_of[o.variant_id], {})
+            by_source.setdefault(o.source.name, []).append(o)
+    sizes = []
+    for number, group in enumerate(groups):
+        if number not in grouped:
+            continue
+        found = grouped[number]
+        prices = {
+            name: _summarize(kind, rows, fees.get(name.casefold(), ()))
+            for name, rows in found.items()
+        }
+        sizes.append(
+            SizeComparison(group[0], tuple(group[1:]), prices, _reference(kind, found, prices))
         )
-        for variant in sorted(product.variants, key=variant_order)
-        if variant.id in grouped
-    ]
     platforms = sorted({name for s in sizes for name in s.prices}, key=str.casefold)
     return ProductComparison(tuple(platforms), tuple(sizes), days, currency, other_condition, older)

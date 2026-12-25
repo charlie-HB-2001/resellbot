@@ -2,6 +2,15 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.9.0 (25/12/2026)
+
+- Convertidor de tallas EU, US y UK en «Calculadora», con las guías de Nike, adidas y New Balance.
+- «Comparar» junta en una fila la misma talla escrita en EU y en US, y GOAT ya admite tallas EU de esas
+  marcas.
+- [KicksDB](KICKSDB.md), respaldo automático de precios pedidos cuando faltan los de StockX y GOAT. Está
+  apagado hasta que pongas tu clave.
+- «Comparar» da un precio de referencia: mandan StockX y GOAT, y el resto solo cuenta si falta su dato.
+
 ## 0.8.0 (25/12/2026)
 
 - «Producto > Comparar»: cada talla con su precio en cada plataforma, en la misma pantalla. Dice dónde se

@@ -16,9 +16,10 @@ hechas en GOAT. No publica anuncios ni toca tus pedidos.
 
 ## Tallas
 
-alias suele usar tallas US y no publica la equivalencia con la EU. ResellBot no la inventa: una variante
-«EU 42» de un producto con tallas US se rechaza con su motivo. Pon en la variante la talla US de la
-etiqueta: `US 8.5 M` de hombre, `US 10 W` de mujer.
+alias suele usar tallas US. Una variante en EU o UK se convierte con la guía de su marca (Nike, Jordan,
+adidas, Yeezy y New Balance) y el género que da alias. En otras marcas, y en tallas infantiles, no se
+inventa la equivalencia: la variante se rechaza con su motivo. Pon entonces la talla US de la etiqueta:
+`US 8.5 M` de hombre, `US 10 W` de mujer.
 
 ## Pasos
 

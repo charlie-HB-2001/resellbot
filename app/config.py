@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     goat_api_token: SecretStr | None = None
     # El usuario confirma que alias le permite este uso y guardar los precios
     goat_terms_accepted: bool = False
+    # KicksDB (opcional): respaldo de StockX y GOAT. Ver docs/KICKSDB.md
+    kicksdb_api_key: SecretStr | None = None
     # Si se define, el panel la pide antes de mostrar nada
     dashboard_password: SecretStr | None = None
 
@@ -133,6 +135,7 @@ class Settings(BaseSettings):
         "dashboard_url",
         "dashboard_password",
         "goat_api_token",
+        "kicksdb_api_key",
         "stockx_api_key",
         "stockx_client_id",
         "stockx_client_secret",

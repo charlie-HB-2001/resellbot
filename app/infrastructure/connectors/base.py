@@ -80,6 +80,8 @@ class ConnectorInfo:
     # Si sus condiciones prohíben archivar sus datos: al llegar un precio se borra el anterior,
     # y ninguno dura más que este plazo. ``None`` conserva el historial.
     max_retention: timedelta | None = None
+    # Solo se le pregunta por las tallas sin precio reciente de StockX o GOAT.
+    is_backup: bool = False
 
 
 @dataclass(frozen=True, slots=True)

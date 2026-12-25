@@ -45,6 +45,7 @@ from app.domain.profitability import (
     max_unit_price,
 )
 from app.domain.scoring import CALCULATION_VERSION, percent, summarize_shortfalls
+from app.domain.sources import without_replaced_backups
 from app.infrastructure.database.models import (
     FeeSchedule,
     MarketObservation,
@@ -237,6 +238,7 @@ def _market_observations(
     # Los datos ficticios nunca se mezclan con los reales.
     real = [(obs, name) for obs, name, kind in rows if kind != SourceType.DEMO.value]
     is_demo = bool(rows) and not real
+    real = without_replaced_backups(real, lambda row: row[1])
     return real or [(obs, name) for obs, name, _ in rows], is_demo
 
 
