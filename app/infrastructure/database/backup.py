@@ -162,6 +162,24 @@ def restore_database(backup_path: Path, target_path: Path, *, overwrite: bool = 
     return target_path
 
 
+def keep_flags(current: Path, restored: Path) -> None:
+    """Pone en ``restored`` los avisos entre procesos de ahora: pausa, programador en marcha...
+
+    Los de la copia hablan de aquel día. Volver a ellos pararía las tareas sin que nadie lo pidiera.
+    """
+    src, dst = sqlite3.connect(f"file:{current}?mode=ro", uri=True), sqlite3.connect(restored)
+    try:
+        flags = src.execute("SELECT key, value, updated_at FROM system_flags").fetchall()
+        with dst:
+            dst.execute("DELETE FROM system_flags")
+            dst.executemany(
+                "INSERT INTO system_flags (key, value, updated_at) VALUES (?, ?, ?)", flags
+            )
+    finally:
+        dst.close()
+        src.close()
+
+
 def overwrite_live(source: Path, target: Path) -> None:
     """Sustituye el contenido de una base que otros programas tienen abierta.
 

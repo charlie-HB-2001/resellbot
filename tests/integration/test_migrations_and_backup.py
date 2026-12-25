@@ -7,6 +7,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, select, text
 
+from app.application import flags
 from app.infrastructure.database import backup
 from app.infrastructure.database.backup import (
     BackupError,
@@ -223,6 +224,25 @@ def test_restore_while_the_database_is_open(tmp_path: Path) -> None:
         assert session.scalars(select(Product.name)).all() == ["Ahora"]
     engine.dispose()
     assert {p.name for p in (tmp_path / "data").iterdir()} == {"app.db", "backups"}
+
+
+def test_restore_keeps_the_current_pause(tmp_path: Path) -> None:
+    url = _with_product(tmp_path / "app.db", "Ahora")
+    old = create_db_engine(_with_product(tmp_path / "copia.db", "Antes"))
+    engine = create_db_engine(url)
+    with create_session_factory(old)() as session:
+        flags.set_paused(session, True)
+        session.commit()
+    with create_session_factory(engine)() as session:
+        flags.set_flag(session, flags.WORKER, "en marcha")
+        session.commit()
+    old.dispose()
+    restore_live(tmp_path / "copia.db", url)
+    with create_session_factory(engine)() as session:
+        assert session.scalars(select(Product.name)).all() == ["Antes"]
+        assert not flags.is_paused(session)
+        assert flags.active_worker(session) == "en marcha"
+    engine.dispose()
 
 
 def test_a_bad_copy_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

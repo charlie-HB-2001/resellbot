@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -16,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.infrastructure.database.backup import (
     BackupError,
     backup_database,
+    keep_flags,
     overwrite_live,
     restore_database,
     sqlite_path_from_url,
@@ -81,6 +84,8 @@ def restore_live(backup_path: Path, database_url: str) -> Path:
                 "más nueva, actualiza antes"
             ) from exc
         previous = backup_database(path, path.parent / "backups")
+        with suppress(sqlite3.Error):  # sin ellos la copia sirve igual
+            keep_flags(previous, ready)
         overwrite_live(ready, path)
     return previous
 
