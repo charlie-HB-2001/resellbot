@@ -239,7 +239,8 @@ QUESTIONS = (
         "Estoy en la tienda y quiero saber si merece la pena",
         "Si sabes a cuánto se vende, usa la Calculadora. Si el producto ya está guardado y tienes "
         "Telegram, escribe a tu bot el SKU y la talla, como `DD1391-100 42`: te dice a cuánto se "
-        "vende y cuánto pagar como mucho.",
+        "vende y cuánto pagar como mucho. Con el precio de la tienda, `DD1391-100 120€`, te dice "
+        "qué deja cada talla.",
     ),
     Question(
         "¿Cómo lo actualizo?",

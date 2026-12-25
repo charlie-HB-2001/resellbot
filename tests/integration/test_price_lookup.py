@@ -85,3 +85,20 @@ def test_watches_command(session: Session, dunk: Product) -> None:
         "[ALCANZADO] Nike Dunk Low · EU 42.5 · DD1391-100: 155,00 € o menos, ahora 150,00 €" in text
     )
     assert "300,00 € o más, sin precio reciente" in text
+
+
+def test_shop_price_says_what_each_size_leaves(session: Session, dunk: Product) -> None:
+    assert "hacen falta ventas" in _ask(session, "dunk 120€")  # sin tarifa
+    create_fee_schedule(
+        session, marketplace="StockX", region="ES", fee_basis_points=1000, verified_at=NOW
+    )
+    session.commit()
+    # 200 menos el 10 % de comisión, el 3 % de reserva y lo que cuesta.
+    for text in ("dd1391-100 120€", "DD1391-100 42 120 €", "dunk 120,00 eur"):
+        assert "EU 42: ganarías 54,00 € (1 venta)" in _ask(session, text)
+    assert "EU 42: perderías 1.026,00 €" in _ask(session, "dunk 1200€")
+    assert "Escríbelo sin separar los miles: 1200" in _ask(session, "dunk 1.200€")
+    assert "ni ganas ni pierdes" in _ask(session, "dunk 174€")
+    assert "hacen falta ventas" in _ask(session, "dunk 42.5 120€")  # solo la piden
+    assert "se vende por" in _ask(session, "dunk 42")  # sin moneda es una talla
+    assert "No tengo ningún producto" in _ask(session, "120€")

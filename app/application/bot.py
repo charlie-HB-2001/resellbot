@@ -44,7 +44,8 @@ MAX_WATCHES = 20
 MAX_LENGTH = 4000  # Telegram admite 4096 caracteres
 
 HELP = """Escribe un SKU o un nombre, con la talla si quieres (DD1391-100 42), y te digo
-los precios guardados y cuánto pagar como mucho.
+los precios guardados y cuánto pagar como mucho. Con el precio de la tienda al final
+(DD1391-100 120€), te digo qué deja cada talla.
 
 Comandos:
 /watches - precios que vigilas

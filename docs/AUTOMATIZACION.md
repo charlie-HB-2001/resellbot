@@ -75,7 +75,8 @@ Lo más fácil es «Ajustes > Telegram»: pega el token y pulsa «Buscar mi chat
 4. Pon `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `.env` y arranca el programador.
 
 Escribe un SKU o un nombre, con la talla si quieres (`DD1391-100 42`): responde con lo que se vende y
-lo que piden, y cuánto pagar como mucho para no perder. Solo mira los precios guardados.
+lo que piden, y cuánto pagar como mucho para no perder. Con el precio de la tienda al final
+(`DD1391-100 120€`), dice qué dejaría cada talla, sin contar envíos. Solo mira los precios guardados.
 
 Comandos: `/start`, `/help`, `/watches` (precios que vigilas), `/opportunities`, `/drops`, `/inventory`, `/capital`, `/profit`,
 `/months`, `/pause` y `/resume`.

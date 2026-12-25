@@ -32,7 +32,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - «Ajustes > Packet» dice cuándo fue la última carga, cuántas consultas llevas este mes y cuántos créditos
   son, más o menos.
 - Escríbele a tu bot un SKU o un nombre, por ejemplo `DD1391-100 42`: te dice a cuánto se vende, a cuánto la
-  piden y cuánto pagar como mucho. `/watches` enseña los precios que vigilas.
+  piden y cuánto pagar como mucho. Con el precio de la tienda al final, `DD1391-100 120€`, te dice
+  cuánto dejaría cada talla. `/watches` enseña los precios que vigilas.
 - Quitar StockX en «Ajustes» borra también su permiso, y al poner una clave nueva la fuente se reactiva sola.
 - En la app publicada, «Ajustes» no deja guardar nada: la puede abrir cualquiera.
 
