@@ -59,6 +59,7 @@ from app.dashboard.formatting import (
     money,
 )
 from app.dashboard.views import comparison
+from app.dashboard.views.size_choice import show_size_choice
 from app.domain.models import (
     Category,
     Condition,
@@ -285,6 +286,7 @@ def _summary(page: Page, product: Product, variant: Variant | None) -> None:
         ],
         hide_index=True,
     )
+    show_size_choice(page, product)
     if variant:
         _watch_form(page, variant)
 

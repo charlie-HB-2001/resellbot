@@ -17,6 +17,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
   hoja de cálculo. Enseña qué se va a guardar antes de hacerlo y se salta lo que ya estaba.
 - «Apuntar varias compras de una lista», en Operaciones: pega lo que ya tienes en casa, con lo que pagaste
   por cada cosa, y pasa entero a tu inventario. Pegar la misma lista otra vez no duplica nada.
+- «¿Qué talla compro?», en «Producto > Resumen»: escribe el precio de la tienda y te dice qué tallas dejan
+  dinero, cuánto, y lo máximo que pagar por cada una.
 - «Avísame de esta talla», en «Producto > Resumen»: pon a qué precio quieres comprarla o venderla y te
   avisa por Telegram y en «Resumen» cuando un precio guardado llega ahí. No vuelve a avisar si no mejora.
   Para lo que ya tienes en stock, también se pone desde «Inventario».

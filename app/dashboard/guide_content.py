@@ -72,6 +72,7 @@ PAGES = {
             "En «Añadir datos», crea el producto con la talla que te interesa, o pega una lista.",
             "Anota los precios de uno en uno o pega varios de golpe.",
             "En «Precios» ves cómo han ido. En «Datos» puedes descartar uno mal escrito.",
+            "¿Lo has visto en una tienda? En «Resumen» te dice qué talla deja más.",
             "En «Resumen», pon a qué precio quieres que te avise de una talla.",
         ),
         "Una **venta completada** es dinero que alguien pagó. Un **anuncio** es solo lo que piden.",
