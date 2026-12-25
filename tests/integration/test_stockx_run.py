@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.application.connectors import RunStatus, run_connector, tracked_variants
@@ -152,6 +152,19 @@ def test_prices_that_cannot_be_archived_are_replaced(session: Session) -> None:
     assert saved() == [(variant.id, last)]
     # Los precios de las demás fuentes no se tocan.
     assert len(session.scalars(select(MarketObservation)).all()) == others + 1
+
+
+def test_prices_expire_even_if_the_source_is_suspended(session: Session) -> None:
+    _variant(session, "DD1391-100")
+    run_connector(session, NoArchive(NOW), now=NOW)
+    source = session.scalar(select(Source).where(Source.name == "StockX"))
+    source.suspended_at = NOW
+    session.commit()
+    soon, late = NOW + timedelta(days=6), NOW + timedelta(days=8)
+    assert run_connector(session, NoArchive(soon), now=soon).status is RunStatus.SKIPPED
+    assert session.scalar(select(func.count(MarketObservation.id))) == 1
+    assert run_connector(session, NoArchive(late), now=late).status is RunStatus.SKIPPED
+    assert session.scalar(select(func.count(MarketObservation.id))) == 0
 
 
 def _script():

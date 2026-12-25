@@ -11,6 +11,8 @@ La versión instalada se ve al final de «Fuentes y sistema».
 - «La he comprado: apuntarla»: desde una oportunidad, abre la compra con el precio y los gastos ya escritos.
 - En el móvil y en modo Sencillo, la cabecera ocupa menos y el aviso de simulación completo sale solo en
   «Resumen». Los datos ficticios se ofrecen solo mientras no hayas añadido ningún producto.
+- Los precios de StockX y Packet se borran a los 7 días también si la fuente está suspendida, y con muchas
+  tallas todas tienen su turno aunque el equipo se encienda una vez al día.
 - La talla que estabas mirando sale elegida en los demás formularios.
 
 ## 0.11.0 (25/12/2026)

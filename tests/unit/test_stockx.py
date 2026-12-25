@@ -204,10 +204,13 @@ def test_rate_limit_and_server_errors(make, server) -> None:
         make().fetch(FetchScope(variants=(PANDA,)))
 
 
-def test_many_skus_take_turns() -> None:
-    skus = [f"SKU-{n:03}" for n in range(MAX_SKUS_PER_RUN * 2 + 5)]
+@pytest.mark.parametrize("every_turns", [1, 2, 4, 28])  # 28 cargas de 6 horas son una semana
+@pytest.mark.parametrize("times", [1.5, 2, 4])
+def test_many_skus_take_turns(every_turns: int, times: float) -> None:
+    """Nadie se queda sin turno, tampoco si solo se enciende el equipo una vez al día."""
+    skus = [f"SKU-{n:03}" for n in range(int(MAX_SKUS_PER_RUN * times))]
     seen: set[str] = set()
-    for turn in range(3):
+    for turn in range(0, 25 * every_turns, every_turns):
         chosen = take_turns(skus, MAX_SKUS_PER_RUN, NOW + turn * MIN_INTERVAL, MIN_INTERVAL)
         assert len(set(chosen)) == MAX_SKUS_PER_RUN
         seen.update(chosen)
