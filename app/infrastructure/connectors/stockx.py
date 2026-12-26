@@ -252,6 +252,7 @@ class StockXConnector(MarketConnector):
                 else "Falta que confirmes las condiciones con STOCKX_TERMS_ACCEPTED=true"
             ),
             min_interval=MIN_INTERVAL,
+            by_variant=True,
             terms_url=TERMS_URL,
             max_retention=MAX_RETENTION,
             policy=SourcePolicy(

@@ -13,24 +13,34 @@ from app.infrastructure.connectors.base import ConnectorError, RateLimitError
 DEFAULT_RETRY_AFTER = timedelta(hours=1)
 
 
-def _retry_after(response: httpx.Response) -> timedelta:
+def _retry_after(response: httpx.Response, default: timedelta) -> timedelta:
     value = response.headers.get("Retry-After", "")
     if value.isascii() and value.isdigit():
         return timedelta(seconds=min(int(value), 7 * 24 * 3600))
-    return DEFAULT_RETRY_AFTER
+    return default
 
 
 def request(
-    client: httpx.Client, name: str, method: str, url: str, **kwargs: Any
+    client: httpx.Client,
+    name: str,
+    method: str,
+    url: str,
+    *,
+    retry_after: timedelta = DEFAULT_RETRY_AFTER,
+    **kwargs: Any,
 ) -> httpx.Response:
-    """Hace la petición. ``name`` es la fuente que verá el usuario si falla."""
+    """Hace la petición. ``name`` es la fuente que verá el usuario si falla.
+
+    ``retry_after`` es la espera tras un HTTP 429 que no diga cuánto esperar.
+    """
     try:
         response = client.request(method, url, **kwargs)
     except httpx.HTTPError as exc:
         # "from None": la excepción original puede incluir credenciales.
         raise ConnectorError(f"{name} no responde ({type(exc).__name__})") from None
     if response.status_code == httpx.codes.TOO_MANY_REQUESTS:
-        raise RateLimitError(f"{name} pide esperar (HTTP 429)", retry_after=_retry_after(response))
+        wait = _retry_after(response, retry_after)
+        raise RateLimitError(f"{name} pide esperar (HTTP 429)", retry_after=wait)
     return response
 
 

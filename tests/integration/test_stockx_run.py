@@ -14,7 +14,12 @@ from app.application.opportunities import load_price_points
 from app.config import Settings
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
 from app.domain.sources import PACKET_STOCKX
-from app.infrastructure.connectors.base import FetchResult, FetchScope
+from app.infrastructure.connectors.base import (
+    ConnectorError,
+    FetchResult,
+    FetchScope,
+    RateLimitError,
+)
 from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.database.migrate import upgrade_schema
 from app.infrastructure.database.models import MarketObservation, Product, Source, Variant
@@ -229,3 +234,84 @@ def test_backup_only_fills_what_stockx_and_goat_do_not_have(session: Session) ->
         for v in (covered, missing)
     }
     assert points == {covered: ["StockX"], missing: [PACKET_STOCKX]}
+
+
+class PerSizeBackup(Marketplace):
+    """Respaldo que pregunta talla a talla, como Packet."""
+
+    error: Exception | None = None
+
+    @property
+    def info(self):
+        return replace(
+            super().info,
+            key="respaldo",
+            source_name=PACKET_STOCKX,
+            by_variant=True,
+            is_backup=True,
+            min_interval=timedelta(hours=24),
+        )
+
+    def fetch(self, scope: FetchScope) -> FetchResult:
+        if self.error:
+            raise self.error
+        result = super().fetch(scope)
+        result.rows = [(n, replace(o, source=PACKET_STOCKX)) for n, o in result.rows]
+        return result
+
+
+def test_load_without_products_does_not_spend_the_turn(session: Session) -> None:
+    connector = PerSizeBackup()
+    empty = run_connector(session, connector, now=NOW)
+    assert empty.status is RunStatus.SKIPPED and "SKU" in empty.message
+    assert connector.scopes == []
+    _variant(session, "DD1391-100")
+    assert run_connector(session, connector, now=NOW + timedelta(minutes=1)).status is RunStatus.OK
+
+
+def test_one_product_can_be_asked_without_waiting_for_the_daily_load(session: Session) -> None:
+    first, second = _variant(session, "DD1391-100"), _variant(session, "DD1391-101")
+    connector = PerSizeBackup()
+    assert run_connector(session, connector, now=NOW).status is RunStatus.OK
+    source = session.scalar(select(Source).where(Source.name == PACKET_STOCKX))
+
+    def ask(minutes: int):
+        moment = NOW + timedelta(minutes=minutes)
+        return run_connector(session, connector, now=moment, product_id=second.product_id)
+
+    connector.scopes.clear()
+    assert ask(5).status is RunStatus.OK
+    assert [[v.variant_id for v in s.variants] for s in connector.scopes] == [[second.id]]
+    assert source.last_success_at == source.last_attempt_at == NOW  # la automática no se retrasa
+    repeated = ask(6)
+    assert repeated.status is RunStatus.SKIPPED and "este producto" in repeated.message
+    # Una talla nueva es algo nuevo que preguntar.
+    session.add(Variant(product_id=second.product_id, sku="DD1391-101", size="EU 43"))
+    session.commit()
+    assert ask(7).status is RunStatus.OK
+    assert ask(8).status is RunStatus.SKIPPED
+    assert ask(7 + 24 * 60).status is RunStatus.OK
+    assert first.product_id != second.product_id
+
+
+def test_failed_question_by_hand_can_be_repeated(session: Session) -> None:
+    wanted = _variant(session, "DD1391-100")
+    connector = PerSizeBackup()
+    connector.error = ConnectorError("sin red")
+    for _ in range(5):
+        run = run_connector(session, connector, now=NOW, product_id=wanted.product_id)
+        assert (run.status, run.message) == (RunStatus.FAILED, "sin red")
+    connector.error = None
+    run = run_connector(session, connector, now=NOW, product_id=wanted.product_id)
+    assert run.status is RunStatus.OK
+
+
+def test_rate_limit_replaces_the_daily_wait(session: Session) -> None:
+    _variant(session, "DD1391-100")
+    connector = PerSizeBackup()
+    connector.error = RateLimitError("HTTP 429", retry_after=timedelta(minutes=1))
+    assert run_connector(session, connector, now=NOW).status is RunStatus.FAILED
+    connector.error = None
+    soon, later = NOW + timedelta(seconds=30), NOW + timedelta(minutes=1)
+    assert "suspendida" in run_connector(session, connector, now=soon).message
+    assert run_connector(session, connector, now=later).status is RunStatus.OK

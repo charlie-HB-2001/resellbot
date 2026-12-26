@@ -150,6 +150,7 @@ class GoatConnector(MarketConnector):
                 else "Falta que confirmes el permiso con GOAT_TERMS_ACCEPTED=true"
             ),
             min_interval=MIN_INTERVAL,
+            by_variant=True,
             terms_url=TERMS_URL,
             policy=SourcePolicy(
                 documentation="https://docs.alias.org",

@@ -620,7 +620,7 @@ def _data_entry(page: Page, product: Product | None, variant: Variant | None) ->
     if not page.simple:
         _csv_import(session, page.settings)
     # En Sencillo, los ficticios son para probar antes de empezar, no para mezclarlos con lo tuyo.
-    _connector_data(session, page.settings, demo=not page.simple or product is None)
+    _connector_data(session, page.settings, product, demo=not page.simple or product is None)
 
 
 def _size_fields(form: str) -> Callable[[], str]:
@@ -875,7 +875,9 @@ def _show_preview(parsed: FetchResult, preview: ImportReport, timezone: ZoneInfo
         st.info("El archivo no tiene filas con datos.")
 
 
-def _connector_data(session: Session, settings: Settings, *, demo: bool) -> None:
+def _connector_data(
+    session: Session, settings: Settings, product: Product | None, *, demo: bool
+) -> None:
     for key, connector in build_connectors(settings).items():
         info = connector.info
         if info.source_type == SourceType.DEMO and not demo:
@@ -886,7 +888,12 @@ def _connector_data(session: Session, settings: Settings, *, demo: bool) -> None
             def run(connector=connector, key=key) -> str:
                 minutes = settings.connector_intervals_minutes.get(key)
                 interval = timedelta(minutes=minutes) if minutes else None
-                return connectors.run_connector(session, connector, interval=interval).message
+                return connectors.run_connector(
+                    session,
+                    connector,
+                    interval=interval,
+                    product_id=product.id if product else None,
+                ).message
 
             submit(session, run)
 
