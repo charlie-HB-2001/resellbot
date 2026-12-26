@@ -210,6 +210,9 @@ fila. Todo se añade a mano; no hay ninguna fuente automática de lanzamientos.
 
 ## Tarifas
 
+«Añadir estas tarifas» guarda las de StockX, GOAT y Vinted, leídas en su página oficial con su fecha
+(`KNOWN_FEES`, en `app/application/fees.py`). No aplica el mínimo de 5 € de StockX.
+
 Distingue las tarifas al día de las antiguas (más de 180 días, `ANALYSIS__FEE_MAX_AGE_DAYS`) y de las
 que nadie ha comprobado. «Probar una tarifa» calcula la comisión de una venta de ejemplo y no guarda
 nada. Al actualizar una tarifa, la anterior se conserva.

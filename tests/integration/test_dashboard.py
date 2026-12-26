@@ -2413,3 +2413,31 @@ def test_publishing_asks_first_and_is_hidden_in_the_public_app(
     _click(panel, "Sí, publicar")
     assert len(sent) == 1 and "Modelo Uno" in sent[0]
     assert not {"Sí, publicar", "Sí, borrarla"} & {b.label for b in panel.button}
+
+
+def test_examples_are_filtered_by_size_and_budget(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Fichas")
+    panel.selectbox(key="sheet_size").set_value("EU 45")
+    panel.text_input(key="sheet_budget").set_value("210").run()
+    assert not panel.exception
+    assert len(panel.subheader) == 3  # Gamma Blue, Aqua y Panda
+    assert all(len(table.value) == 1 for table in panel.dataframe)
+    panel.text_input(key="sheet_budget").set_value("5").run()
+    assert "Ningún ejemplo" in panel.info[1].value
+
+
+def test_known_fees_are_added_with_one_click(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Tarifas")
+    _click(panel, "Añadir estas tarifas")
+    assert panel.success[0].value == "Tarifas añadidas: 3."
+    assert "Añadir estas tarifas" not in [b.label for b in panel.button]
+    _go(panel, "Calculadora")
+    panel.text_input(key="quick_price").set_value("100")
+    panel.text_input(key="quick_sale").set_value("150").run()
+    assert not panel.exception
+    assert any(
+        {"StockX (ES)", "Vinted (ES)"} <= set(map(str, table.value.iloc[:, 0]))
+        for table in panel.dataframe
+    )

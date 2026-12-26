@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from app.application.deal_sheets import SHEETS, Verdict, evaluate_sheets
+from app.application.deal_sheets import (
+    SHEETS,
+    Verdict,
+    evaluate_sheets,
+    filter_sheets,
+    sheet_sizes,
+)
 
 
 def test_seven_sheets_with_linked_prices() -> None:
@@ -27,3 +33,21 @@ def test_examples_include_pairs_to_avoid_and_few_sales_never_recommend() -> None
     )
     assert all(s.verdict is not Verdict.BUY for r in results for s in r.sizes if s.sales < 30)
     assert all(s.profit_minor <= 0 for r in results if r.verdict is Verdict.SKIP for s in r.sizes)
+
+
+def test_filter_by_size_and_budget() -> None:
+    results = evaluate_sheets(300)
+    assert filter_sheets(results) == results
+    cheap = filter_sheets(results, budget_minor=11_999)
+    assert {r.sheet.sku for r in cheap} == {"ID2350", "DD1391-100"}
+    assert filter_sheets(results, budget_minor=6_999) == []
+    one_size = filter_sheets(results, "EU 45")
+    assert len(one_size) == 6 and {s.size for r in one_size for s in r.sizes} == {"EU 45"}
+    assert all(r.verdict is r.best.verdict for r in one_size)
+    assert [r.sheet.sku for r in filter_sheets(results, "US 12")] == ["ID2350"]
+
+
+def test_sizes_are_in_order() -> None:
+    sizes = sheet_sizes()
+    assert sizes[0] == "EU 41" and sizes[-1] == "US 12"
+    assert sizes.index("EU 44.5") < sizes.index("EU 45") < sizes.index("US 7")

@@ -2,6 +2,12 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.20.0 (26/12/2026)
+
+- «Tarifas» trae las comisiones de StockX, GOAT y Vinted para quien vende desde España, leídas en su página
+  oficial. Se añaden con un botón y desde ese momento la «Calculadora» compara dónde te quedaría más.
+- En «Fichas > Ejemplos» eliges tu talla y cuánto quieres gastar, y ves solo la cuenta de esa talla.
+
 ## 0.19.0 (26/12/2026)
 
 - Publica una ficha, y su resultado a los 30 días, en tu canal de Telegram con un botón. Pide confirmación y no

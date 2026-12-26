@@ -6,6 +6,7 @@ fija: ni se actualizan ni se guardan en la base de datos, y no avisan de ofertas
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -203,6 +204,28 @@ def evaluate_sheets(return_reserve_basis_points: int) -> list[SheetResult]:
     results = [_evaluate(sheet, return_reserve_basis_points) for sheet in SHEETS]
     order = list(Verdict)
     return sorted(results, key=lambda r: order.index(r.verdict))
+
+
+def sheet_sizes() -> list[str]:
+    """Las tallas que salen en alguna ficha, de menor a mayor y primero las europeas."""
+    labels = {_size_label(sheet, size.us_men) for sheet in SHEETS for size in sheet.sizes}
+    return sorted(labels, key=lambda text: (text[:2], float(text[3:])))
+
+
+def filter_sheets(
+    results: Iterable[SheetResult], size: str | None = None, budget_minor: int | None = None
+) -> list[SheetResult]:
+    """Las que caben en el presupuesto y, con ``size``, solo la cuenta de esa talla."""
+    found = [r for r in results if budget_minor is None or r.sheet.retail_minor <= budget_minor]
+    if size is not None:
+        found = [
+            SheetResult(r.sheet, only.verdict, only, (only,))
+            for r in found
+            for only in r.sizes
+            if only.size == size
+        ]
+    order = list(Verdict)
+    return sorted(found, key=lambda r: order.index(r.verdict))
 
 
 def _evaluate(sheet: DealSheet, reserve: int) -> SheetResult:
