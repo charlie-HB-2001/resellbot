@@ -7,6 +7,7 @@ Un conector solo lee datos autorizados y los devuelve normalizados
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -88,6 +89,8 @@ class ConnectorInfo:
     is_backup: bool = False
     # Pregunta talla a talla: sin tallas no la llama, y se puede consultar un producto suelto.
     by_variant: bool = False
+    # También puede dar el precio del momento, más caro. Solo a petición del usuario.
+    offers_live: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +122,9 @@ class FetchScope:
     since: datetime | None = None
     limit: int = 500
     variants: tuple[CatalogVariant, ...] = ()
+    live: bool = False
+    # Identificador de cada SKU en la fuente, si ya se conoce: ahorra buscarlo.
+    references: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.limit < 1:
@@ -143,12 +149,16 @@ class FetchResult:
 
     rows: list[tuple[int, ObservationInput]] = field(default_factory=list)
     errors: list[RowError] = field(default_factory=list)
+    # Identificadores que recordar por SKU; ``None``, los que ya no valen.
+    references: dict[str, str | None] = field(default_factory=dict)
 
 
 class MarketConnector(ABC):
     """Interfaz que implementa toda fuente de mercado."""
 
-    paid_queries = 0  # las que cobra la fuente, desde que se creó el conector
+    # Las que cobra la fuente, desde que se creó el conector: normales y en directo.
+    paid_queries = 0
+    paid_live_queries = 0
 
     @property
     @abstractmethod

@@ -36,7 +36,7 @@ inventa la equivalencia: la variante se rechaza con su motivo. Pon entonces la t
 
 3. Si has editado `.env` a mano, reinicia el panel. El programador lo nota solo.
 
-Se consulta como mucho cada 6 horas, 25 tallas por carga. Con más, las cargas se turnan. En «Producto»
+Se consulta sola como mucho cada 6 horas, 25 tallas por carga; a mano, cuando quieras. Con más, las cargas se turnan. En «Producto»
 hay un botón para cargar a mano. No compartas el token ni lo pegues en un chat.
 
 ## Pendiente de comprobar

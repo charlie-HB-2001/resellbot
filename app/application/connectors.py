@@ -7,11 +7,10 @@ ni a los datos ya guardados.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from hashlib import sha256
 from time import monotonic
 
 from sqlalchemy import delete, func, select, update
@@ -37,7 +36,7 @@ from app.infrastructure.connectors.base import (
     RateLimitError,
     RowError,
 )
-from app.infrastructure.database.models import MarketObservation, Source, SystemFlag, Variant
+from app.infrastructure.database.models import MarketObservation, Source, Variant
 
 logger = logging.getLogger(__name__)
 
@@ -174,7 +173,7 @@ def _drop_expired(session: Session, source: Source, info: ConnectorInfo, now: da
 
 
 def _only_own_source(result: FetchResult, info: ConnectorInfo) -> FetchResult:
-    own = FetchResult(errors=list(result.errors))
+    own = FetchResult(errors=list(result.errors), references=result.references)
     for number, observation in result.rows:
         if observation.source == info.source_name:
             own.rows.append((number, observation))
@@ -207,27 +206,36 @@ def next_allowed_run(source: Source, interval: timedelta) -> datetime | None:
     return max(known) + interval if known else None
 
 
-def _asked_key(info: ConnectorInfo, product_id: int) -> str:
-    return f"asked:{info.key}:{product_id}"
+def _reference_key(info: ConnectorInfo, sku: str) -> str | None:
+    key = f"ref:{info.key}:{sku}"
+    return key if len(key) <= flags.KEY_LENGTH else None
 
 
-def _fingerprint(variants: tuple[CatalogVariant, ...]) -> str:
-    """Cambia al añadir o corregir una talla: entonces hay algo nuevo que preguntar."""
-    return sha256(repr([(v.variant_id, v.sku, v.size) for v in variants]).encode()).hexdigest()
+def _known_references(
+    session: Session, info: ConnectorInfo, variants: Iterable[CatalogVariant]
+) -> dict[str, str]:
+    """Identificadores de la fuente guardados en consultas anteriores."""
+    known = {}
+    for sku in {v.sku for v in variants}:
+        key = _reference_key(info, sku)
+        if key and (reference := flags.get_flag(session, key)):
+            known[sku] = reference
+    return known
 
 
-def _product_allowed_at(
-    session: Session,
-    info: ConnectorInfo,
-    product_id: int,
-    variants: tuple[CatalogVariant, ...],
-    interval: timedelta,
-) -> datetime | None:
-    """Cuándo se puede repetir la consulta a mano de un producto; ``None`` si ya se puede."""
-    asked = session.get(SystemFlag, _asked_key(info, product_id), populate_existing=True)
-    if asked is None or asked.value != _fingerprint(variants):
-        return None
-    return asked.updated_at + interval
+def _remember_references(
+    session: Session, info: ConnectorInfo, references: Mapping[str, str | None], now: datetime
+) -> None:
+    for sku, reference in references.items():
+        if key := _reference_key(info, sku):
+            flags.set_flag(session, key, reference, now)
+
+
+def _count_queries(
+    session: Session, connector: MarketConnector, key: str, before: tuple[int, int], now: datetime
+) -> None:
+    add_queries(session, key, connector.paid_queries - before[0], now)
+    add_queries(session, key, connector.paid_live_queries - before[1], now, live=True)
 
 
 def suspension_reason(source: Source, now: datetime) -> str | None:
@@ -331,7 +339,7 @@ def check_connector(
     waiting = source.last_error_kind == ErrorKind.RATE_LIMIT.value
     if waiting and (reason := suspension_reason(source, now)):
         raise RateLimitError(reason)  # pidió esperar: probar otra vez lo empeora
-    counted = connector.paid_queries
+    counted = (connector.paid_queries, connector.paid_live_queries)
     try:
         connector.check()
     except (LookupError, TypeError, AttributeError):
@@ -342,7 +350,7 @@ def check_connector(
         raise
     finally:
         # Con su propio commit: aunque la prueba falle, la consulta está gastada.
-        add_queries(session, info.key, connector.paid_queries - counted, now)
+        _count_queries(session, connector, info.key, counted, now)
         session.commit()
     _clear_failures(source)
     session.flush()
@@ -356,19 +364,21 @@ def run_connector(
     now: datetime | None = None,
     interval: timedelta | None = None,
     product_id: int | None = None,
+    live: bool = False,
 ) -> ConnectorRun:
     """Consulta un conector y guarda sus observaciones. Hace ``commit``.
 
     ``interval`` alarga la frecuencia mínima de la fuente; nunca la acorta. Con ``product_id``,
     las fuentes que preguntan talla a talla consultan solo ese producto, a petición del usuario:
-    el límite se cuenta por producto y no gasta ni espera el turno de la carga automática.
+    las veces que quiera, sin gastar ni esperar el turno de la carga automática. ``live`` pide
+    entonces el precio del momento a las fuentes que lo ofrecen.
     """
     now = now or datetime.now(UTC)
     started = monotonic()
     key = type(connector).__name__
     source_id: int | None = None
     by_hand = False
-    counted = connector.paid_queries
+    counted = (connector.paid_queries, connector.paid_live_queries)
     try:
         info = connector.info
         key = info.key
@@ -392,19 +402,15 @@ def run_connector(
                 variants = _without_official_price(session, variants, now)
                 if not variants:
                     return ConnectorRun(key, RunStatus.SKIPPED, ALREADY_COVERED)
-            scope = FetchScope(variants=variants)
-        frequency = effective_interval(info, interval)
-        if by_hand:
-            following = _product_allowed_at(session, info, product_id, scope.variants, frequency)
-        else:
-            following = next_allowed_run(source, frequency)
-        if following is not None and now < following:
+            live = live and by_hand and info.offers_live
+            references = _known_references(session, info, variants) if live else {}
+            scope = FetchScope(variants=variants, live=live, references=references)
+        following = next_allowed_run(source, effective_interval(info, interval))
+        if not by_hand and following is not None and now < following:
             return ConnectorRun(
                 key,
                 RunStatus.SKIPPED,
-                "Límite de frecuencia: "
-                f"{'este producto ya se consultó; ' if by_hand else ''}"
-                "próxima consulta a partir del "
+                "Límite de frecuencia: próxima consulta a partir del "
                 f"{following:%d/%m/%Y %H:%M} UTC",
             )
         availability = connector.availability()
@@ -414,12 +420,10 @@ def run_connector(
             return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
         result = _only_own_source(connector.fetch(scope), info)
         report = import_observations(session, result, repeats_expected=True)
-        add_queries(session, info.key, connector.paid_queries - counted, now)
+        _remember_references(session, info, result.references, now)
+        _count_queries(session, connector, info.key, counted, now)
         report.expired = expired + _drop_expired(session, source, info, now)
-        if by_hand:
-            asked = _asked_key(info, product_id)
-            flags.set_flag(session, asked, _fingerprint(scope.variants), now)
-        else:
+        if not by_hand:
             source.last_success_at = now
         _clear_failures(source)
         session.commit()
@@ -441,7 +445,7 @@ def run_connector(
         if source_id is not None:
             try:
                 _record_failure(session.get(Source, source_id), exc, message, now, by_hand=by_hand)
-                add_queries(session, key, connector.paid_queries - counted, now)
+                _count_queries(session, connector, key, counted, now)
                 session.commit()
             except SQLAlchemyError as failure:  # la base falla: queda al menos en el log
                 session.rollback()

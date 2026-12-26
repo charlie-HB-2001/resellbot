@@ -41,9 +41,13 @@ from app.infrastructure.connectors.stockx import match_variant
 # Rutas con el formato de KicksDB. Packet las da por antiguas, pero son las únicas que documentan
 # la moneda de cada precio.
 PRODUCTS_URL = "https://api.pckt.sh/v1/kdb/stockx/products"
+# En directo, desde StockX: más caro y más lento.
+LIVE_SEARCH_URL = "https://api.pckt.sh/v1/stockx/search"
+LIVE_PRODUCT_URL = "https://api.pckt.sh/v1/stockx/product"
 HOME_URL = "https://pckt.sh"
 MARKET, PRICE_CURRENCY = "US", "USD"
 TIMEOUT_SECONDS = 10.0
+LIVE_TIMEOUT_SECONDS = 30.0
 PAUSE_SECONDS = 1.0
 # Su límite es de una petición por segundo: tras un HTTP 429 basta con esperar un poco.
 RETRY_AFTER = timedelta(minutes=1)
@@ -54,12 +58,12 @@ MAX_SKUS_PER_RUN = 8
 MAX_AGE = timedelta(days=7)
 # Plan gratuito, según su web el 25/12/2026. Packet no dice por API cuántos créditos quedan.
 FREE_CREDITS_PER_MONTH = 500
-_TENTHS_PER_QUERY = 6
+_TENTHS_PER_QUERY, _TENTHS_PER_LIVE_QUERY = 6, 10
 
 
-def estimated_credits(queries: int) -> int:
+def estimated_credits(queries: int, live: int = 0) -> int:
     """Créditos que habrán gastado, redondeados hacia arriba."""
-    return -(-queries * _TENTHS_PER_QUERY // 10)
+    return -(-(queries * _TENTHS_PER_QUERY + live * _TENTHS_PER_LIVE_QUERY) // 10)
 
 
 def _utc_now() -> datetime:
@@ -80,6 +84,35 @@ def lowest_ask(variant: CatalogVariant, product: Mapping[str, Any]) -> Mapping[s
         for key, v in offered.items()
     ]
     return offered[match_variant(variant.size, charts)]
+
+
+def _is_style(node: Mapping[str, Any], sku: str) -> bool:
+    """Si un producto en directo lleva exactamente ese SKU."""
+    return any(
+        style_key(sku) in map(style_key, str(trait.get("value") or "").split("/"))
+        for trait in node.get("traits") or []
+        if str(trait.get("name")).lower() in ("style", "sku")
+    )
+
+
+def _live_offers(product: Mapping[str, Any]) -> dict[str, Any]:
+    """Un producto en directo, con la forma de los guardados."""
+    offers = []
+    for variant in product.get("variants") or []:
+        chart = variant.get("sizeChart") or {}
+        state = (variant.get("market") or {}).get("state") or {}
+        offers.append(
+            {
+                "id": variant["id"],
+                "hidden": variant.get("hidden"),
+                "size": chart.get("baseSize"),
+                "size_type": chart.get("baseType"),
+                "sizes": chart.get("displayOptions") or [],
+                "lowest_ask": (state.get("lowestAsk") or {}).get("amount"),
+                "currency": PRICE_CURRENCY,  # la que se ha pedido: la respuesta no la repite
+            }
+        )
+    return {"variants": offers}
 
 
 class PacketConnector(MarketConnector):
@@ -117,13 +150,14 @@ class PacketConnector(MarketConnector):
             max_retention=MAX_AGE,
             is_backup=True,
             by_variant=True,
+            offers_live=True,
             policy=SourcePolicy(
                 documentation="https://api.pckt.sh/openapi.json",
                 authentication="Clave de API de tu cuenta de Packet",
                 allowed_data="Precio pedido más bajo por talla en EE. UU., en USD",
                 rate_limits=(
-                    f"Una carga al día, con {MAX_SKUS_PER_RUN} SKU como máximo, y cada producto "
-                    "a mano una vez al día"
+                    f"Una carga al día, con {MAX_SKUS_PER_RUN} SKU como máximo. A mano, cuando "
+                    "quieras: una consulta por segundo"
                 ),
                 cost="Plan gratuito con créditos limitados; cada consulta gasta créditos",
                 attribution="Se muestra siempre como Packet, con el importe en USD y el cambio",
@@ -158,7 +192,8 @@ class PacketConnector(MarketConnector):
         selected = take_turns(sorted(groups), MAX_SKUS_PER_RUN, now, MIN_INTERVAL)
         for sku in sorted(groups.keys() - set(selected)):
             self._reject(result, groups[sku][0], "queda para la próxima carga")
-        with httpx.Client(timeout=TIMEOUT_SECONDS, transport=self._transport) as client:
+        timeout = LIVE_TIMEOUT_SECONDS if scope.live else TIMEOUT_SECONDS
+        with httpx.Client(timeout=timeout, transport=self._transport) as client:
             # Sin la clave: el BCE no debe recibirla.
             rate = fetch_euro_rates(client, PRICE_CURRENCY).before(now.date())
             if rate is None:
@@ -166,7 +201,10 @@ class PacketConnector(MarketConnector):
             client.headers["Authorization"] = f"Bearer {self._api_key}"
             for position, sku in enumerate(selected):
                 try:
-                    product = self._find_product(client, sku)
+                    if scope.live:
+                        product = self._live_product(client, sku, scope, result)
+                    else:
+                        product = self._find_product(client, sku)
                 except RateLimitError as exc:
                     if position == 0:
                         raise
@@ -179,7 +217,7 @@ class PacketConnector(MarketConnector):
                 except ValueError as exc:
                     product = exc
                 for variant in groups[sku]:
-                    self._add(result, variant, product, rate, now)
+                    self._add(result, variant, product, rate, now, live=scope.live)
         for number, _ in result.rows[scope.limit :]:
             result.errors.append(RowError(number, (f"supera el límite de {scope.limit}",)))
         del result.rows[scope.limit :]
@@ -197,11 +235,13 @@ class PacketConnector(MarketConnector):
         product: Mapping[str, Any] | ValueError,
         rate: ExchangeRate,
         now: datetime,
+        *,
+        live: bool,
     ) -> None:
         try:
             if isinstance(product, ValueError):
                 raise product
-            observation = self._observation(variant, product, rate, now)
+            observation = self._observation(variant, product, rate, now, live=live)
         except (LookupError, TypeError, AttributeError):
             self._reject(result, variant, "respuesta de Packet con un formato inesperado")
         except ValueError as exc:
@@ -215,6 +255,8 @@ class PacketConnector(MarketConnector):
         product: Mapping[str, Any],
         rate: ExchangeRate,
         now: datetime,
+        *,
+        live: bool,
     ) -> ObservationInput:
         offer = lowest_ask(variant, product)
         if offer["currency"] != PRICE_CURRENCY:
@@ -243,7 +285,8 @@ class PacketConnector(MarketConnector):
             condition=Condition.NEW,
             region=MARKET,
             source_reference=(
-                f"Packet · {original} · 1 EUR = {usd_per_euro} USD, BCE {rate.as_of:%d/%m/%Y}"
+                f"{'Packet en directo' if live else 'Packet'} · {original} · "
+                f"1 EUR = {usd_per_euro} USD, BCE {rate.as_of:%d/%m/%Y}"
             ),
             variant_id=variant.variant_id,
         )
@@ -253,7 +296,7 @@ class PacketConnector(MarketConnector):
         params = {"query": sku, "market": MARKET, "display[variants]": "true"}
         matches = [
             product
-            for product in self._get(client, params) or []
+            for product in self._get(client, PRODUCTS_URL, params) or []
             if style_key(sku) in map(style_key, (product.get("sku") or "").split("/"))
         ]
         if len(matches) != 1:
@@ -264,11 +307,37 @@ class PacketConnector(MarketConnector):
             )
         return matches[0]
 
-    def _get(self, client: httpx.Client, params: Mapping[str, str]) -> Any:
+    def _live_product(
+        self, client: httpx.Client, sku: str, scope: FetchScope, result: FetchResult
+    ) -> Mapping[str, Any]:
+        """El producto con sus precios de ahora. Buscarlo cuesta una consulta más."""
+        region = {"country_code": MARKET, "currency_code": PRICE_CURRENCY}
+        reference = scope.references.get(sku)
+        if reference is None:
+            found = self._get(client, LIVE_SEARCH_URL, {"query": sku, **region}, live=True)
+            nodes = [edge["node"] for edge in found["browse"]["results"]["edges"]]
+            ids = {node["id"] for node in nodes if _is_style(node, sku)}
+            if len(ids) != 1:
+                raise ValueError(
+                    "StockX tiene varios productos con ese SKU"
+                    if ids
+                    else "StockX no encuentra ese SKU"
+                )
+            reference = ids.pop()
+        result.references[sku] = None  # hasta comprobar que sigue siendo ese
+        data = self._get(client, LIVE_PRODUCT_URL, {"id": reference, **region}, live=True)
+        product = data["product"]
+        if product is None or not _is_style(product, sku):
+            raise ValueError("Packet ha respondido con otro producto. Vuelve a consultarlo")
+        offers = _live_offers(product)
+        result.references[sku] = reference
+        return offers
+
+    def _get(
+        self, client: httpx.Client, url: str, params: Mapping[str, str], *, live: bool = False
+    ) -> Any:
         self._sleep(PAUSE_SECONDS)
-        response = request(
-            client, "Packet", "GET", PRODUCTS_URL, retry_after=RETRY_AFTER, params=params
-        )
+        response = request(client, "Packet", "GET", url, retry_after=RETRY_AFTER, params=params)
         if response.status_code == httpx.codes.PAYMENT_REQUIRED:
             raise RateLimitError(
                 "Se acabaron los créditos de Packet. Mira tu saldo en pckt.sh",
@@ -279,7 +348,11 @@ class PacketConnector(MarketConnector):
                 f"Packet rechaza la clave (HTTP {response.status_code}). Revisa PACKET_API_KEY "
                 "y si te quedan créditos"
             )
-        self.paid_queries += 1  # la ha atendido, encuentre algo o no
+        # La ha atendido, encuentre algo o no.
+        if live:
+            self.paid_live_queries += 1
+        else:
+            self.paid_queries += 1
         if response.status_code in (400, 404, 422):
             raise ValueError(f"Packet no admite la consulta (HTTP {response.status_code})")
         if response.status_code != httpx.codes.OK:

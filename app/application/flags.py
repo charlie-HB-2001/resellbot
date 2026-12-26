@@ -12,7 +12,7 @@ PAUSED = "paused"
 WORKER = "worker"
 TELEGRAM_OFFSET = "telegram_offset"
 TELEGRAM_BLOCKED = "telegram_blocked"
-VALUE_LENGTH = 200
+KEY_LENGTH, VALUE_LENGTH = 50, 200
 # El programador da señal cada 20 s; pasado este tiempo se considera detenido.
 WORKER_TIMEOUT = timedelta(seconds=60)
 

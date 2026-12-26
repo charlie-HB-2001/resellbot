@@ -179,6 +179,91 @@ def test_rate_limit_is_short_and_keeps_what_was_paid(fetch, server) -> None:
     assert "HTTP 429" in _reasons(result)
 
 
+LIVE_ID = "019df833-309d-74dd-84bb-5977832db5a0"
+
+
+def _live_product(sku: str = "DD1391-100") -> dict:
+    return {
+        "id": LIVE_ID,
+        "traits": [{"name": "Style", "value": sku}, {"name": "Colorway", "value": "White"}],
+        "variants": [
+            {
+                "id": "v9",
+                "hidden": False,
+                "sizeChart": {
+                    "baseType": "us m",
+                    "baseSize": "9",
+                    "displayOptions": [
+                        {"size": "US M 9", "type": "us m"},
+                        {"size": "EU 42.5", "type": "eu"},
+                    ],
+                },
+                "market": {"state": {"lowestAsk": {"amount": 250}, "highestBid": None}},
+            },
+            {
+                "id": "v10",
+                "sizeChart": {"baseType": "us m", "baseSize": "10", "displayOptions": None},
+                "market": {"state": {"lowestAsk": None}},
+            },
+        ],
+    }
+
+
+class LiveServer(Server):
+    def __init__(self) -> None:
+        super().__init__()
+        self.live = _live_product()
+        self.nodes = [_live_product("DD1391-101") | {"id": "otro"}, _live_product()]
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/stockx/search":
+            self.requests.append(request)
+            edges = [{"node": node} for node in self.nodes]
+            return httpx.Response(200, json={"data": {"browse": {"results": {"edges": edges}}}})
+        if request.url.path == "/v1/stockx/product":
+            self.requests.append(request)
+            return httpx.Response(200, json={"data": {"product": self.live}})
+        return super().__call__(request)
+
+
+def test_live_price_searches_once_and_then_goes_straight() -> None:
+    server = LiveServer()
+    connector = PacketConnector(
+        "clave-privada",
+        terms_accepted=True,
+        transport=httpx.MockTransport(server),
+        clock=lambda: NOW,
+        sleep=lambda _: None,
+    )
+
+    def ask(size: str = "EU 42.5", references: dict | None = None):
+        server.requests.clear()
+        scope = FetchScope(variants=(_shoe(size),), live=True, references=references or {})
+        result = connector.fetch(scope)
+        return result, [r.url.path.rsplit("/", 1)[1] for r in server.requests[1:]]
+
+    first, paths = ask()
+    ((_, saved),) = first.rows
+    assert (saved.price_minor, saved.observation_type) == (20000, ObservationType.ASK)  # 250 / 1,25
+    assert "en directo · 250,00 USD" in saved.source_reference
+    assert paths == ["search", "product"] and first.references == {"DD1391-100": LIVE_ID}
+    assert dict(server.requests[-1].url.params) == {
+        "id": LIVE_ID,
+        "country_code": "US",
+        "currency_code": "USD",
+    }
+    _, paths = ask(references=first.references)
+    assert paths == ["product"]
+    assert (connector.paid_live_queries, connector.paid_queries) == (3, 0)
+    assert "no tiene precio" in _reasons(ask("US 10 M")[0])
+    # Si el identificador guardado ya es de otro producto, se olvida y no se guarda su precio.
+    server.live = _live_product("DD1391-101")
+    changed, _ = ask(references=first.references)
+    assert not changed.rows and changed.references == {"DD1391-100": None}
+    server.nodes = []
+    assert "no encuentra" in _reasons(ask()[0])
+
+
 def test_needs_a_key_and_accepted_terms(monkeypatch: pytest.MonkeyPatch) -> None:
     def backups():
         return [c.info for c in build_connectors(Settings()).values() if c.info.is_backup]

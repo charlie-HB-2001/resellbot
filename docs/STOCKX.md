@@ -32,7 +32,7 @@ pedidos: solo consulta el catálogo.
    que te lleva.
 5. Si has editado `.env` a mano, reinicia el panel. El programador lo nota solo.
 
-Desde entonces se consulta como mucho cada 6 horas, 20 SKU por carga. Con más SKU, las cargas se
+Desde entonces se consulta sola como mucho cada 6 horas, 20 SKU por carga; a mano, cuando quieras. Con más SKU, las cargas se
 turnan. En «Producto» hay un botón para cargar a mano.
 
 ## Condiciones de StockX

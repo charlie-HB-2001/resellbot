@@ -33,8 +33,14 @@ añadió como respaldo por decisión del usuario.
 
 Se carga sola una vez al día, con 8 SKU como máximo; con más, las cargas se turnan. Sin productos con SKU no
 llama a Packet ni gasta el turno del día. Aparte, «Producto > Comparar > Consultar» pregunta solo por ese
-producto, sin esperar a la carga: una vez al día por producto, o antes si le añades o corriges una talla.
-Una consulta a mano que falla se puede repetir.
+producto, las veces que quieras y sin esperar a la carga. Hay dos botones:
+
+| Botón               | Qué trae                                            | Gasta                                   |
+| ------------------- | --------------------------------------------------- | --------------------------------------- |
+| «Consultar»         | El precio que Packet tiene guardado, de hasta 24 h  | 0,6 créditos                            |
+| «Precio en directo» | El que hay ahora en StockX                          | 1 crédito; 2 la primera vez de cada SKU |
+
+La primera vez en directo hay que buscar el producto; después se recuerda cuál es.
 
 Si Packet pide ir más despacio (HTTP 429), se espera lo que diga o, si no lo dice, un minuto. Sin créditos
 (HTTP 402) avisa y espera un día; si recargas antes, reactívala en «Fuentes y sistema».

@@ -1,6 +1,6 @@
 [project]
 name = "resellbot"
-version = "0.14.1"
+version = "0.15.0"
 description = "Herramienta personal para investigar oportunidades de reventa (zapatillas, streetwear, coleccionables)."
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
