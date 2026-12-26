@@ -72,7 +72,7 @@ streamlit run app/dashboard/streamlit_app.py
 Para probarlo sin datos propios, abre «Producto», ve a «Añadir datos» si ya tienes
 alguno y pulsa «Cargar datos de esta fuente»: añade productos **ficticios** marcados como DEMO.
 
-Páginas: Inicio (Resumen), Mercado (Calculadora, Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
+Páginas: Inicio (Resumen), Mercado (Fichas, Calculadora, Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
 Operaciones), Análisis (Backtesting), Configuración (Tarifas, Ajustes, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
@@ -89,6 +89,9 @@ cambiar una página, revisa también el suyo.
 «Resumen» avisa en «Pendiente de ti» de plazos de devolución que acaban en una semana, pedidos sin novedades, ventas sin cobrar tras 14 días y stock de
 más de 90. Separa el beneficio cobrado del estimado (`NO REALIZADO`) y de lo vendido sin cobrar, no
 suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
+
+«Fichas» enseña siete pares conocidos con la cuenta hecha por talla. Son ejemplos fijos, con precios
+publicados y enlazados: están en `app/application/deal_sheets.py` y no se guardan en la base de datos.
 
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
 de alta el producto ni guardar nada. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).
