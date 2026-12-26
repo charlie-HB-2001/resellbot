@@ -40,9 +40,10 @@ NO_FILTERS = {"fees_marketplace": [], "fees_region": [], "fees_currency": []}
 
 def render(page: Page) -> None:
     st.caption(
-        "ResellBot no trae ninguna tarifa. Cópialas de la página oficial de cada marketplace "
-        "y anota cuándo lo comprobaste."
+        "Lo que se queda cada marketplace cuando vendes. Cambia de vez en cuando: compruébalo en "
+        "su página oficial y anota cuándo lo hiciste."
     )
+    _known(page)
     current = fees.list_fee_schedules(page.session)
     if current:
         _warnings(page, current)
@@ -56,6 +57,33 @@ def render(page: Page) -> None:
         )
         st.session_state.setdefault(FORM, True)
     _form(page)
+
+
+def _known(page: Page) -> None:
+    """Las que ya están miradas, para no tener que buscarlas."""
+    missing = fees.missing_known_fees(page.session)
+    if not missing:
+        return
+    with st.container(border=True, key="known_fees"):
+        st.subheader("Empieza con estas", anchor=False)
+        st.caption(
+            f"Leídas en su página oficial el {fees.KNOWN_FEES_AT:%d/%m/%Y}, para quien vende desde "
+            "España."
+        )
+        for fee in missing:
+            fixed = (
+                f" más {money(fee.fixed_fee_minor, BASE_CURRENCY)}" if fee.fixed_fee_minor else ""
+            )
+            st.markdown(
+                f"**{fee.marketplace}: {percent(fee.fee_basis_points)}{fixed}.** {fee.detail} "
+                f"[Ver su página]({fee.source_url})"
+            )
+        if st.button("Añadir estas tarifas", type="primary", key="add_known_fees"):
+
+            def add() -> str:
+                return f"Tarifas añadidas: {fees.add_known_fees(page.session)}."
+
+            submit(page.session, add)
 
 
 def fee_state(fee: FeeSchedule, now: datetime, settings: Settings) -> str:

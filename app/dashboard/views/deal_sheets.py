@@ -15,10 +15,13 @@ from app.application.deal_sheets import (
     SizeResult,
     Verdict,
     evaluate_sheets,
+    filter_sheets,
+    sheet_sizes,
 )
 from app.application.own_sheets import list_sheets
 from app.dashboard.common import Page
-from app.dashboard.formatting import money
+from app.dashboard.components import remember
+from app.dashboard.formatting import money, optional_amount
 from app.dashboard.views import own_sheets
 from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
@@ -49,7 +52,20 @@ def _examples(page: Page) -> None:
         "y enlazados, pero puede que ya no encuentres estos pares a ese precio.",
         icon=":material/info:",
     )
-    for result in results:
+    left, right = st.columns(2)
+    size = left.selectbox("Talla", sheet_sizes(), index=None, placeholder="Todas", key="sheet_size")
+    budget = right.text_input(
+        "Lo máximo que quieres gastar (EUR)", placeholder="Sin límite", key="sheet_budget"
+    )
+    remember("sheet_size", "sheet_budget")
+    try:
+        found = filter_sheets(results, size, optional_amount(budget, "Lo máximo"))
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    if not found:
+        st.info("Ningún ejemplo tiene esa talla por ese precio.")
+    for result in found:
         with st.container(border=True, key=f"sheet_{result.sheet.sku}"):
             _sheet(result)
     _method(page)
@@ -92,6 +108,11 @@ def _answer(result: SheetResult) -> str:
         return (
             f"A precio de tienda, el margen no cubre un imprevisto. En la {best.size} tendría "
             f"sentido por debajo de **{_euros(best.limit_minor)}**."
+        )
+    if len(result.sizes) == 1:
+        return (
+            f"A precio de tienda pierdes dinero con la {best.size}. Solo tendría sentido por "
+            f"debajo de **{_euros(best.limit_minor)}**."
         )
     return (
         f"A precio de tienda pierdes dinero en todas las tallas. La que menos pierde, la "

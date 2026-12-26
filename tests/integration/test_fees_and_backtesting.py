@@ -6,7 +6,13 @@ from sqlalchemy.orm import Session
 
 from app.application.backtesting import backtest_variant
 from app.application.errors import ConflictError, RuleViolation
-from app.application.fees import create_fee_schedule, list_fee_schedules, retire_fee_schedule
+from app.application.fees import (
+    add_known_fees,
+    create_fee_schedule,
+    list_fee_schedules,
+    missing_known_fees,
+    retire_fee_schedule,
+)
 from app.application.market_data import add_manual_observation
 from app.domain.models import Condition, ObservationType
 from app.domain.profitability import AcquisitionCosts, SellingCosts
@@ -61,6 +67,29 @@ def test_a_retired_fee_is_not_offered_until_saved_again(session: Session) -> Non
     again = create_fee_schedule(session, marketplace="Mercado", region="ES", fee_basis_points=850)
     assert list_fee_schedules(session) == [again]
     assert session.scalar(select(func.count(FeeSchedule.id))) == 3
+
+
+def test_known_fees_never_replace_what_the_user_wrote(session: Session) -> None:
+    mine = create_fee_schedule(session, marketplace="goat", region="ES", fee_basis_points=900)
+    old = create_fee_schedule(session, marketplace="Vinted", region="ES", fee_basis_points=0)
+    retire_fee_schedule(session, old.id)
+    assert add_known_fees(session) == 1
+    assert add_known_fees(session) == 0 and missing_known_fees(session) == []
+    goat, stockx = list_fee_schedules(session)
+    assert goat == mine
+    assert (stockx.marketplace, stockx.fee_basis_points, stockx.fixed_fee_minor) == (
+        "StockX",
+        1_200,
+        0,
+    )
+    assert stockx.verified_at is not None and stockx.source_url.startswith("https://")
+
+
+def test_known_dollar_fee_is_converted(session: Session) -> None:
+    add_known_fees(session)
+    goat = next(f for f in list_fee_schedules(session) if f.marketplace == "GOAT (alias)")
+    # 8 $ / 1,0695 = 7,48 €
+    assert (goat.fee_basis_points, goat.fixed_fee_minor) == (1_240, 748)
 
 
 @pytest.mark.parametrize(

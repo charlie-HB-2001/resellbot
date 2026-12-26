@@ -1,15 +1,18 @@
 """Tabla de tarifas por marketplace y región. El llamador hace ``commit``.
 
-ResellBot no trae ninguna tarifa: las escribe el usuario desde su fuente.
+Las escribe el usuario desde su fuente. ``KNOWN_FEES`` trae las de tres plataformas, leídas en su
+página oficial: solo se guardan si el usuario lo pide, y con la fecha en que se miraron.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.application.deal_sheets import FEE_BASIS_POINTS, FEE_URL, USD_TO_EUR
 from app.application.errors import (
     ConflictError,
     RuleViolation,
@@ -19,9 +22,48 @@ from app.application.errors import (
     require_not_future,
     require_text,
 )
-from app.domain.money import BASE_CURRENCY
+from app.domain.money import BASE_CURRENCY, Money, convert
 from app.domain.pricing import BASIS_POINTS, normalize_region
 from app.infrastructure.database.models import FeeSchedule
+
+KNOWN_FEES_AT = datetime(2026, 12, 26, 12, tzinfo=UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class KnownFee:
+    marketplace: str
+    fee_basis_points: int
+    fixed_fee_minor: int
+    source_url: str
+    detail: str
+
+
+KNOWN_FEES = (
+    KnownFee(
+        "StockX",
+        FEE_BASIS_POINTS,
+        0,
+        FEE_URL,
+        "Vendedor nuevo: 9 % de comisión y 3 % de cobro. Tiene un mínimo de 5 €, que esta cuenta "
+        "no aplica: en ventas baratas cobra más.",
+    ),
+    KnownFee(
+        "GOAT (alias)",
+        1_240,
+        convert(Money(800, "USD"), USD_TO_EUR).converted.amount_minor,
+        "https://www.alias.org/fees",
+        "9,5 % de comisión, 2,9 % al retirar el dinero y 8 $ fijos desde España, pasados a euros. "
+        "Fuera de EE. UU. no admite a todo el mundo.",
+    ),
+    KnownFee(
+        "Vinted",
+        0,
+        0,
+        "https://vinted.es/our-platform",
+        "Vender es gratis: la tasa la paga quien compra.",
+    ),
+)
+KNOWN_REGION = "ES"
 
 
 def create_fee_schedule(
@@ -66,6 +108,32 @@ def list_fee_schedules(session: Session) -> list[FeeSchedule]:
             .order_by(func.lower(FeeSchedule.marketplace), FeeSchedule.region)
         )
     )
+
+
+def missing_known_fees(session: Session) -> list[KnownFee]:
+    """Las de plataformas que el usuario no ha guardado nunca, ni siquiera para retirarlas."""
+    used = {name.casefold() for name in session.scalars(select(FeeSchedule.marketplace))}
+    return [
+        fee
+        for fee in KNOWN_FEES
+        if not {fee.marketplace.casefold(), fee.marketplace.split()[0].casefold()} & used
+    ]
+
+
+def add_known_fees(session: Session) -> int:
+    """Guarda las que faltan, con su página y su fecha. Devuelve cuántas."""
+    missing = missing_known_fees(session)
+    for fee in missing:
+        create_fee_schedule(
+            session,
+            marketplace=fee.marketplace,
+            region=KNOWN_REGION,
+            fee_basis_points=fee.fee_basis_points,
+            fixed_fee_minor=fee.fixed_fee_minor,
+            verified_at=KNOWN_FEES_AT,
+            source_url=fee.source_url,
+        )
+    return len(missing)
 
 
 def retire_fee_schedule(

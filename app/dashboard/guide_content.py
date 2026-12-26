@@ -44,6 +44,7 @@ PAGES = {
     "Fichas": PageGuide(
         "La cuenta de un par, talla por talla, y tus propias fichas listas para publicar.",
         (
+            "Elige tu talla y lo que quieres gastar.",
             "Mira la etiqueta: «Compensa», «Muy justo» o «No compensa».",
             "Lee cuánto quedaría y lo máximo que pagar.",
             "Abre «Talla por talla»: el mismo par puede salir bien en una y mal en otra.",
@@ -136,7 +137,8 @@ PAGES = {
     "Tarifas": PageGuide(
         "Lo que se queda cada plataforma cuando vendes.",
         (
-            "Busca la comisión en la página oficial de la plataforma.",
+            "Pulsa «Añadir estas tarifas» para empezar con StockX, GOAT y Vinted.",
+            "Para otra plataforma, busca la comisión en su página oficial.",
             "Anótala aquí con la fecha en que la miraste.",
         ),
         "Una vez guardada, la usan la Calculadora, Oportunidades e Inventario.",
