@@ -2,6 +2,13 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.18.0 (26/12/2026)
+
+- «Tus fichas» lleva el historial: a los 30 días te pide a cuánto se vende de verdad el par y dice si fue un
+  acierto o un fallo. También sale en «Pendiente de ti» y en el resumen diario de Telegram.
+- El resultado de cada ficha y el historial entero se copian listos para publicar, con los fallos y las que
+  faltan por revisar.
+
 ## 0.17.0 (26/12/2026)
 
 - «Fichas > Tus fichas»: escribe un par que hayas visto en una tienda y te dice cuánto quedaría, cuánto si se

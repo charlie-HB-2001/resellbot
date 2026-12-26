@@ -10,14 +10,24 @@ import streamlit as st
 from app.application.deal_sheets import FEE_BASIS_POINTS, FEE_URL, SHIPPING_MINOR
 from app.application.errors import RuleViolation
 from app.application.own_sheets import (
+    REVIEW_AFTER,
+    Record,
     SheetNumbers,
     SheetTexts,
     can_delete,
+    can_review,
     create_sheet,
     default_low_sale,
     delete_sheet,
+    is_due,
+    is_hit,
     numbers_of,
     outcome,
+    record,
+    record_message,
+    review_message,
+    review_profit,
+    review_sheet,
     sheet_message,
 )
 from app.dashboard.common import Page, submit
@@ -44,9 +54,36 @@ def show(page: Page, sheets: Sequence[OwnSheet]) -> None:
     )
     with st.expander("Crear una ficha", expanded=not sheets, key="own_sheet_form"):
         _form(page)
-    for sheet in sheets:
+    if not sheets:
+        return
+    now = datetime.now(UTC)
+    totals = record(sheets, now)
+    _record(page, sheets, totals, now)
+    # Las que esperan una revisión, primero.
+    for sheet in sorted(sheets, key=lambda s: not is_due(s, now)):
         with st.container(border=True, key=f"own_sheet_{sheet.id}"):
-            _sheet(page, sheet)
+            _sheet(page, sheet, totals, now)
+
+
+def _record(page: Page, sheets: Sequence[OwnSheet], totals: Record, now: datetime) -> None:
+    st.subheader("Historial", anchor=False)
+    row = st.container(horizontal=True, gap="large")
+    row.metric(
+        "Aciertos",
+        f"{totals.hits} de {totals.reviewed}" if totals.reviewed else "Aún ninguno",
+        width="content",
+    )
+    row.metric("Por revisar", totals.due, width="content")
+    row.metric("Todavía es pronto", totals.waiting, width="content")
+    st.caption(
+        f"A los {REVIEW_AFTER.days} días miras a cuánto se vende de verdad. Es un acierto si "
+        "habría quedado dinero."
+    )
+    if totals.reviewed:
+        with st.expander("Historial para publicar"):
+            st.code(
+                record_message(sheets, now, page.settings.timezone), language=None, wrap_lines=True
+            )
 
 
 def _euros(minor: int | None) -> str:
@@ -195,7 +232,7 @@ def _preview(numbers: SheetNumbers) -> bool:
     return result.is_safe
 
 
-def _sheet(page: Page, sheet: OwnSheet) -> None:
+def _sheet(page: Page, sheet: OwnSheet, totals: Record, now: datetime) -> None:
     zone, result = page.settings.timezone, outcome(numbers_of(sheet))
     st.text(sheet.model)
     st.caption(f"Guardada el {local_time(sheet.created_at, zone)}")
@@ -204,10 +241,14 @@ def _sheet(page: Page, sheet: OwnSheet) -> None:
     row.metric("Te quedaría", _euros(result.profit_minor), width="content")
     row.metric("Si se vende barato", _euros(result.low_profit_minor), width="content")
     row.metric("Paga como máximo", _euros(result.limit_minor), width="content")
+    if sheet.reviewed_at is not None:
+        _result(page, sheet, totals)
+    if can_review(sheet, now):
+        _review_form(page, sheet)
     with st.expander("Mensaje para publicar"):
         st.code(sheet_message(sheet, zone), language=None, wrap_lines=True)
         st.caption("El botón de copiar sale arriba a la derecha del texto.")
-    if can_delete(sheet, datetime.now(UTC)):
+    if can_delete(sheet, now):
         with st.popover("Borrar", icon=":material/delete:"):
             st.write("Solo se puede borrar durante las primeras 24 horas.")
             if st.button("Sí, borrarla", key=f"delete_own_sheet_{sheet.id}"):
@@ -217,3 +258,43 @@ def _sheet(page: Page, sheet: OwnSheet) -> None:
                     return "Ficha borrada."
 
                 submit(page.session, delete)
+
+
+def _result(page: Page, sheet: OwnSheet, totals: Record) -> None:
+    hit = is_hit(sheet)
+    st.badge(
+        "Acierto" if hit else "Fallo",
+        icon=":material/check:" if hit else ":material/close:",
+        color="green" if hit else "red",
+    )
+    st.text(f"Al revisarla quedarían {_euros(review_profit(sheet))}. {sheet.review_note}")
+    with st.expander("Resultado para publicar"):
+        st.code(
+            review_message(sheet, totals, page.settings.timezone), language=None, wrap_lines=True
+        )
+
+
+def _review_form(page: Page, sheet: OwnSheet) -> None:
+    correcting = sheet.reviewed_at is not None
+    with (
+        st.expander(
+            "Corregir la revisión" if correcting else "Revisar ahora", expanded=not correcting
+        ),
+        st.form(f"review_{sheet.id}", border=False),
+    ):
+        st.text(f"Tallas: {sheet.sizes}. Dijiste que se vendía a {_euros(sheet.usual_sale_minor)}.")
+        price = st.text_input("Hoy se vende a (EUR)", key=f"review_price_{sheet.id}")
+        note = st.text_input(
+            "Motivo, en una frase",
+            key=f"review_note_{sheet.id}",
+            max_chars=300,
+            placeholder="Han salido más pares y ha bajado",
+        )
+        if not st.form_submit_button("Guardar revisión", type="primary"):
+            return
+
+    def save() -> str:
+        reviewed = review_sheet(page.session, sheet.id, amount(price, "Hoy se vende a"), note)
+        return f"Revisión guardada: {'acierto' if is_hit(reviewed) else 'fallo'}."
+
+    submit(page.session, save)

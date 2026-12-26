@@ -21,6 +21,7 @@ from app.application import (
     inventory,
     market_data,
     opportunities,
+    own_sheets,
 )
 from app.application.capital import capital_status
 from app.application.notifications import NotificationError
@@ -2360,3 +2361,24 @@ def test_own_sheet_gives_a_message_ready_to_publish(panel: AppTest) -> None:
     assert next(f for f in panel.text_input if f.label == "Modelo").value == ""
     _click(panel, "Sí, borrarla")
     assert not panel.code
+
+
+def test_a_sheet_is_reviewed_after_thirty_days(panel: AppTest, session: Session) -> None:
+    sheet = own_sheets.create_sheet(
+        session,
+        own_sheets.SheetTexts(
+            "Modelo Uno", None, "EU 42", "Tienda", "https://t.example", "StockX", "Baja", "Nada"
+        ),
+        own_sheets.SheetNumbers(9_000, 0, 13_000, 11_000, 1_200, 600, 0),
+        datetime.now(UTC) - timedelta(days=31),
+    )
+    session.commit()
+    panel.run()
+    _go(panel, "Fichas")
+    assert _metrics(panel)["Aciertos"] == "Aún ninguno"
+    panel.text_input(key=f"review_price_{sheet.id}").set_value("100")
+    panel.text_input(key=f"review_note_{sheet.id}").set_value("Ha bajado")
+    _click(panel, "Guardar revisión")
+    assert _metrics(panel)["Aciertos"] == "0 de 1"
+    assert any("Fallo" in badge for badge in _badges(panel))
+    assert any("Resultado: FALLO. Motivo: Ha bajado" in c.value for c in panel.code)

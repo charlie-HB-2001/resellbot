@@ -290,6 +290,10 @@ class OwnSheet(Base):
     risk: Mapped[str] = mapped_column(String(300))
     exit_plan: Mapped[str] = mapped_column(String(300))
     return_by_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # La revisión de los 30 días: a cuánto se vendía de verdad. NULL hasta que se hace.
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    review_sale_minor: Mapped[int | None] = mapped_column(BigInteger)
+    review_note: Mapped[str | None] = mapped_column(String(300))
 
 
 class Opportunity(Base):
