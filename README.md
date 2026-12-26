@@ -94,6 +94,8 @@ suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 publicados y enlazados: están en `app/application/deal_sheets.py` y no se guardan en la base de datos.
 En «Tus fichas» se crea la de un par visto en una tienda y sale el mensaje listo para copiar en Telegram. Solo
 se guarda si no se pierde dinero ni vendiendo barato, y a las 24 horas ya no se puede borrar.
+A los 30 días sale en «Pendiente de ti» para apuntar a cuánto se vende de verdad: es un acierto si habría
+quedado dinero. El historial, con fallos y pendientes incluidos, también se puede copiar para publicarlo.
 
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
 de alta el producto ni guardar nada. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).

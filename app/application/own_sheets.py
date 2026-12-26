@@ -6,11 +6,12 @@ se publica nunca contradice el precio máximo que recomienda. El llamador hace `
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.application.deal_sheets import LOW_SALE_BASIS_POINTS
@@ -35,6 +36,10 @@ from app.infrastructure.database.models import OwnSheet
 
 # Pasado este plazo una ficha ya no se borra: el historial tiene que enseñar también los fallos.
 DELETABLE = timedelta(hours=24)
+# Cuándo se mira si acertó, y cuánto se puede corregir después esa revisión.
+REVIEW_AFTER = timedelta(days=30)
+CORRECTABLE = timedelta(hours=24)
+MAX_LISTED = 20  # en el historial para publicar: un mensaje de Telegram tiene un máximo
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +159,78 @@ def _short(value: str, label: str, limit: int) -> str:
     return text
 
 
+@dataclass(frozen=True, slots=True)
+class Record:
+    """Cuántas acertaron, contando también las que nadie ha revisado todavía."""
+
+    hits: int
+    reviewed: int
+    due: int  # ya cumplieron el plazo y falta revisarlas
+    waiting: int  # todavía no ha pasado el plazo
+
+
+def is_due(sheet: OwnSheet, now: datetime) -> bool:
+    return sheet.reviewed_at is None and now - sheet.created_at >= REVIEW_AFTER
+
+
+def can_review(sheet: OwnSheet, now: datetime) -> bool:
+    """Al cumplir el plazo, y un día más para corregir un error al escribir."""
+    if sheet.reviewed_at is None:
+        return is_due(sheet, now)
+    return now - sheet.reviewed_at < CORRECTABLE
+
+
+def review_profit(sheet: OwnSheet) -> int | None:
+    """Lo que habría quedado con el precio de la revisión, o ``None`` si no se ha hecho."""
+    if sheet.review_sale_minor is None:
+        return None
+    return profit_at(numbers_of(sheet), sheet.review_sale_minor)
+
+
+def is_hit(sheet: OwnSheet) -> bool:
+    """Acierto: con el precio de la revisión habría quedado dinero."""
+    return (review_profit(sheet) or 0) > 0
+
+
+def review_sheet(
+    session: Session, sheet_id: int, sale_minor: int, note: str, now: datetime | None = None
+) -> OwnSheet:
+    now = now or datetime.now(UTC)
+    sheet = get_or_fail(session, OwnSheet, sheet_id, "una ficha")
+    if not can_review(sheet, now):
+        raise ConflictError(
+            f"Se revisa a los {REVIEW_AFTER.days} días"
+            if sheet.reviewed_at is None
+            else "Esta ficha ya está revisada"
+        )
+    if sale_minor <= 0:
+        raise RuleViolation("El precio de hoy debe ser mayor que cero")
+    sheet.review_note = _short(note, "El motivo", 300)
+    sheet.review_sale_minor = sale_minor
+    sheet.reviewed_at = sheet.reviewed_at or now
+    session.flush()
+    return sheet
+
+
+def record(sheets: Sequence[OwnSheet], now: datetime) -> Record:
+    reviewed = [s for s in sheets if s.reviewed_at is not None]
+    due = sum(is_due(s, now) for s in sheets)
+    return Record(
+        hits=sum(map(is_hit, reviewed)),
+        reviewed=len(reviewed),
+        due=due,
+        waiting=len(sheets) - len(reviewed) - due,
+    )
+
+
+def due_count(session: Session, now: datetime) -> int:
+    return session.scalar(
+        select(func.count(OwnSheet.id)).where(
+            OwnSheet.reviewed_at.is_(None), OwnSheet.created_at <= now - REVIEW_AFTER
+        )
+    )
+
+
 def list_sheets(session: Session) -> list[OwnSheet]:
     """Todas, primero la más reciente."""
     return list(
@@ -208,4 +285,45 @@ def sheet_message(sheet: OwnSheet, zone: ZoneInfo) -> str:
     ]
     if sheet.is_affiliate:
         lines.append("Publicidad: si compras desde este enlace, cobro una comisión.")
+    return "\n".join(lines)
+
+
+def result_text(sheet: OwnSheet) -> str:
+    return "ACIERTO" if is_hit(sheet) else "FALLO"
+
+
+def review_message(sheet: OwnSheet, totals: Record, zone: ZoneInfo) -> str:
+    """El resultado de una ficha revisada, para publicarlo acierte o falle."""
+    estimated = outcome(numbers_of(sheet)).profit_minor
+    return "\n".join(
+        (
+            f"Revisión de {sheet.model}, ficha del {sheet.created_at.astimezone(zone):%d/%m/%Y}.",
+            f"Estimé que quedarían {_euros(estimated)}. "
+            f"Hoy quedarían {_euros(review_profit(sheet) or 0)}.",
+            f"Resultado: {result_text(sheet)}. Motivo: {sheet.review_note}",
+            f"Aciertos hasta hoy: {totals.hits} de {totals.reviewed}.",
+        )
+    )
+
+
+def record_message(sheets: Sequence[OwnSheet], now: datetime, zone: ZoneInfo) -> str:
+    """El historial entero en un mensaje: aciertos, fallos y lo que falta por revisar."""
+    totals = record(sheets, now)
+    reviewed = [s for s in sheets if s.reviewed_at is not None]
+    lines = [
+        f"Historial de fichas. Aciertos: {totals.hits} de {totals.reviewed} revisadas.",
+        f"Pendientes de revisar: {totals.due}. "
+        f"Con menos de {REVIEW_AFTER.days} días: {totals.waiting}.",
+        "",
+    ]
+    for sheet in reviewed[:MAX_LISTED]:
+        lines.append(
+            f"{result_text(sheet)} · {sheet.model} "
+            f"({sheet.created_at.astimezone(zone):%d/%m/%Y}): "
+            f"estimé {_euros(outcome(numbers_of(sheet)).profit_minor)}, "
+            f"quedarían {_euros(review_profit(sheet) or 0)}"
+        )
+    if len(reviewed) > MAX_LISTED:
+        lines.append(f"Y otras {len(reviewed) - MAX_LISTED} más antiguas, incluidas en la cuenta.")
+    lines += ["", "Son cuentas con el precio del día de la revisión, no ventas hechas."]
     return "\n".join(lines)

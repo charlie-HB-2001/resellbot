@@ -7,8 +7,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy.orm import Session
 
+from app.application.attention import attention_items
 from app.application.errors import ApplicationError, ConflictError, RuleViolation
 from app.application.own_sheets import (
+    Record,
     SheetNumbers,
     SheetTexts,
     create_sheet,
@@ -16,8 +18,13 @@ from app.application.own_sheets import (
     delete_sheet,
     list_sheets,
     outcome,
+    record,
+    record_message,
+    review_message,
+    review_sheet,
     sheet_message,
 )
+from app.config import get_settings
 
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
 MADRID = ZoneInfo("Europe/Madrid")
@@ -95,3 +102,54 @@ def test_after_a_day_a_sheet_stays_in_the_record(session: Session) -> None:
     assert [s.id for s in list_sheets(session)] == [first.id]
     with pytest.raises(RuleViolation):
         outcome(replace(NUMBERS, low_sale_minor=0))
+
+
+def test_review_waits_thirty_days_and_counts_misses(session: Session) -> None:
+    hit = create_sheet(session, TEXTS, NUMBERS, NOW)
+    miss = create_sheet(session, replace(TEXTS, model="Modelo Dos"), NUMBERS, NOW)
+    create_sheet(session, TEXTS, NUMBERS, NOW)
+    later = NOW + timedelta(days=30)
+    create_sheet(session, replace(TEXTS, return_by_at=None), NUMBERS, later)
+    with pytest.raises(ConflictError):
+        review_sheet(session, hit.id, 13_000, "Pronto", later - timedelta(seconds=1))
+    (item,) = attention_items(session, get_settings(), later)
+    assert item.page == "Fichas" and item.text.endswith("falta revisar: 3")
+
+    review_sheet(session, hit.id, 12_000, "Se mantiene", later)
+    # Ni gana ni pierde: 109,09 - 13,09 - 6 = 90. Sin dinero de más no es un acierto.
+    review_sheet(session, miss.id, 10_909, "Ha bajado", later)
+    sheets = list_sheets(session)
+    totals = record(sheets, later)
+    assert totals == Record(hits=1, reviewed=2, due=1, waiting=1)
+
+    message = review_message(hit, totals, MADRID)
+    # 120 - 14,40 - 6 - 90
+    assert "Estimé que quedarían 18,40 €. Hoy quedarían 9,60 €." in message
+    assert "Resultado: ACIERTO. Motivo: Se mantiene" in message
+    assert "Aciertos hasta hoy: 1 de 2." in message
+    whole = record_message(sheets, later, MADRID)
+    assert "Aciertos: 1 de 2 revisadas" in whole and "Pendientes de revisar: 1." in whole
+    assert "FALLO · Modelo Dos (26/12/2026): estimé 18,40 €, quedarían 0,00 €" in whole
+
+
+def test_a_review_can_only_be_corrected_for_a_day(session: Session) -> None:
+    sheet = create_sheet(session, TEXTS, NUMBERS, NOW)
+    later = NOW + timedelta(days=31)
+    for price, note in ((0, "Motivo"), (12_000, " ")):
+        with pytest.raises(RuleViolation):
+            review_sheet(session, sheet.id, price, note, later)
+    review_sheet(session, sheet.id, 1_200, "Mal escrito", later)
+    review_sheet(session, sheet.id, 12_000, "Bien", later + timedelta(hours=23))
+    assert sheet.review_sale_minor == 12_000
+    with pytest.raises(ConflictError):
+        review_sheet(session, sheet.id, 20_000, "Tarde", later + timedelta(hours=24))
+
+
+def test_record_fits_in_one_telegram_message(session: Session) -> None:
+    long = replace(TEXTS, model="x" * 120)
+    later = NOW + timedelta(days=30)
+    for _ in range(25):
+        review_sheet(session, create_sheet(session, long, NUMBERS, NOW).id, 12_000, "Bien", later)
+    message = record_message(list_sheets(session), later, MADRID)
+    assert "Y otras 5 más antiguas" in message
+    assert len(message) < 4_096

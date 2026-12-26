@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.application.capital import IN_TRANSIT
 from app.application.inventory import SOLD_STATUSES, list_lots, list_sales
+from app.application.own_sheets import REVIEW_AFTER, due_count
 from app.application.price_watches import watch_states
 from app.application.products import variant_label
 from app.config import Settings
@@ -101,8 +102,12 @@ def attention_items(session: Session, settings: Settings, now: datetime) -> list
         (len(orders), f"Pedidos sin novedades desde hace {settings.stale_order_days} días o más"),
         (len(unpaid), f"Ventas sin cobrar desde hace {UNPAID_AFTER.days} días o más"),
         (old_units, f"Unidades sin vender compradas hace más de {OLD_STOCK_AFTER.days} días"),
+        (
+            due_count(session, now),
+            f"Fichas con {REVIEW_AFTER.days} días cumplidos que falta revisar",
+        ),
     )
-    pages = ("Operaciones", "Operaciones", "Inventario")
+    pages = ("Operaciones", "Operaciones", "Inventario", "Fichas")
     reached = [
         AttentionItem(
             f"Ha llegado al precio que esperabas: {variant_label(state.watch.variant)}, "
