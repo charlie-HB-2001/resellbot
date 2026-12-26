@@ -1,7 +1,7 @@
 """Conector de Packet con respuestas simuladas según su documentación."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -145,6 +145,38 @@ def test_failures_say_what_to_check(fetch, server) -> None:
     server.failure = httpx.Response(500)
     with pytest.raises(ConnectorError, match="HTTP 500"):
         fetch(_shoe("US 9 M"))
+
+
+def test_rate_limit_is_short_and_keeps_what_was_paid(fetch, server) -> None:
+    server.failure = httpx.Response(429)
+    with pytest.raises(RateLimitError) as limited:
+        fetch(_shoe("US 9 M"))
+    assert limited.value.retry_after == timedelta(minutes=1)
+    server.failure = httpx.Response(429, headers={"Retry-After": "5"})
+    with pytest.raises(RateLimitError) as limited:
+        fetch(_shoe("US 9 M"))
+    assert limited.value.retry_after == timedelta(seconds=5)
+
+    server.failure = None
+    respond = server.__class__.__call__
+
+    class OnlyOne(Server):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if len(self.requests) == 2:  # la del BCE y la primera zapatilla
+                self.failure = httpx.Response(429)
+            return respond(self, request)
+
+    connector = PacketConnector(
+        "clave-privada",
+        terms_accepted=True,
+        transport=httpx.MockTransport(OnlyOne()),
+        clock=lambda: NOW,
+        sleep=lambda _: None,
+    )
+    second = CatalogVariant(8, "Nike", "X", "ZZ-1", "US 9 M")
+    result = connector.fetch(FetchScope(variants=(_shoe("US 9 M"), second)))
+    assert [number for number, _ in result.rows] == [7]
+    assert "HTTP 429" in _reasons(result)
 
 
 def test_needs_a_key_and_accepted_terms(monkeypatch: pytest.MonkeyPatch) -> None:

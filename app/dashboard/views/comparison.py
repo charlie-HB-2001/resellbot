@@ -61,6 +61,7 @@ KINDS = {
 
 # StockX solo da precios pedidos y pujas, y GOAT solo ventas: por separado no coincidirían nunca.
 EVERYTHING = "all"
+MAX_REASONS = 3
 
 
 def _size_text(size: SizeComparison, variant_text: Callable[[Variant], str]) -> str:
@@ -74,7 +75,7 @@ def _reference_text(kind: PriceKind, reference: ReferencePrice, *, name_kind: bo
 
 
 def render(page: Page, product: Product, variant_text: Callable[[Variant], str]) -> None:
-    _refresh(page)
+    _refresh(page, product)
     controls = st.container(horizontal=True, gap="medium")
     chosen = controls.segmented_control(
         "Qué comparar",
@@ -131,8 +132,17 @@ def render(page: Page, product: Product, variant_text: Callable[[Variant], str])
     _left_out(list(results.values()))
 
 
-def _refresh(page: Page) -> None:
-    """Consulta de una vez todas las plataformas conectadas."""
+def _outcome(run: connectors.ConnectorRun) -> str:
+    """El resultado y, si algo no entró, por qué."""
+    rejected = run.report.rejected if run.report else []
+    reasons = [reason for error in rejected for reason in error.reasons]
+    if len(reasons) > MAX_REASONS:
+        reasons[MAX_REASONS:] = [f"y {len(reasons) - MAX_REASONS} más"]
+    return f"{run.message}. {'; '.join(reasons)}".strip().rstrip(".")
+
+
+def _refresh(page: Page, product: Product) -> None:
+    """Consulta este producto en todas las plataformas conectadas."""
     connected = {
         key: connector
         for key, connector in build_connectors(page.settings).items()
@@ -154,9 +164,11 @@ def _refresh(page: Page) -> None:
         for key, connector in connected.items():
             minutes = page.settings.connector_intervals_minutes.get(key)
             interval = timedelta(minutes=minutes) if minutes else None
-            result = connectors.run_connector(page.session, connector, interval=interval)
+            result = connectors.run_connector(
+                page.session, connector, interval=interval, product_id=product.id
+            )
             runs.append((connector.info.source_name, result))
-        message = "  \n".join(f"{name}: {result.message}." for name, result in runs)
+        message = "  \n".join(f"{name}: {_outcome(result)}." for name, result in runs)
         if all(result.status is not connectors.RunStatus.OK for _, result in runs):
             raise RuleViolation(message)
         return message

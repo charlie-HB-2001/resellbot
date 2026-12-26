@@ -45,6 +45,8 @@ HOME_URL = "https://pckt.sh"
 MARKET, PRICE_CURRENCY = "US", "USD"
 TIMEOUT_SECONDS = 10.0
 PAUSE_SECONDS = 1.0
+# Su límite es de una petición por segundo: tras un HTTP 429 basta con esperar un poco.
+RETRY_AFTER = timedelta(minutes=1)
 # Packet renueva sus datos cada 24 horas como mucho.
 MIN_INTERVAL = timedelta(hours=24)
 # Una consulta por SKU: 8 x 31 = 248 al mes como máximo.
@@ -114,11 +116,15 @@ class PacketConnector(MarketConnector):
             terms_url=HOME_URL,
             max_retention=MAX_AGE,
             is_backup=True,
+            by_variant=True,
             policy=SourcePolicy(
                 documentation="https://api.pckt.sh/openapi.json",
                 authentication="Clave de API de tu cuenta de Packet",
                 allowed_data="Precio pedido más bajo por talla en EE. UU., en USD",
-                rate_limits=f"Una carga al día, con {MAX_SKUS_PER_RUN} SKU como máximo",
+                rate_limits=(
+                    f"Una carga al día, con {MAX_SKUS_PER_RUN} SKU como máximo, y cada producto "
+                    "a mano una vez al día"
+                ),
                 cost="Plan gratuito con créditos limitados; cada consulta gasta créditos",
                 attribution="Se muestra siempre como Packet, con el importe en USD y el cambio",
                 retention="Solo el último precio, 7 días como máximo",
@@ -158,9 +164,16 @@ class PacketConnector(MarketConnector):
             if rate is None:
                 raise ConnectorError("Sin tipo de cambio para hoy")
             client.headers["Authorization"] = f"Bearer {self._api_key}"
-            for sku in selected:
+            for position, sku in enumerate(selected):
                 try:
                     product = self._find_product(client, sku)
+                except RateLimitError as exc:
+                    if position == 0:
+                        raise
+                    # Lo ya consultado está pagado: se guarda, y el resto queda para otra vez.
+                    for pending in selected[position:]:
+                        self._reject(result, groups[pending][0], exc)
+                    break
                 except (LookupError, TypeError, AttributeError):
                     product = ValueError("respuesta de Packet con un formato inesperado")
                 except ValueError as exc:
@@ -253,9 +266,14 @@ class PacketConnector(MarketConnector):
 
     def _get(self, client: httpx.Client, params: Mapping[str, str]) -> Any:
         self._sleep(PAUSE_SECONDS)
-        response = request(client, "Packet", "GET", PRODUCTS_URL, params=params)
+        response = request(
+            client, "Packet", "GET", PRODUCTS_URL, retry_after=RETRY_AFTER, params=params
+        )
         if response.status_code == httpx.codes.PAYMENT_REQUIRED:
-            raise RateLimitError("Se acabaron los créditos de Packet", retry_after=MIN_INTERVAL)
+            raise RateLimitError(
+                "Se acabaron los créditos de Packet. Mira tu saldo en pckt.sh",
+                retry_after=MIN_INTERVAL,
+            )
         if response.status_code in (401, 403):
             raise PermissionDeniedError(
                 f"Packet rechaza la clave (HTTP {response.status_code}). Revisa PACKET_API_KEY "

@@ -86,6 +86,8 @@ class ConnectorInfo:
     max_retention: timedelta | None = None
     # Solo se le pregunta por las tallas sin precio reciente de StockX o GOAT.
     is_backup: bool = False
+    # Pregunta talla a talla: sin tallas no la llama, y se puede consultar un producto suelto.
+    by_variant: bool = False
 
 
 @dataclass(frozen=True, slots=True)

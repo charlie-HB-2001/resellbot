@@ -31,8 +31,16 @@ añadió como respaldo por decisión del usuario.
 
 4. Si has editado `.env` a mano, reinicia el panel. El programador lo nota solo.
 
-Se carga una vez al día, con 8 SKU como máximo; con más, las cargas se turnan. Son hasta 248 consultas al
-mes. Su plan gratuito da 500 créditos al mes y cada consulta gasta 0,6: como mucho, unos 149. «Ajustes >
+Se carga sola una vez al día, con 8 SKU como máximo; con más, las cargas se turnan. Sin productos con SKU no
+llama a Packet ni gasta el turno del día. Aparte, «Producto > Comparar > Consultar» pregunta solo por ese
+producto, sin esperar a la carga: una vez al día por producto, o antes si le añades o corriges una talla.
+Una consulta a mano que falla se puede repetir.
+
+Si Packet pide ir más despacio (HTTP 429), se espera lo que diga o, si no lo dice, un minuto. Sin créditos
+(HTTP 402) avisa y espera un día; si recargas antes, reactívala en «Fuentes y sistema».
+
+La carga automática son hasta 248 consultas al mes. Su plan gratuito da 500 créditos al mes y cada consulta gasta 0,6: como mucho, unos 149, más
+lo que consultes a mano. «Ajustes >
 Packet» enseña la última carga, las consultas del mes y los créditos que serán. Es una estimación con lo
 que se consulta desde este equipo; el dato exacto está en tu cuenta. No compartas la clave ni la pegues en
 un chat.

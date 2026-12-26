@@ -11,12 +11,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from time import monotonic
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
+from app.application import flags
 from app.application.errors import ConflictError, classify_error, get_or_fail
 from app.application.market_data import ImportReport, import_observations
 from app.application.usage import add_queries
@@ -35,7 +37,7 @@ from app.infrastructure.connectors.base import (
     RateLimitError,
     RowError,
 )
-from app.infrastructure.database.models import MarketObservation, Source, Variant
+from app.infrastructure.database.models import MarketObservation, Source, SystemFlag, Variant
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,8 @@ UNVERIFIED_MESSAGE = (
     "Permiso de acceso sin verificar: conector desactivado. "
     "Añade los datos con el formulario o con un CSV."
 )
+NOTHING_TO_ASK = "No hay nada que consultar: faltan tallas con SKU. Las de demostración no cuentan"
+ALREADY_COVERED = "No hace falta: StockX o GOAT ya tienen un precio reciente de estas tallas"
 
 
 def elapsed_ms(started: float) -> int:
@@ -98,19 +102,22 @@ def _is_demo(source: Source) -> bool:
     return source.source_type == SourceType.DEMO.value
 
 
-def tracked_variants(session: Session) -> tuple[CatalogVariant, ...]:
+def tracked_variants(session: Session, product_id: int | None = None) -> tuple[CatalogVariant, ...]:
     """Variantes con SKU de las que pedir precios. Las de demostración no existen fuera."""
     demo = (
         select(MarketObservation.variant_id)
         .join(Source, MarketObservation.source_id == Source.id)
         .where(Source.source_type == SourceType.DEMO.value)
     )
-    variants = session.scalars(
+    query = (
         select(Variant)
         .options(joinedload(Variant.product))
         .where(Variant.sku.is_not(None), Variant.id.not_in(demo))
         .order_by(Variant.id)
     )
+    if product_id is not None:
+        query = query.where(Variant.product_id == product_id)
+    variants = session.scalars(query)
     return tuple(
         CatalogVariant(v.id, v.product.brand, v.product.name, v.sku, v.size) for v in variants
     )
@@ -187,11 +194,40 @@ def next_allowed_run(source: Source, interval: timedelta) -> datetime | None:
     También cuentan las consultas fallidas: la fuente las recibió igual. La de
     demostración es un archivo local, así que solo cuentan sus cargas.
     """
+    if (
+        source.last_error_kind == ErrorKind.RATE_LIMIT.value
+        and source.suspended_until is not None
+        and source.last_error_at == source.last_attempt_at
+    ):
+        return source.suspended_until  # la propia fuente dijo cuánto esperar
     contacts = [source.last_success_at]
     if source.source_type != SourceType.DEMO.value:
         contacts.append(source.last_attempt_at)
     known = [moment for moment in contacts if moment is not None]
     return max(known) + interval if known else None
+
+
+def _asked_key(info: ConnectorInfo, product_id: int) -> str:
+    return f"asked:{info.key}:{product_id}"
+
+
+def _fingerprint(variants: tuple[CatalogVariant, ...]) -> str:
+    """Cambia al añadir o corregir una talla: entonces hay algo nuevo que preguntar."""
+    return sha256(repr([(v.variant_id, v.sku, v.size) for v in variants]).encode()).hexdigest()
+
+
+def _product_allowed_at(
+    session: Session,
+    info: ConnectorInfo,
+    product_id: int,
+    variants: tuple[CatalogVariant, ...],
+    interval: timedelta,
+) -> datetime | None:
+    """Cuándo se puede repetir la consulta a mano de un producto; ``None`` si ya se puede."""
+    asked = session.get(SystemFlag, _asked_key(info, product_id), populate_existing=True)
+    if asked is None or asked.value != _fingerprint(variants):
+        return None
+    return asked.updated_at + interval
 
 
 def suspension_reason(source: Source, now: datetime) -> str | None:
@@ -238,8 +274,13 @@ def _clear_failures(source: Source) -> None:
     source.suspended_at = source.suspended_until = None
 
 
-def _record_failure(source: Source, exc: Exception, message: str, now: datetime) -> None:
-    """Anota el error y suspende la fuente si no tiene sentido seguir probando."""
+def _record_failure(
+    source: Source, exc: Exception, message: str, now: datetime, *, by_hand: bool = False
+) -> None:
+    """Anota el error y suspende la fuente si no tiene sentido seguir probando.
+
+    Pulsar varias veces un botón sin conexión no la suspende: eso es para lo automático.
+    """
     kind = classify_error(exc)
     source.last_error_at, source.last_error_message = now, message
     source.last_error_kind = kind.value
@@ -248,10 +289,14 @@ def _record_failure(source: Source, exc: Exception, message: str, now: datetime)
     if isinstance(exc, RateLimitError) and exc.retry_after is not None:
         source.suspended_at, source.suspended_until = now, now + exc.retry_after
         return
-    source.consecutive_failures += 1
     if kind is ErrorKind.PERMISSION:
+        source.consecutive_failures += 1
         source.suspended_at, source.suspended_until = now, None
-    elif source.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+        return
+    if by_hand:
+        return
+    source.consecutive_failures += 1
+    if source.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
         source.suspended_at, source.suspended_until = now, now + SUSPENSION
 
 
@@ -310,15 +355,19 @@ def run_connector(
     scope: FetchScope | None = None,
     now: datetime | None = None,
     interval: timedelta | None = None,
+    product_id: int | None = None,
 ) -> ConnectorRun:
     """Consulta un conector y guarda sus observaciones. Hace ``commit``.
 
-    ``interval`` alarga la frecuencia mínima de la fuente; nunca la acorta.
+    ``interval`` alarga la frecuencia mínima de la fuente; nunca la acorta. Con ``product_id``,
+    las fuentes que preguntan talla a talla consultan solo ese producto, a petición del usuario:
+    el límite se cuenta por producto y no gasta ni espera el turno de la carga automática.
     """
     now = now or datetime.now(UTC)
     started = monotonic()
     key = type(connector).__name__
     source_id: int | None = None
+    by_hand = False
     counted = connector.paid_queries
     try:
         info = connector.info
@@ -334,29 +383,44 @@ def run_connector(
             return ConnectorRun(key, RunStatus.SKIPPED, "Fuente desactivada")
         if (reason := suspension_reason(source, now)) is not None:
             return ConnectorRun(key, RunStatus.SKIPPED, reason)
-        following = next_allowed_run(source, effective_interval(info, interval))
+        by_hand = info.by_variant and product_id is not None and scope is None
+        if scope is None:
+            variants = tracked_variants(session, product_id if by_hand else None)
+            if info.by_variant and not variants:
+                return ConnectorRun(key, RunStatus.SKIPPED, NOTHING_TO_ASK)
+            if info.is_backup and variants:
+                variants = _without_official_price(session, variants, now)
+                if not variants:
+                    return ConnectorRun(key, RunStatus.SKIPPED, ALREADY_COVERED)
+            scope = FetchScope(variants=variants)
+        frequency = effective_interval(info, interval)
+        if by_hand:
+            following = _product_allowed_at(session, info, product_id, scope.variants, frequency)
+        else:
+            following = next_allowed_run(source, frequency)
         if following is not None and now < following:
             return ConnectorRun(
                 key,
                 RunStatus.SKIPPED,
-                "Límite de frecuencia: próxima consulta a partir del "
+                "Límite de frecuencia: "
+                f"{'este producto ya se consultó; ' if by_hand else ''}"
+                "próxima consulta a partir del "
                 f"{following:%d/%m/%Y %H:%M} UTC",
             )
         availability = connector.availability()
         if not availability.available:
             raise ConnectorError(availability.reason or "Fuente no disponible")
-        if scope is None:
-            variants = tracked_variants(session)
-            if info.is_backup:
-                variants = _without_official_price(session, variants, now)
-            scope = FetchScope(variants=variants)
-        if not _claim(session, source, now):
+        if not by_hand and not _claim(session, source, now):
             return ConnectorRun(key, RunStatus.SKIPPED, "Otro proceso la está consultando")
         result = _only_own_source(connector.fetch(scope), info)
         report = import_observations(session, result, repeats_expected=True)
         add_queries(session, info.key, connector.paid_queries - counted, now)
         report.expired = expired + _drop_expired(session, source, info, now)
-        source.last_success_at = now
+        if by_hand:
+            asked = _asked_key(info, product_id)
+            flags.set_flag(session, asked, _fingerprint(scope.variants), now)
+        else:
+            source.last_success_at = now
         _clear_failures(source)
         session.commit()
     except Exception as exc:  # el fallo de una fuente nunca detiene el resto
@@ -376,7 +440,7 @@ def run_connector(
         )
         if source_id is not None:
             try:
-                _record_failure(session.get(Source, source_id), exc, message, now)
+                _record_failure(session.get(Source, source_id), exc, message, now, by_hand=by_hand)
                 add_queries(session, key, connector.paid_queries - counted, now)
                 session.commit()
             except SQLAlchemyError as failure:  # la base falla: queda al menos en el log

@@ -2,6 +2,13 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.14.1 (26/12/2026)
+
+- «Comparar > Consultar» pregunta solo por el producto que tienes abierto y ya no espera a la carga diaria.
+  Antes, si Packet se conectaba sin productos guardados, quedaba bloqueado 24 horas sin haber preguntado nada.
+- Si una plataforma no trae algún precio, «Comparar» dice por qué.
+- Si Packet pide ir más despacio se espera un minuto, no un día, y se guarda lo que ya había respondido.
+
 ## 0.14.0 (25/12/2026)
 
 - «Ajustes»: página nueva para poner las claves de Packet, GOAT, StockX y Telegram, elegir entre práctica y
