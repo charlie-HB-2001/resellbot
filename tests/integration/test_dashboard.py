@@ -43,6 +43,7 @@ from app.domain.models import (
 )
 from app.domain.money import BASE_CURRENCY, Money
 from app.domain.profitability import AcquisitionCosts, SellingCosts
+from app.infrastructure.connectors.base import FetchResult, RowError
 from app.infrastructure.connectors.example_source import DemoConnector
 from app.infrastructure.database.models import (
     Drop,
@@ -575,6 +576,28 @@ def test_platforms_are_compared_by_size(panel: AppTest, session: Session, monkey
     next(b for b in panel.button if b.label == "Consultar Tienda").click().run()
     assert "Límite de frecuencia" in panel.error[0].value
     assert not panel.exception
+    assert not [b for b in panel.button if b.label == "Precio en directo"]
+
+    asked = []
+
+    class LiveShop(Shop):
+        @property
+        def info(self):
+            return replace(
+                super().info, source_name="Directo", key="live", by_variant=True, offers_live=True
+            )
+
+        def fetch(self, scope):
+            asked.append(scope.live)
+            return FetchResult(errors=[RowError(1, ("sin precio ahora",))])
+
+    monkeypatch.setattr(comparison_view, "build_connectors", lambda _: {"live": LiveShop()})
+    panel.run()
+    _click(panel, "Consultar Directo")
+    _click(panel, "Precio en directo")
+    _click(panel, "Precio en directo")  # sin límite diario
+    assert asked == [False, True, True]
+    assert "sin precio ahora" in panel.success[0].value
 
 
 def test_new_product_and_variant_stay_selected(panel: AppTest, session: Session) -> None:

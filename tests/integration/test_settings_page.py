@@ -404,6 +404,7 @@ def test_queries_are_counted_even_if_they_fail(session: Session) -> None:
 
 def test_estimated_credits() -> None:
     assert [estimated_credits(n) for n in (0, 1, 5, 248)] == [0, 1, 3, 149]
+    assert estimated_credits(1, live=2) == 3
 
 
 def test_packet_usage_is_shown(panel: AppTest) -> None:

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.application.connectors import RunStatus, run_connector, tracked_variants
 from app.application.opportunities import load_price_points
+from app.application.usage import queries_this_month
 from app.config import Settings
 from app.domain.models import Condition, ObservationInput, ObservationType, SourceType
 from app.domain.sources import PACKET_STOCKX
@@ -283,15 +284,36 @@ def test_one_product_can_be_asked_without_waiting_for_the_daily_load(session: Se
     assert ask(5).status is RunStatus.OK
     assert [[v.variant_id for v in s.variants] for s in connector.scopes] == [[second.id]]
     assert source.last_success_at == source.last_attempt_at == NOW  # la automática no se retrasa
-    repeated = ask(6)
-    assert repeated.status is RunStatus.SKIPPED and "este producto" in repeated.message
-    # Una talla nueva es algo nuevo que preguntar.
-    session.add(Variant(product_id=second.product_id, sku="DD1391-101", size="EU 43"))
-    session.commit()
-    assert ask(7).status is RunStatus.OK
-    assert ask(8).status is RunStatus.SKIPPED
-    assert ask(7 + 24 * 60).status is RunStatus.OK
+    assert ask(6).status is RunStatus.OK  # las veces que quiera
+    assert run_connector(session, connector, now=NOW + timedelta(minutes=7)).status is (
+        RunStatus.SKIPPED
+    )
     assert first.product_id != second.product_id
+
+
+def test_live_price_is_only_asked_by_hand_and_remembers_the_product(session: Session) -> None:
+    wanted = _variant(session, "DD1391-100")
+
+    class Live(PerSizeBackup):
+        @property
+        def info(self):
+            return replace(super().info, offers_live=True)
+
+        def fetch(self, scope: FetchScope) -> FetchResult:
+            result = super().fetch(scope)
+            if scope.live:
+                self.paid_live_queries += 1
+                result.references = dict.fromkeys((v.sku for v in scope.variants), self.reference)
+            return result
+
+    connector = Live()
+    for connector.reference in ("abc", None, "abc"):
+        run_connector(session, connector, now=NOW, product_id=wanted.product_id, live=True)
+    assert [dict(s.references) for s in connector.scopes] == [{}, {"DD1391-100": "abc"}, {}]
+    assert queries_this_month(session, "respaldo", NOW, live=True) == 3
+    assert queries_this_month(session, "respaldo", NOW) == 0
+    run_connector(session, connector, now=NOW, live=True)  # la automática nunca va en directo
+    assert [s.live for s in connector.scopes] == [True, True, True, False]
 
 
 def test_failed_question_by_hand_can_be_repeated(session: Session) -> None:

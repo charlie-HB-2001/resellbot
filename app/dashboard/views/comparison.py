@@ -62,6 +62,10 @@ KINDS = {
 # StockX solo da precios pedidos y pujas, y GOAT solo ventas: por separado no coincidirían nunca.
 EVERYTHING = "all"
 MAX_REASONS = 3
+LIVE_CAPTION = (
+    "Con Packet, «Consultar» trae el precio que tiene guardado, de hasta 24 horas antes, y gasta "
+    "unos 0,6 créditos. «Precio en directo» trae el de ahora y gasta 1, o 2 la primera vez."
+)
 
 
 def _size_text(size: SizeComparison, variant_text: Callable[[Variant], str]) -> str:
@@ -156,16 +160,25 @@ def _refresh(page: Page, product: Product) -> None:
         )
         return
     names = ", ".join(c.info.source_name for c in connected.values())
-    if not st.button(f"Consultar {names}", icon=":material/refresh:", key="compare_refresh"):
+    buttons = st.container(horizontal=True)
+    asked = buttons.button(f"Consultar {names}", icon=":material/refresh:", key="compare_refresh")
+    with_live = {key: c for key, c in connected.items() if c.info.offers_live}
+    live = bool(with_live) and buttons.button(
+        "Precio en directo", icon=":material/bolt:", key="compare_live"
+    )
+    if with_live:
+        st.caption(LIVE_CAPTION)
+    if not asked and not live:
         return
+    chosen = with_live if live else connected
 
     def run() -> str:
         runs = []
-        for key, connector in connected.items():
+        for key, connector in chosen.items():
             minutes = page.settings.connector_intervals_minutes.get(key)
             interval = timedelta(minutes=minutes) if minutes else None
             result = connectors.run_connector(
-                page.session, connector, interval=interval, product_id=product.id
+                page.session, connector, interval=interval, product_id=product.id, live=live
             )
             runs.append((connector.info.source_name, result))
         message = "  \n".join(f"{name}: {_outcome(result)}." for name, result in runs)

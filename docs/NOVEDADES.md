@@ -2,6 +2,12 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.15.0 (26/12/2026)
+
+- «Comparar > Consultar» ya no tiene límite diario: puedes repetir un producto cuando quieras.
+- «Precio en directo», al lado: el precio que hay ahora mismo en StockX, a través de Packet. Gasta 1 crédito, o
+  2 la primera vez de cada SKU. «Ajustes > Packet» lo suma en la estimación del mes.
+
 ## 0.14.1 (26/12/2026)
 
 - «Comparar > Consultar» pregunta solo por el producto que tienes abierto y ya no espera a la carga diaria.

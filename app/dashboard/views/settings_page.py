@@ -262,9 +262,12 @@ def _last_query(page: Page, service: Service) -> None:
     else:
         st.caption("Todavía no se han cargado precios de aquí.")
     if service.key == PACKET_KEY:
-        queries = queries_this_month(page.session, service.key, datetime.now(UTC))
+        now = datetime.now(UTC)
+        queries = queries_this_month(page.session, service.key, now)
+        live = queries_this_month(page.session, service.key, now, live=True)
         st.caption(
-            f"Consultas de este mes: {queries}. Son unos {estimated_credits(queries)} créditos de "
+            f"Consultas de este mes: {queries}{f' y {live} en directo' if live else ''}. "
+            f"Son unos {estimated_credits(queries, live)} créditos de "
             f"los {FREE_CREDITS_PER_MONTH} del plan gratuito. Es una estimación: el dato exacto "
             "está en tu cuenta de Packet."
         )
