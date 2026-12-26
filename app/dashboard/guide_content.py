@@ -41,6 +41,15 @@ PAGES = {
             "«Calidad de los datos» dice si tus precios son recientes o antiguos.",
         ),
     ),
+    "Fichas": PageGuide(
+        "Siete pares conocidos con la cuenta ya hecha, para ver cómo decide ResellBot.",
+        (
+            "Mira la etiqueta: «Compensa», «Muy justo» o «No compensa».",
+            "Lee cuánto quedaría y lo máximo que pagar.",
+            "Abre «Talla por talla»: el mismo par puede salir bien en una y mal en otra.",
+        ),
+        "Son ejemplos con precios publicados en diciembre de 2026. No se actualizan.",
+    ),
     "Calculadora": PageGuide(
         "Saber en un momento si una compra sale a cuenta. Pensada para usarla en la tienda.",
         (

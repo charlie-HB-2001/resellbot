@@ -65,6 +65,7 @@ from app.infrastructure.telegram.client import TelegramNotifier
 
 PAGES = (
     "Resumen",
+    "Fichas",
     "Calculadora",
     "Oportunidades",
     "Producto",
@@ -2313,3 +2314,13 @@ def test_an_operation_opens_its_product(panel: AppTest, stock: dict[str, int]) -
     _click(panel, "Ver ficha del producto")
     assert [t.value for t in panel.title] == ["Producto"]
     assert "Marca 41 Modelo" in [s.value for s in panel.subheader]
+
+
+def test_example_sheets_show_the_answer_and_say_they_are_examples(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Fichas")
+    assert "Son ejemplos, no avisos de hoy" in panel.info[0].value
+    assert len(panel.subheader) == 7
+    assert {"Compensa", "Muy justo", "No compensa"} <= {
+        value for table in panel.dataframe for value in table.value["Resultado"]
+    }

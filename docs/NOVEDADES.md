@@ -2,6 +2,12 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.16.0 (26/12/2026)
+
+- «Fichas»: página nueva con siete pares conocidos y la cuenta hecha por talla: cuánto quedaría, cuánto si se
+  vende barato y lo máximo que pagar. Hay ejemplos que compensan y otros que no. Los precios son reales y
+  enlazan su origen, pero no se actualizan ni avisan de ofertas de hoy.
+
 ## 0.15.0 (26/12/2026)
 
 - «Comparar > Consultar» ya no tiene límite diario: puedes repetir un producto cuando quieras.

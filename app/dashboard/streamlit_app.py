@@ -38,6 +38,7 @@ from app.dashboard.updates import show_update_notice
 from app.dashboard.views import (
     backtest,
     calculator,
+    deal_sheets,
     drops,
     fees,
     guide,
@@ -83,6 +84,13 @@ SECTIONS = {
         ),
     ),
     "Mercado": (
+        View(
+            "Fichas",
+            "fichas",
+            "style",
+            "Ejemplos de pares conocidos con la cuenta hecha, talla por talla.",
+            deal_sheets.render,
+        ),
         View(
             "Calculadora",
             "calculadora",
