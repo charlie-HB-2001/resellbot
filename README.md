@@ -49,6 +49,7 @@ inválido detiene la aplicación con un mensaje claro.
 |----------------------|-------------------------------|----------------------------------------------------------|
 | `DATABASE_URL`       | `sqlite:///data/resellbot.db` | Base de datos (solo SQLite en la v1).                    |
 | `TELEGRAM_BOT_TOKEN` | vacío                         | Token del bot. Sin él, funciona sin Telegram.            |
+| `TELEGRAM_CHANNEL_ID`| vacío                         | Canal para publicar fichas con un botón.                 |
 | `TELEGRAM_CHAT_ID`   | vacío                         | Chat al que se envían las alertas.                       |
 | `APP_TIMEZONE`       | `Europe/Madrid`               | Zona horaria para mostrar fechas (se guardan en UTC).    |
 | `LOG_LEVEL`          | `INFO`                        | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`.        |
@@ -96,6 +97,8 @@ En «Tus fichas» se crea la de un par visto en una tienda y sale el mensaje lis
 se guarda si no se pierde dinero ni vendiendo barato, y a las 24 horas ya no se puede borrar.
 A los 30 días sale en «Pendiente de ti» para apuntar a cuánto se vende de verdad: es un acierto si habría
 quedado dinero. El historial, con fallos y pendientes incluidos, también se puede copiar para publicarlo.
+Con un canal puesto en «Ajustes > Avisos» (`TELEGRAM_CHANNEL_ID`) y el bot como administrador, la ficha y su
+resultado se publican con un botón que pide confirmación. Nunca se publica nada solo.
 
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
 de alta el producto ni guardar nada. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).

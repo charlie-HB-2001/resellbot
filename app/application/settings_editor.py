@@ -18,6 +18,7 @@ EDITABLE = frozenset(
         "SIMULATION_MODE",
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_CHAT_ID",
+        "TELEGRAM_CHANNEL_ID",
         "PACKET_API_KEY",
         "PACKET_TERMS_ACCEPTED",
         "GOAT_API_TOKEN",

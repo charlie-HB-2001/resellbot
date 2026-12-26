@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, time
 
 import streamlit as st
@@ -15,6 +15,8 @@ from app.application.own_sheets import (
     SheetNumbers,
     SheetTexts,
     can_delete,
+    can_publish,
+    can_publish_result,
     can_review,
     create_sheet,
     default_low_sale,
@@ -23,6 +25,8 @@ from app.application.own_sheets import (
     is_hit,
     numbers_of,
     outcome,
+    publish_result,
+    publish_sheet,
     record,
     record_message,
     review_message,
@@ -30,6 +34,7 @@ from app.application.own_sheets import (
     review_sheet,
     sheet_message,
 )
+from app.dashboard.access import settings_locked
 from app.dashboard.common import Page, submit
 from app.dashboard.components import remember
 from app.dashboard.formatting import (
@@ -43,6 +48,7 @@ from app.dashboard.formatting import (
 from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
 from app.infrastructure.database.models import OwnSheet
+from app.infrastructure.telegram.client import build_channel
 
 SAVES = "own_sheet_saves"
 
@@ -248,6 +254,10 @@ def _sheet(page: Page, sheet: OwnSheet, totals: Record, now: datetime) -> None:
     with st.expander("Mensaje para publicar"):
         st.code(sheet_message(sheet, zone), language=None, wrap_lines=True)
         st.caption("El botón de copiar sale arriba a la derecha del texto.")
+        if sheet.sent_at is not None:
+            st.caption(f"Publicada en tu canal el {local_time(sheet.sent_at, zone)}.")
+        elif can_publish(sheet, now):
+            _publish_button(page, sheet, "Publicar en el canal", publish_sheet)
     if can_delete(sheet, now):
         with st.popover("Borrar", icon=":material/delete:"):
             st.write("Solo se puede borrar durante las primeras 24 horas.")
@@ -272,6 +282,8 @@ def _result(page: Page, sheet: OwnSheet, totals: Record) -> None:
         st.code(
             review_message(sheet, totals, page.settings.timezone), language=None, wrap_lines=True
         )
+        if can_publish_result(sheet):
+            _publish_button(page, sheet, "Publicar el resultado", publish_result)
 
 
 def _review_form(page: Page, sheet: OwnSheet) -> None:
@@ -298,3 +310,22 @@ def _review_form(page: Page, sheet: OwnSheet) -> None:
         return f"Revisión guardada: {'acierto' if is_hit(reviewed) else 'fallo'}."
 
     submit(page.session, save)
+
+
+def _publish_button(page: Page, sheet: OwnSheet, label: str, publish: Callable[..., None]) -> None:
+    """Publica solo al confirmarlo. En la app publicada no sale: la puede abrir cualquiera."""
+    channel = build_channel(page.settings)
+    if channel is None or settings_locked(page.settings):
+        return
+    with st.popover(label, icon=":material/send:"):
+        st.text(
+            f"Se enviará ahora a {page.settings.telegram_channel_id}. Lo verá todo el canal, y "
+            "ResellBot no puede borrarlo después."
+        )
+        if st.button("Sí, publicar", key=f"{publish.__name__}_{sheet.id}", type="primary"):
+
+            def send() -> str:
+                publish(page.session, channel, sheet.id, page.settings.timezone)
+                return "Publicado en tu canal."
+
+            submit(page.session, send)

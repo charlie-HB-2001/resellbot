@@ -123,6 +123,8 @@ def render(page: Page) -> None:
         _service(page, service)
     st.subheader("Avisos")
     _telegram(page)
+    if page.settings.telegram_enabled:
+        _channel(page)
     _alerts(page)
     st.subheader("Presupuesto")
     _budget(page)
@@ -385,8 +387,28 @@ def _telegram(page: Page) -> None:
             _save_telegram(page, token, chat)
         if settings.telegram_enabled:
             send_test_button(page, row)
-            names = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+            names = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_CHANNEL_ID")
             _remove_button(page, "Telegram", names, None, row)
+
+
+def _channel(page: Page) -> None:
+    saved = page.settings.telegram_channel_id or ""
+    state = READY if saved else EMPTY
+    with st.expander(f"Canal para publicar fichas: {state.lower()}", key="service_channel"):
+        st.badge(state, color=STATE_COLORS[state])
+        st.write(
+            "Pon un botón en «Fichas > Tus fichas» para publicarlas en tu canal de Telegram. "
+            "Nada se publica solo: siempre lo confirmas tú. Tus avisos siguen llegando a tu chat."
+        )
+        st.markdown(
+            "1. Crea el canal en Telegram.\n"
+            "2. Añade tu bot como administrador, con permiso para publicar.\n"
+            "3. Escribe aquí su nombre público, como `@micanal`. Si es privado, su número, que "
+            "empieza por `-100`."
+        )
+        channel = st.text_input("Canal", saved, key=_key("TELEGRAM_CHANNEL_ID"))
+        if st.button("Guardar canal", key="save_channel"):
+            _save(page, {"TELEGRAM_CHANNEL_ID": channel}, "Canal guardado.")
 
 
 def _telegram_call[T](action: Callable[[], T]) -> T | None:

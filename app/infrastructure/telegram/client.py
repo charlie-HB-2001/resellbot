@@ -118,6 +118,15 @@ def build_client(settings: Settings) -> TelegramClient | None:
     return TelegramClient(settings.telegram_bot_token.get_secret_value())
 
 
+def build_channel(settings: Settings) -> TelegramNotifier | None:
+    """Para publicar en el canal elegido, o ``None`` si no hay bot o canal."""
+    if settings.telegram_bot_token is None or settings.telegram_channel_id is None:
+        return None
+    return TelegramNotifier(
+        settings.telegram_bot_token.get_secret_value(), settings.telegram_channel_id
+    )
+
+
 def build_notifier(settings: Settings) -> TelegramNotifier | None:
     """Notificador configurado o ``None`` si Telegram está desactivado."""
     if settings.telegram_bot_token is None or settings.telegram_chat_id is None:

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.application.attention import attention_items
 from app.application.errors import ApplicationError, ConflictError, RuleViolation
+from app.application.notifications import NotificationError
 from app.application.own_sheets import (
     Record,
     SheetNumbers,
@@ -18,13 +19,16 @@ from app.application.own_sheets import (
     delete_sheet,
     list_sheets,
     outcome,
+    publish_result,
+    publish_sheet,
     record,
     record_message,
     review_message,
     review_sheet,
     sheet_message,
 )
-from app.config import get_settings
+from app.config import Settings, get_settings
+from app.infrastructure.telegram.client import build_channel
 
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
 MADRID = ZoneInfo("Europe/Madrid")
@@ -153,3 +157,67 @@ def test_record_fits_in_one_telegram_message(session: Session) -> None:
     message = record_message(list_sheets(session), later, MADRID)
     assert "Y otras 5 más antiguas" in message
     assert len(message) < 4_096
+
+
+class FakeChannel:
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.fails = False
+
+    def send(self, text: str, buttons: object = ()) -> None:
+        if self.fails:
+            raise NotificationError("Telegram rechazó el mensaje (HTTP 403)")
+        self.sent.append(text)
+
+
+def test_a_sheet_and_its_result_are_published_once(session: Session) -> None:
+    channel = FakeChannel()
+    sheet = create_sheet(session, TEXTS, NUMBERS, NOW)
+    with pytest.raises(ConflictError):
+        publish_result(session, channel, sheet.id, MADRID, NOW)
+    publish_sheet(session, channel, sheet.id, MADRID, NOW)
+    with pytest.raises(ConflictError):
+        publish_sheet(session, channel, sheet.id, MADRID, NOW)
+    with pytest.raises(ConflictError):  # lo publicado ya no se puede quitar del historial
+        delete_sheet(session, sheet.id, NOW)
+    later = NOW + timedelta(days=30)
+    review_sheet(session, sheet.id, 5_000, "Ha bajado", later)
+    publish_result(session, channel, sheet.id, MADRID, later)
+    with pytest.raises(ConflictError):  # ni cambiar el resultado
+        review_sheet(session, sheet.id, 20_000, "Mejor", later)
+    first, second = channel.sent
+    assert first == sheet_message(sheet, MADRID)
+    assert "Resultado: FALLO. Motivo: Ha bajado" in second
+
+
+def test_a_failed_publication_can_be_repeated(session: Session) -> None:
+    channel = FakeChannel()
+    sheet = create_sheet(session, TEXTS, NUMBERS, NOW)
+    channel.fails = True
+    with pytest.raises(RuleViolation, match="administrador del canal"):
+        publish_sheet(session, channel, sheet.id, MADRID, NOW)
+    assert sheet.sent_at is None
+    channel.fails = False
+    publish_sheet(session, channel, sheet.id, MADRID, NOW)
+    assert len(channel.sent) == 1 and sheet.sent_at == NOW
+
+
+def test_an_old_price_is_not_published(session: Session) -> None:
+    channel = FakeChannel()
+    sheet = create_sheet(session, TEXTS, NUMBERS, NOW)
+    with pytest.raises(ConflictError, match="hace más de un día"):
+        publish_sheet(session, channel, sheet.id, MADRID, NOW + timedelta(hours=24))
+    assert channel.sent == []
+
+
+@pytest.mark.parametrize("channel", ["@mi_canal", "-1001234567890"])
+def test_channel_needs_a_bot(channel: str) -> None:
+    assert build_channel(Settings(telegram_channel_id=channel)) is None
+    ready = Settings(telegram_bot_token="1:a", telegram_chat_id="1", telegram_channel_id=channel)
+    assert build_channel(ready) is not None
+
+
+@pytest.mark.parametrize("channel", ["mi_canal", "https://t.me/mi_canal", "12345", "@a b"])
+def test_wrong_channels_are_rejected(channel: str) -> None:
+    with pytest.raises(ValueError, match="El canal se escribe como"):
+        Settings(telegram_channel_id=channel)

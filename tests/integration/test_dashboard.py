@@ -2382,3 +2382,34 @@ def test_a_sheet_is_reviewed_after_thirty_days(panel: AppTest, session: Session)
     assert _metrics(panel)["Aciertos"] == "0 de 1"
     assert any("Fallo" in badge for badge in _badges(panel))
     assert any("Resultado: FALLO. Motivo: Ha bajado" in c.value for c in panel.code)
+
+
+def test_publishing_asks_first_and_is_hidden_in_the_public_app(
+    panel: AppTest, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent = []
+    monkeypatch.setattr(TelegramNotifier, "send", lambda self, text, buttons=(): sent.append(text))
+    own_sheets.create_sheet(
+        session,
+        own_sheets.SheetTexts(
+            "Modelo Uno", None, "EU 42", "Tienda", "https://t.example", "StockX", "Baja", "Nada"
+        ),
+        own_sheets.SheetNumbers(9_000, 0, 13_000, 11_000, 1_200, 600, 0),
+    )
+    session.commit()
+    panel.run()
+    _go(panel, "Fichas")
+    assert "Sí, publicar" not in [b.label for b in panel.button]
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("TELEGRAM_CHANNEL_ID", "@mi_canal")
+    get_settings.cache_clear()
+    monkeypatch.setattr(access, "on_community_cloud", lambda: True)
+    panel.run()
+    assert "Sí, publicar" not in [b.label for b in panel.button]
+    monkeypatch.setattr(access, "on_community_cloud", lambda: False)
+    panel.run()
+    assert sent == []
+    _click(panel, "Sí, publicar")
+    assert len(sent) == 1 and "Modelo Uno" in sent[0]
+    assert not {"Sí, publicar", "Sí, borrarla"} & {b.label for b in panel.button}

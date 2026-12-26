@@ -294,6 +294,9 @@ class OwnSheet(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     review_sale_minor: Mapped[int | None] = mapped_column(BigInteger)
     review_note: Mapped[str | None] = mapped_column(String(300))
+    # Cuándo se publicó en el canal con el botón, la ficha y su resultado.
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    result_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Opportunity(Base):

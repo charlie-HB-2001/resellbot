@@ -414,3 +414,16 @@ def test_packet_usage_is_shown(panel: AppTest) -> None:
     assert (
         "Todavía no se han cargado precios" in captions and "Consultas de este mes: 0" in captions
     )
+
+
+def test_the_channel_is_saved_apart_from_the_private_chat(panel: AppTest) -> None:
+    assert not [w for w in panel.text_input if w.key.startswith("TELEGRAM_CHANNEL_ID")]
+    save_settings({"TELEGRAM_BOT_TOKEN": "123:abc", "TELEGRAM_CHAT_ID": "42"})
+    panel.run()
+    _field(panel, "TELEGRAM_CHANNEL_ID").input("mi canal")
+    _press(panel, "save_channel")
+    assert "El canal se escribe como" in panel.error[0].value
+    _field(panel, "TELEGRAM_CHANNEL_ID").input("@mi_canal")
+    _press(panel, "save_channel")
+    assert get_settings().telegram_channel_id == "@mi_canal"
+    assert get_settings().telegram_chat_id == "42"

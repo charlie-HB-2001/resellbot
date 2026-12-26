@@ -47,7 +47,7 @@ PAGES = {
             "Mira la etiqueta: «Compensa», «Muy justo» o «No compensa».",
             "Lee cuánto quedaría y lo máximo que pagar.",
             "Abre «Talla por talla»: el mismo par puede salir bien en una y mal en otra.",
-            "En «Tus fichas», crea la de un par que hayas visto y copia el mensaje.",
+            "En «Tus fichas», crea la de un par que hayas visto y publícala en tu canal.",
             "A los 30 días, apunta a cuánto se vende: así sabes si acertaste.",
         ),
         "Los ejemplos llevan precios publicados en diciembre de 2026. No se actualizan.",

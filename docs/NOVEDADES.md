@@ -2,6 +2,12 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.19.0 (26/12/2026)
+
+- Publica una ficha, y su resultado a los 30 días, en tu canal de Telegram con un botón. Pide confirmación y no
+  publica dos veces lo mismo. El canal se pone en «Ajustes > Avisos»; tus avisos siguen llegando a tu chat.
+- Si el precio se miró hace más de un día, no deja publicar la ficha: hay que volver a comprobarlo.
+
 ## 0.18.0 (26/12/2026)
 
 - «Tus fichas» lleva el historial: a los 30 días te pide a cuánto se vende de verdad el par y dice si fue un
