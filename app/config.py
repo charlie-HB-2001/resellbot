@@ -6,6 +6,7 @@ arrancar. Cualquier valor inválido detiene el arranque con un error claro.
 
 from __future__ import annotations
 
+import re
 from dataclasses import fields
 from datetime import time, timedelta
 from functools import lru_cache
@@ -39,6 +40,8 @@ class Settings(BaseSettings):
     database_url: str = Field(default="sqlite:///data/resellbot.db", min_length=1)
     telegram_bot_token: SecretStr | None = None
     telegram_chat_id: str | None = None
+    # Canal donde publicar fichas con un botón: «@nombre» o su número, que empieza por -100
+    telegram_channel_id: str | None = None
     app_timezone: str = "Europe/Madrid"
     log_level: LogLevel = "INFO"
     simulation_mode: bool = True
@@ -127,6 +130,18 @@ class Settings(BaseSettings):
                 )
         return value
 
+    @field_validator("telegram_channel_id")
+    @classmethod
+    def _valid_channel(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        channel = value.strip()
+        if not re.fullmatch(r"@[A-Za-z]\w{3,31}|-100\d{5,}", channel, re.ASCII):
+            raise ValueError(
+                "El canal se escribe como @nombre o con su número, que empieza por -100"
+            )
+        return channel
+
     @field_validator("dashboard_password")
     @classmethod
     def _strong_password(cls, value: SecretStr | None) -> SecretStr | None:
@@ -139,6 +154,7 @@ class Settings(BaseSettings):
     @field_validator(
         "telegram_bot_token",
         "telegram_chat_id",
+        "telegram_channel_id",
         "dashboard_url",
         "dashboard_password",
         "goat_api_token",

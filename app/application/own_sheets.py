@@ -11,8 +11,8 @@ from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.application.deal_sheets import LOW_SALE_BASIS_POINTS
 from app.application.errors import (
@@ -23,6 +23,7 @@ from app.application.errors import (
     get_or_fail,
     require_text,
 )
+from app.application.notifications import NotificationError, Notifier
 from app.domain.money import BASE_CURRENCY, Money
 from app.domain.pricing import BASIS_POINTS, divide_half_up
 from app.domain.profitability import (
@@ -39,6 +40,8 @@ DELETABLE = timedelta(hours=24)
 # Cuándo se mira si acertó, y cuánto se puede corregir después esa revisión.
 REVIEW_AFTER = timedelta(days=30)
 CORRECTABLE = timedelta(hours=24)
+# Pasado este plazo el precio de la tienda puede haber cambiado: hay que volver a mirarlo.
+PUBLISHABLE = timedelta(hours=24)
 MAX_LISTED = 20  # en el historial para publicar: un mensaje de Telegram tiene un máximo
 
 
@@ -177,7 +180,7 @@ def can_review(sheet: OwnSheet, now: datetime) -> bool:
     """Al cumplir el plazo, y un día más para corregir un error al escribir."""
     if sheet.reviewed_at is None:
         return is_due(sheet, now)
-    return now - sheet.reviewed_at < CORRECTABLE
+    return sheet.result_sent_at is None and now - sheet.reviewed_at < CORRECTABLE
 
 
 def review_profit(sheet: OwnSheet) -> int | None:
@@ -239,14 +242,14 @@ def list_sheets(session: Session) -> list[OwnSheet]:
 
 
 def can_delete(sheet: OwnSheet, now: datetime) -> bool:
-    return now - sheet.created_at < DELETABLE
+    return sheet.sent_at is None and now - sheet.created_at < DELETABLE
 
 
 def delete_sheet(session: Session, sheet_id: int, now: datetime | None = None) -> None:
     sheet = get_or_fail(session, OwnSheet, sheet_id, "una ficha")
     if not can_delete(sheet, now or datetime.now(UTC)):
         raise ConflictError(
-            "Han pasado más de 24 horas: la ficha se queda en el historial, acierte o falle"
+            "Ya está publicada o han pasado 24 horas: se queda en el historial, acierte o falle"
         )
     session.delete(sheet)
     session.flush()
@@ -327,3 +330,74 @@ def record_message(sheets: Sequence[OwnSheet], now: datetime, zone: ZoneInfo) ->
         lines.append(f"Y otras {len(reviewed) - MAX_LISTED} más antiguas, incluidas en la cuenta.")
     lines += ["", "Son cuentas con el precio del día de la revisión, no ventas hechas."]
     return "\n".join(lines)
+
+
+def can_publish(sheet: OwnSheet, now: datetime) -> bool:
+    return sheet.sent_at is None and now - sheet.created_at < PUBLISHABLE
+
+
+def can_publish_result(sheet: OwnSheet) -> bool:
+    return sheet.reviewed_at is not None and sheet.result_sent_at is None
+
+
+def publish_sheet(
+    session: Session,
+    channel: Notifier,
+    sheet_id: int,
+    zone: ZoneInfo,
+    now: datetime | None = None,
+) -> None:
+    """Publica la ficha en el canal, una sola vez. Hace ``commit``."""
+    now = now or datetime.now(UTC)
+    sheet = get_or_fail(session, OwnSheet, sheet_id, "una ficha")
+    if not can_publish(sheet, now):
+        raise ConflictError(
+            "Esta ficha ya está publicada"
+            if sheet.sent_at is not None
+            else "El precio se miró hace más de un día. Compruébalo y haz otra ficha"
+        )
+    _publish(session, channel, sheet, OwnSheet.sent_at, sheet_message(sheet, zone), now)
+
+
+def publish_result(
+    session: Session,
+    channel: Notifier,
+    sheet_id: int,
+    zone: ZoneInfo,
+    now: datetime | None = None,
+) -> None:
+    """Publica el resultado de una ficha revisada, una sola vez. Hace ``commit``."""
+    now = now or datetime.now(UTC)
+    sheet = get_or_fail(session, OwnSheet, sheet_id, "una ficha")
+    if not can_publish_result(sheet):
+        raise ConflictError("Falta revisar la ficha o su resultado ya está publicado")
+    text = review_message(sheet, record(list_sheets(session), now), zone)
+    _publish(session, channel, sheet, OwnSheet.result_sent_at, text, now)
+
+
+def _publish(
+    session: Session,
+    channel: Notifier,
+    sheet: OwnSheet,
+    column: InstrumentedAttribute[datetime | None],
+    text: str,
+    now: datetime,
+) -> None:
+    # Se reserva antes de enviar: dos pulsaciones no publican dos veces.
+    claimed = session.execute(
+        update(OwnSheet).where(OwnSheet.id == sheet.id, column.is_(None)).values({column: now})
+    )
+    session.commit()
+    session.refresh(sheet)
+    if claimed.rowcount != 1:
+        raise ConflictError("Ya está publicado")
+    try:
+        channel.send(text)
+    except NotificationError as exc:
+        session.execute(update(OwnSheet).where(OwnSheet.id == sheet.id).values({column: None}))
+        session.commit()
+        session.refresh(sheet)
+        raise RuleViolation(
+            f"{exc}. Comprueba que el bot es administrador del canal y mira si el mensaje ha "
+            "llegado antes de repetir"
+        ) from exc
