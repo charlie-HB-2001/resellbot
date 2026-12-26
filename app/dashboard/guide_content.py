@@ -42,13 +42,14 @@ PAGES = {
         ),
     ),
     "Fichas": PageGuide(
-        "Siete pares conocidos con la cuenta ya hecha, para ver cómo decide ResellBot.",
+        "La cuenta de un par, talla por talla, y tus propias fichas listas para publicar.",
         (
             "Mira la etiqueta: «Compensa», «Muy justo» o «No compensa».",
             "Lee cuánto quedaría y lo máximo que pagar.",
             "Abre «Talla por talla»: el mismo par puede salir bien en una y mal en otra.",
+            "En «Tus fichas», crea la de un par que hayas visto y copia el mensaje.",
         ),
-        "Son ejemplos con precios publicados en diciembre de 2026. No se actualizan.",
+        "Los ejemplos llevan precios publicados en diciembre de 2026. No se actualizan.",
     ),
     "Calculadora": PageGuide(
         "Saber en un momento si una compra sale a cuenta. Pensada para usarla en la tienda.",

@@ -1,4 +1,4 @@
-"""«Fichas»: pares conocidos con la cuenta ya hecha, como ejemplo de lo que da ResellBot."""
+"""«Fichas»: ejemplos con la cuenta ya hecha y las fichas propias, listas para publicar."""
 
 from __future__ import annotations
 
@@ -16,8 +16,10 @@ from app.application.deal_sheets import (
     Verdict,
     evaluate_sheets,
 )
+from app.application.own_sheets import list_sheets
 from app.dashboard.common import Page
 from app.dashboard.formatting import money
+from app.dashboard.views import own_sheets
 from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
 
@@ -28,7 +30,19 @@ VERDICTS = {
 }
 
 
+EXAMPLES, OWN = "Ejemplos", "Tus fichas"
+
+
 def render(page: Page) -> None:
+    saved = list_sheets(page.session)
+    examples, own = st.tabs([EXAMPLES, OWN], key="sheet_tabs", default=OWN if saved else EXAMPLES)
+    with examples:
+        _examples(page)
+    with own:
+        own_sheets.show(page, saved)
+
+
+def _examples(page: Page) -> None:
     results = evaluate_sheets(page.settings.analysis.return_reserve_basis_points)
     st.info(
         "**Son ejemplos, no avisos de hoy.** Los precios de tienda y de reventa están publicados "

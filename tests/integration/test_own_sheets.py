@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.application.errors import ApplicationError, ConflictError, RuleViolation
+from app.application.own_sheets import (
+    SheetNumbers,
+    SheetTexts,
+    create_sheet,
+    default_low_sale,
+    delete_sheet,
+    list_sheets,
+    outcome,
+    sheet_message,
+)
+
+NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
+MADRID = ZoneInfo("Europe/Madrid")
+NUMBERS = SheetNumbers(9_000, 0, 13_000, 11_000, 1_200, 600, 0)
+TEXTS = SheetTexts(
+    model="Modelo Uno",
+    sku="AB1234-100",
+    sizes="EU 42, EU 43",
+    shop="Tienda",
+    shop_url="https://tienda.example/par",
+    marketplace="StockX",
+    risk="Se venden muchos pares",
+    exit_plan="Devolverla a la tienda.",
+    return_by_at=datetime(2027, 1, 20, 22, 59, tzinfo=UTC),
+)
+
+
+def test_count_matches_the_hand_made_example() -> None:
+    result = outcome(NUMBERS)
+    # 130 - 15,60 - 6 - 90 y 110 - 13,20 - 6 - 90
+    assert (result.profit_minor, result.low_profit_minor) == (1_840, 80)
+    assert result.limit_minor == 9_080
+    with_costs = outcome(replace(NUMBERS, inbound_minor=80, reserve_basis_points=0))
+    assert (with_costs.low_profit_minor, with_costs.limit_minor) == (0, 9_000)
+    assert default_low_sale(13_000) == 11_700
+
+
+def test_message_has_the_whole_answer(session: Session) -> None:
+    sheet = create_sheet(session, TEXTS, NUMBERS, NOW)
+    message = sheet_message(sheet, MADRID)
+    for expected in (
+        "👟 Modelo Uno · AB1234-100",
+        "Tallas que compensan: EU 42, EU 43",
+        "Tienda: Tienda, 90,00 € (visto el 26/12 a las 13:00)",
+        "Paga como máximo: 90,80 €",
+        "a 130,00 €: te quedan unos 18,40 €",
+        "a 110,00 €: 0,80 €",
+        "Si no se vende: Devolverla a la tienda. Devolución hasta el 20/01/2027.",
+        "Es una estimación. Puedes perder dinero.",
+    ):
+        assert expected in message
+    assert "Publicidad" not in message
+    paid = create_sheet(session, replace(TEXTS, is_affiliate=True), NUMBERS, NOW)
+    assert "Publicidad: si compras desde este enlace" in sheet_message(paid, MADRID)
+
+
+@pytest.mark.parametrize(
+    ("texts", "numbers"),
+    [
+        (TEXTS, replace(NUMBERS, shop_minor=9_081)),  # un céntimo más que el máximo
+        (TEXTS, replace(NUMBERS, low_sale_minor=13_001)),
+        (TEXTS, replace(NUMBERS, shop_minor=0)),
+        (replace(TEXTS, model=" "), NUMBERS),
+        (replace(TEXTS, risk=""), NUMBERS),
+        (replace(TEXTS, sku="x" * 61), NUMBERS),
+        (replace(TEXTS, shop_url="javascript:alert(1)"), NUMBERS),
+        (replace(TEXTS, return_by_at=NOW - timedelta(days=1)), NUMBERS),
+    ],
+)
+def test_wrong_sheets_are_not_saved(
+    session: Session, texts: SheetTexts, numbers: SheetNumbers
+) -> None:
+    with pytest.raises(ApplicationError):
+        create_sheet(session, texts, numbers, NOW)
+    assert list_sheets(session) == []
+
+
+def test_after_a_day_a_sheet_stays_in_the_record(session: Session) -> None:
+    first = create_sheet(session, TEXTS, NUMBERS, NOW)
+    second = create_sheet(session, TEXTS, NUMBERS, NOW + timedelta(hours=1))
+    assert [s.id for s in list_sheets(session)] == [second.id, first.id]
+    with pytest.raises(ConflictError):
+        delete_sheet(session, first.id, NOW + timedelta(hours=24))
+    delete_sheet(session, second.id, NOW + timedelta(hours=24))
+    assert [s.id for s in list_sheets(session)] == [first.id]
+    with pytest.raises(RuleViolation):
+        outcome(replace(NUMBERS, low_sale_minor=0))

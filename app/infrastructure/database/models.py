@@ -254,6 +254,44 @@ class PriceWatch(Base):
     variant: Mapped[Variant] = relationship()
 
 
+class OwnSheet(Base):
+    """Ficha de compra hecha por el usuario, con los datos de aquel momento. Todo en EUR.
+
+    El beneficio no se guarda: sale siempre de estos datos.
+    """
+
+    __tablename__ = "own_sheets"
+    __table_args__ = (
+        CheckConstraint("shop_minor > 0", name="shop_positive"),
+        CheckConstraint("inbound_minor >= 0", name="inbound_non_negative"),
+        CheckConstraint("outbound_minor >= 0", name="outbound_non_negative"),
+        CheckConstraint("low_sale_minor > 0", name="low_sale_positive"),
+        CheckConstraint("usual_sale_minor >= low_sale_minor", name="sales_in_order"),
+        CheckConstraint("fee_basis_points BETWEEN 0 AND 10000", name="fee_valid"),
+        CheckConstraint("reserve_basis_points BETWEEN 0 AND 10000", name="reserve_valid"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utc_now, index=True)
+    model: Mapped[str] = mapped_column(String(120))
+    sku: Mapped[str | None] = mapped_column(String(60))
+    sizes: Mapped[str] = mapped_column(String(120))
+    shop: Mapped[str] = mapped_column(String(80))
+    shop_url: Mapped[str] = mapped_column(String(1000))
+    is_affiliate: Mapped[bool] = mapped_column(Boolean, default=False)
+    shop_minor: Mapped[int] = mapped_column(BigInteger)
+    inbound_minor: Mapped[int] = mapped_column(BigInteger)
+    usual_sale_minor: Mapped[int] = mapped_column(BigInteger)
+    low_sale_minor: Mapped[int] = mapped_column(BigInteger)
+    marketplace: Mapped[str] = mapped_column(String(60))
+    fee_basis_points: Mapped[int] = mapped_column(Integer)
+    outbound_minor: Mapped[int] = mapped_column(BigInteger)
+    reserve_basis_points: Mapped[int] = mapped_column(Integer)
+    risk: Mapped[str] = mapped_column(String(300))
+    exit_plan: Mapped[str] = mapped_column(String(300))
+    return_by_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class Opportunity(Base):
     """Resultado de un cálculo de rentabilidad para una variante.
 

@@ -2,6 +2,13 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.17.0 (26/12/2026)
+
+- «Fichas > Tus fichas»: escribe un par que hayas visto en una tienda y te dice cuánto quedaría, cuánto si se
+  vende barato y lo máximo que pagar. Al guardarla sale el mensaje listo para copiar en tu canal de Telegram.
+- Solo se guardan fichas en las que no pierdes dinero ni vendiendo barato. Pasadas 24 horas no se pueden
+  borrar, para que tu historial enseñe también los fallos.
+
 ## 0.16.0 (26/12/2026)
 
 - «Fichas»: página nueva con siete pares conocidos y la cuenta hecha por talla: cuánto quedaría, cuánto si se
