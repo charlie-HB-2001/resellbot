@@ -88,7 +88,7 @@ SECTIONS = {
             "Fichas",
             "fichas",
             "style",
-            "Ejemplos de pares conocidos con la cuenta hecha, talla por talla.",
+            "Pares con la cuenta hecha: ejemplos conocidos y los que prepares tú.",
             deal_sheets.render,
         ),
         View(

@@ -1815,7 +1815,7 @@ def test_backtest_report_matches_the_service(panel: AppTest, session: Session) -
     def midnight(days: int) -> datetime:
         return datetime.combine(today - timedelta(days=days), time(0), tzinfo=timezone)
 
-    expected = backtesting.backtest_variant(
+    report = backtesting.backtest_variant(
         session,
         variant.id,
         AcquisitionCosts(12000),
@@ -1823,7 +1823,11 @@ def test_backtest_report_matches_the_service(panel: AppTest, session: Session) -
         start=midnight(75).astimezone(UTC),
         end=midnight(10).astimezone(UTC),
         step_days=2,
-    ).report.metrics
+    ).report
+    expected = report.metrics
+    # El plazo de una de ellas puede cumplirse según la hora a la que se ejecuta la prueba.
+    pending = sum(not d.horizon_complete for d in report.decisions)
+    assert pending in (9, 10)
     shown = _metrics(panel)
     assert shown["Decisiones"] == str(expected.decisions) == "33"
     assert shown["Comparadas"] == str(expected.measured)
@@ -1832,7 +1836,7 @@ def test_backtest_report_matches_the_service(panel: AppTest, session: Session) -
     )
     counted = ("Comparadas", "Pendientes", "Sin ventas posteriores", "Datos insuficientes")
     assert sum(int(shown[name]) for name in counted) == 33
-    assert int(shown["Pendientes"]) == 10
+    assert int(shown["Pendientes"]) == pending
     # Con menos de 30 no se enseña qué porcentaje de estimaciones fue optimista.
     assert "Estimaciones optimistas" not in shown
     assert "Muestra insuficiente" in " ".join(w.value for w in panel.warning)
@@ -1841,7 +1845,7 @@ def test_backtest_report_matches_the_service(panel: AppTest, session: Session) -
     pills = next(g for g in panel.button_group if g.key.startswith("bt_show_"))
     pills.set_value(["Pendiente"]).run()
     table = panel.dataframe[0].value
-    assert len(table) == 10
+    assert len(table) == pending
     assert all("Se podrá comparar el" in reason for reason in table["Por qué no se compara"])
     # El informe sigue ahí tras filtrar.
     assert _metrics(panel) == shown
@@ -2324,3 +2328,35 @@ def test_example_sheets_show_the_answer_and_say_they_are_examples(panel: AppTest
     assert {"Compensa", "Muy justo", "No compensa"} <= {
         value for table in panel.dataframe for value in table.value["Resultado"]
     }
+
+
+def _fill_sheet(panel: AppTest, price: str) -> None:
+    values = {
+        "Modelo": "Modelo Uno",
+        "Tienda": "Tienda",
+        "Enlace a la tienda": "https://tienda.example/par",
+        "Tallas que compensan": "EU 42",
+        "Precio en la tienda": price,
+        "Se vende a": "150",
+        "Riesgo principal": "Hay muchos pares",
+        "Qué hacer si no se vende": "Devolverla",
+    }
+    for field in panel.text_input:
+        if field.label in values:
+            field.set_value(values[field.label])
+    panel.run()
+
+
+def test_own_sheet_gives_a_message_ready_to_publish(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Fichas")
+    _fill_sheet(panel, "140")
+    save = next(b for b in panel.button if b.label == "Guardar ficha")
+    assert save.disabled and any("No la recomiendes" in w.value for w in panel.warning)
+    _fill_sheet(panel, "90")
+    _click(panel, "Guardar ficha")
+    # 150 - 10 % = 135; menos 12 %, 3 % de reserva y 6 de envío = 108,75
+    assert "Paga como máximo: 108,75 €" in panel.code[0].value
+    assert next(f for f in panel.text_input if f.label == "Modelo").value == ""
+    _click(panel, "Sí, borrarla")
+    assert not panel.code

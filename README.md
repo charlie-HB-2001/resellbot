@@ -92,6 +92,8 @@ suma monedas distintas y dice cuántos precios son recientes, antiguos o DEMO.
 
 «Fichas» enseña siete pares conocidos con la cuenta hecha por talla. Son ejemplos fijos, con precios
 publicados y enlazados: están en `app/application/deal_sheets.py` y no se guardan en la base de datos.
+En «Tus fichas» se crea la de un par visto en una tienda y sale el mensaje listo para copiar en Telegram. Solo
+se guarda si no se pierde dinero ni vendiendo barato, y a las 24 horas ya no se puede borrar.
 
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
 de alta el producto ni guardar nada. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).
