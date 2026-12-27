@@ -2,6 +2,13 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.23.0 (27/12/2026)
+
+- Calculadora para tus seguidores: si la activas en «Ajustes > Avisos», cualquiera puede escribir `120 180` a tu
+  bot de Telegram y saber cuánto queda en StockX, GOAT y Vinted. No ve nada tuyo ni se guarda lo que escribe.
+  Está apagada hasta que la actives.
+- Tú también puedes escribirle dos precios a tu bot.
+
 ## 0.22.0 (27/12/2026)
 
 - «Vender»: página nueva. Escribe lo que te costó y lo que quieres ganar, y te dice cuánto pedir y de cuánto no

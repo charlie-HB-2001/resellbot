@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import threading
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.application import flags
-from app.application.bot import handle_command, parse_update
+from app.application.bot import handle_command, is_public, parse_update
 from app.application.notifications import NotificationError
+from app.application.public_bot import RateLimiter
 from app.config import Settings
 from app.domain.errors import ErrorKind
 from app.domain.sanitizing import sanitize
@@ -21,11 +23,17 @@ MAX_WAIT_SECONDS = 300
 BLOCKED_WAIT_SECONDS = 30
 
 
-def poll_once(client: TelegramClient, sessions: sessionmaker[Session], settings: Settings) -> int:
+def poll_once(
+    client: TelegramClient,
+    sessions: sessionmaker[Session],
+    settings: Settings,
+    limiter: RateLimiter | None = None,
+) -> int:
     """Atiende los mensajes pendientes y devuelve cuántos había.
 
     El avance se guarda antes de atender cada mensaje: un reinicio no lo repite.
     """
+    limiter = limiter or RateLimiter()
     with sessions() as session:
         stored = flags.get_flag(session, flags.TELEGRAM_OFFSET)
     updates = client.get_updates(int(stored) if stored else None)
@@ -35,6 +43,11 @@ def poll_once(client: TelegramClient, sessions: sessionmaker[Session], settings:
             session.commit()
             command = parse_update(update)
             if command is None:
+                continue
+            # El límite es solo para los de fuera: no pueden dejar sin respuesta al dueño.
+            if is_public(command, settings) and not limiter.allow(
+                command.chat_id, datetime.now(UTC)
+            ):
                 continue
             try:
                 reply = handle_command(session, settings, command)
@@ -69,12 +82,13 @@ def poll_forever(
     Si Telegram rechaza la credencial deja de llamarlo hasta que el usuario lo reactive.
     """
     wait = 5
+    limiter = RateLimiter()
     while not stop.is_set():
         try:
             if _is_blocked(sessions):
                 stop.wait(BLOCKED_WAIT_SECONDS)
                 continue
-            poll_once(client, sessions, settings)
+            poll_once(client, sessions, settings, limiter)
             wait = 5
         except Exception as exc:
             expected = isinstance(exc, NotificationError)

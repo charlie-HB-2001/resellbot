@@ -87,7 +87,21 @@ real, `/opportunities` y el resumen diario no cuentan las oportunidades con dato
 
 Solo responden a los chats de `TELEGRAM_ALLOWED_CHAT_IDS` (si está vacío, el de
 `TELEGRAM_CHAT_ID`). En un grupo, la persona que escribe también debe estar en la lista. A los
-desconocidos no se les contesta.
+desconocidos no se les contesta, salvo con la calculadora abierta.
+
+Con dos precios (`120 180`), o tres si pagas el envío (`120 180 6`), dice cuánto quedaría en StockX, GOAT y Vinted.
+
+### Calculadora para tus seguidores
+
+Con `TELEGRAM_PUBLIC_CALCULATOR=true`, o en «Ajustes > Avisos», cualquiera que escriba al bot en privado puede
+hacer esa cuenta. Está apagada por defecto.
+
+- El código que la atiende no recibe la base de datos: no puede enseñar compras, precios ni tarifas tuyas. Los
+  demás comandos siguen siendo solo para los chats autorizados.
+- No se guarda ni se registra lo que escriben ni quiénes son. `/privacidad` lo explica.
+- Contesta hasta 6 mensajes por minuto a cada persona y 40 en total. Los que se pasan se ignoran. El límite no
+  afecta a tus comandos.
+- Funciona mientras el programador esté en marcha.
 
 Los botones solo abren páginas: la ficha del producto, si defines `DASHBOARD_URL` con una
 dirección pública, y la tienda oficial. Telegram no admite direcciones locales como

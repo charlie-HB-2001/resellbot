@@ -50,6 +50,7 @@ inválido detiene la aplicación con un mensaje claro.
 | `DATABASE_URL`       | `sqlite:///data/resellbot.db` | Base de datos (solo SQLite en la v1).                    |
 | `TELEGRAM_BOT_TOKEN` | vacío                         | Token del bot. Sin él, funciona sin Telegram.            |
 | `TELEGRAM_CHANNEL_ID`| vacío                         | Canal para publicar fichas con un botón.                 |
+| `TELEGRAM_PUBLIC_CALCULATOR` | `false`               | [Calculadora del bot](docs/AUTOMATIZACION.md#calculadora-para-tus-seguidores) abierta a cualquiera. |
 | `TELEGRAM_CHAT_ID`   | vacío                         | Chat al que se envían las alertas.                       |
 | `APP_TIMEZONE`       | `Europe/Madrid`               | Zona horaria para mostrar fechas (se guardan en UTC).    |
 | `LOG_LEVEL`          | `INFO`                        | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL`.        |

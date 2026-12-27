@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     telegram_chat_id: str | None = None
     # Canal donde publicar fichas con un botón: «@nombre» o su número, que empieza por -100
     telegram_channel_id: str | None = None
+    # Quien no está autorizado puede pedirle cuentas al bot, sin ver nada del usuario
+    telegram_public_calculator: bool = False
     app_timezone: str = "Europe/Madrid"
     log_level: LogLevel = "INFO"
     simulation_mode: bool = True
