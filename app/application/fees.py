@@ -36,6 +36,8 @@ class KnownFee:
     fixed_fee_minor: int
     source_url: str
     detail: str
+    # Por debajo de este precio de venta la plataforma cobra un mínimo que la cuenta no incluye
+    minimum_below_minor: int = 0
 
 
 KNOWN_FEES = (
@@ -46,6 +48,7 @@ KNOWN_FEES = (
         FEE_URL,
         "Vendedor nuevo: 9 % de comisión y 3 % de cobro. Tiene un mínimo de 5 €, que esta cuenta "
         "no aplica: en ventas baratas cobra más.",
+        minimum_below_minor=5_556,  # 5 € son el 9 % de 55,56 €
     ),
     KnownFee(
         "GOAT (alias)",
@@ -118,6 +121,15 @@ def missing_known_fees(session: Session) -> list[KnownFee]:
         for fee in KNOWN_FEES
         if not {fee.marketplace.casefold(), fee.marketplace.split()[0].casefold()} & used
     ]
+
+
+def charges_minimum(marketplace: str, sale_price_minor: int) -> bool:
+    """Si con ese precio de venta se cobra más que la comisión, por su importe mínimo."""
+    return any(
+        fee.marketplace.casefold() == marketplace.casefold()
+        and sale_price_minor < fee.minimum_below_minor
+        for fee in KNOWN_FEES
+    )
 
 
 def add_known_fees(session: Session) -> int:

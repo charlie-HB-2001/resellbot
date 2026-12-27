@@ -57,7 +57,7 @@ PAGES = {
         "Saber en un momento si una compra sale a cuenta. Pensada para usarla en la tienda.",
         (
             "Escribe lo que cuesta y por cuánto la venderías.",
-            "Añade la comisión de la web donde vendes y los envíos.",
+            "Elige dónde la venderías y añade los envíos. La comisión ya está puesta.",
             "Mira cuánto pagar como máximo. Si la tienda pide más, déjalo pasar.",
         ),
         "No guarda nada. Debajo tienes un convertidor de tallas.",

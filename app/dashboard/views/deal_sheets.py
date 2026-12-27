@@ -22,7 +22,7 @@ from app.application.own_sheets import list_sheets
 from app.dashboard.common import Page
 from app.dashboard.components import remember
 from app.dashboard.formatting import money, optional_amount
-from app.dashboard.views import own_sheets
+from app.dashboard.views import calculator, own_sheets
 from app.domain.money import BASE_CURRENCY
 from app.domain.scoring import percent
 
@@ -67,7 +67,7 @@ def _examples(page: Page) -> None:
         st.info("Ningún ejemplo tiene esa talla por ese precio.")
     for result in found:
         with st.container(border=True, key=f"sheet_{result.sheet.sku}"):
-            _sheet(result)
+            _sheet(page, result)
     _method(page)
 
 
@@ -75,7 +75,7 @@ def _euros(minor: int | None) -> str:
     return "Ni gratis" if minor is None else money(minor, BASE_CURRENCY)
 
 
-def _sheet(result: SheetResult) -> None:
+def _sheet(page: Page, result: SheetResult) -> None:
     sheet, best = result.sheet, result.best
     text, color, icon = VERDICTS[result.verdict]
     st.subheader(sheet.name, anchor=False)
@@ -91,6 +91,15 @@ def _sheet(result: SheetResult) -> None:
     st.markdown(f"**Riesgo principal.** {sheet.risk}")
     with st.expander("Talla por talla"):
         st.dataframe([_row(size) for size in result.sizes], hide_index=True)
+    if st.button(
+        "Hacer la cuenta con mi precio", icon=":material/calculate:", key=f"calc_{sheet.sku}"
+    ):
+        calculator.fill_and_open(
+            page,
+            price_minor=sheet.retail_minor,
+            sale_minor=best.resale_minor,
+            outbound_minor=SHIPPING_MINOR,
+        )
     st.caption(
         f"Tienda: [{sheet.shop}]({sheet.shop_url}). Reventa: ventas en GOAT de 90 días, según "
         f"[SneakerPulse]({sheet.resale_url}), a {sheet.resale_as_of:%d/%m/%Y}."

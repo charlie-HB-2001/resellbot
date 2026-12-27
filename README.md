@@ -101,7 +101,8 @@ Con un canal puesto en «Ajustes > Avisos» (`TELEGRAM_CHANNEL_ID`) y el bot com
 resultado se publican con un botón que pide confirmación. Nunca se publica nada solo.
 
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
-de alta el producto ni guardar nada. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).
+de alta el producto ni guardar nada. Trae las comisiones de StockX, GOAT y Vinted (`KNOWN_FEES`, en
+`app/application/fees.py`), que se usan mientras no guardes las tuyas, y un enlace para compartir la cuenta. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).
 
 «Oportunidades» filtra y ordena los cálculos guardados. Al marcar una fila se abre su detalle: costes,
 escenarios, precio máximo de compra, puntuación, riesgos y los precios que se usaron. Las decisiones hipotéticas no registran

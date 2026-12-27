@@ -2,21 +2,47 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from urllib.parse import urlencode, urlsplit
+
 import streamlit as st
 
-from app.application.calculator import Quote, quote_sale
+from app.application.calculator import BY_HAND, Platform, Quote, platforms, quote_sale
+from app.application.fees import KNOWN_FEES_AT, charges_minimum
+from app.dashboard.access import is_cloud_address, is_local_host
 from app.dashboard.common import Page
 from app.dashboard.components import page_link, remember
-from app.dashboard.formatting import amount, money, optional_amount, percent_to_basis_points
+from app.dashboard.formatting import (
+    amount,
+    editable_amount,
+    money,
+    optional_amount,
+    percent_to_basis_points,
+)
 from app.domain.money import BASE_CURRENCY
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.domain.scoring import percent
 from app.domain.sizes import CHARTS
 
 IMPOSSIBLE = "Ni gratis"
+OTHER = "Otra plataforma"
+# Los campos de la cuenta y su nombre en un enlace compartido. Nada de esto identifica a nadie.
+LINK_FIELDS = {
+    "quick_price": "compra",
+    "quick_sale": "venta",
+    "quick_inbound": "gastos",
+    "quick_outbound": "envio",
+    "quick_where": "en",
+    "quick_fee": "comision",
+}
+LINK_NAMES = tuple(LINK_FIELDS.values())
+MAX_LINK_VALUE = 40
 
 
 def render(page: Page) -> None:
+    _read_link()
+    for key in ("quick_inbound", "quick_outbound"):
+        st.session_state.setdefault(key, "0")
     if page.simple:
         _simple(page)
     else:
@@ -62,30 +88,112 @@ def _sizes() -> None:
     )
 
 
+def fill_and_open(page: Page, *, price_minor: int, sale_minor: int, outbound_minor: int) -> None:
+    """Abre la calculadora con una cuenta ya escrita, para cambiar solo lo que haga falta."""
+    st.session_state["quick_price"] = editable_amount(price_minor, BASE_CURRENCY)
+    st.session_state["quick_sale"] = editable_amount(sale_minor, BASE_CURRENCY)
+    st.session_state["quick_inbound"] = "0"
+    st.session_state["quick_outbound"] = editable_amount(outbound_minor, BASE_CURRENCY)
+    remember(*LINK_FIELDS)
+    st.switch_page(page.pages["Calculadora"])
+
+
+def _read_link() -> None:
+    """Rellena la cuenta con lo que trae un enlace compartido, una vez por enlace."""
+    written = {name: st.query_params[name] for name in LINK_NAMES if name in st.query_params}
+    if not written or st.session_state.get("quick_link") == written:
+        return
+    st.session_state["quick_link"] = written
+    for key, name in LINK_FIELDS.items():
+        if name in written:
+            st.session_state[key] = written[name][:MAX_LINK_VALUE]
+
+
+def _public_address(page: Page) -> str | None:
+    """Dirección del panel que otra persona puede abrir, o ``None`` si solo está en este equipo."""
+    address = page.settings.dashboard_url
+    if address is not None:
+        return None if is_local_host(urlsplit(address).netloc) else address.rstrip("/")
+    if not is_cloud_address(st.context.url):
+        return None
+    # La app publicada se dibuja en una dirección interna: vale solo la del sitio.
+    return f"https://{urlsplit(st.context.url).netloc}"
+
+
+def _share(page: Page) -> None:
+    address = _public_address(page)
+    if address is None:
+        return
+    values = {name: st.session_state.get(key) for key, name in LINK_FIELDS.items()}
+    query = urlencode({name: text for name, text in values.items() if text})
+    with st.expander("Compartir esta cuenta", icon=":material/share:"):
+        st.code(f"{address}/calculadora?{query}", language=None, wrap_lines=True)
+        st.caption("Quien lo abra ve la cuenta hecha y puede cambiar los números.")
+
+
 def _simple(page: Page) -> None:
     """Las mismas cuentas con cinco datos y una respuesta directa."""
     left, right = st.columns(2)
     price = left.text_input("Lo que te cuesta (EUR)", key="quick_price")
     sale = right.text_input("Por cuánto la venderías (EUR)", key="quick_sale")
     left, right = st.columns(2)
-    inbound = left.text_input("Envío e impuestos al comprar (EUR)", "0", key="quick_inbound")
-    outbound = right.text_input("Envío que pagas al vender (EUR)", "0", key="quick_outbound")
-    fee = st.text_input(
-        "Comisión de la plataforma (%)",
-        key="quick_fee",
-        help="Lo que se queda la web donde vendes. Tus tarifas guardadas se comparan solas.",
-    )
-    remember("quick_price", "quick_sale", "quick_inbound", "quick_outbound", "quick_fee")
+    inbound = left.text_input("Envío e impuestos al comprar (EUR)", key="quick_inbound")
+    outbound = right.text_input("Envío que pagas al vender (EUR)", key="quick_outbound")
+    available = platforms(page.session, include_known=True)
+    names = [p.name for p in available]
+    if st.session_state.get("quick_where") not in (*names, OTHER):
+        st.session_state["quick_where"] = next((n for n in names if n.startswith("StockX")), OTHER)
+    left, right = st.columns(2)
+    where = left.selectbox("Dónde la venderías", [*names, OTHER], key="quick_where")
+    fee = ""
+    if where == OTHER:
+        fee = right.text_input(
+            "Comisión de esa plataforma (%)",
+            key="quick_fee",
+            help="Lo que se queda la web donde vendes. 0 si no cobra.",
+        )
+    remember(*LINK_FIELDS)
     st.caption(
         "Pon el precio al que se ha vendido de verdad, no el que piden los anuncios. "
         "Aquí no se guarda nada."
     )
+    if where == OTHER and not fee.strip():
+        st.info("Falta la comisión de esa plataforma.")
+        return
     quotes = _quotes(page, price, sale, inbound, outbound, fee, target=0)
     if not quotes:
         return
-    best = quotes[0]
-    profit = best.estimate.profit_minor
-    limit = _limit(best.break_even_minor)
+    chosen = next(q for q in quotes if q.name == (BY_HAND if where == OTHER else where))
+    _verdict(chosen, where)
+    if len(quotes) > 1:
+        st.markdown("**Si la vendieras por lo mismo en otro sitio**")
+        st.dataframe(
+            [
+                {
+                    "Dónde": OTHER if q.name == BY_HAND else q.name,
+                    "Te quedaría": "—"
+                    if q.estimate.profit_minor is None
+                    else money(q.estimate.profit_minor, BASE_CURRENCY),
+                    "Paga como máximo": _limit(q.break_even_minor),
+                }
+                for q in quotes
+            ],
+            hide_index=True,
+        )
+        st.caption(
+            "En cada sitio se vende a un precio distinto. Mira el de cada uno antes de elegir."
+        )
+    _notes(available, quotes)
+    reserve = percent(page.settings.analysis.return_reserve_basis_points)
+    st.caption(
+        f"Es una estimación. Ya guarda un {reserve} de la venta por si te devuelven el producto. "
+        "No incluye impuestos sobre tu beneficio."
+    )
+    _share(page)
+
+
+def _verdict(quote: Quote, where: str) -> None:
+    profit = quote.estimate.profit_minor
     with st.container(border=True):
         if profit is None:
             st.markdown("**Hasta aquí puedes pagar**")
@@ -98,28 +206,25 @@ def _simple(page: Page) -> None:
         row = st.container(horizontal=True, gap="large")
         if profit is not None:
             row.metric("Te quedaría", money(profit, BASE_CURRENCY), width="content")
-        row.metric("Paga como máximo", limit, width="content")
-        st.text(f"Vendiendo en: {best.name}. Si pagas más que el máximo, pierdes dinero.")
-    if len(quotes) > 1:
-        st.markdown("**Según dónde la vendas**")
-        st.dataframe(
-            [
-                {
-                    "Dónde": q.name,
-                    "Te quedaría": "—"
-                    if q.estimate.profit_minor is None
-                    else money(q.estimate.profit_minor, BASE_CURRENCY),
-                    "Paga como máximo": _limit(q.break_even_minor),
-                }
-                for q in quotes
-            ],
-            hide_index=True,
+        row.metric("Paga como máximo", _limit(quote.break_even_minor), width="content")
+        st.text(f"Vendiendo en: {where}. Si pagas más que el máximo, pierdes dinero.")
+
+
+def _notes(available: Sequence[Platform], quotes: Sequence[Quote]) -> None:
+    """De dónde salen las comisiones que el usuario no ha escrito, y lo que no incluyen."""
+    known = [p.marketplace for p in available if p.is_known]
+    if known:
+        st.caption(
+            f"Comisiones de {', '.join(known)} para vender desde España, leídas en su página el "
+            f"{KNOWN_FEES_AT:%d/%m/%Y}. En «Tarifas» está el detalle y puedes poner las tuyas."
         )
-    reserve = percent(page.settings.analysis.return_reserve_basis_points)
-    st.caption(
-        f"Es una estimación. Ya guarda un {reserve} de la venta por si te devuelven el producto. "
-        "No incluye impuestos sobre tu beneficio."
-    )
+    sale = quotes[0].estimate.sale_price_minor
+    for platform in available:
+        if charges_minimum(platform.marketplace, sale):
+            st.caption(
+                f"{platform.marketplace} cobra una comisión mínima que esta cuenta no incluye: con "
+                "un precio de venta tan bajo te quedaría algo menos."
+            )
 
 
 def _quick(page: Page) -> None:
@@ -128,8 +233,8 @@ def _quick(page: Page) -> None:
     sale = right.text_input("Por cuánto la venderías (EUR)", key="quick_sale")
     # Una fila por pareja: en el móvil salen primero los dos precios.
     left, right = st.columns(2)
-    inbound = left.text_input("Envío e impuestos al comprar (EUR)", "0", key="quick_inbound")
-    outbound = right.text_input("Envío que pagas al vender (EUR)", "0", key="quick_outbound")
+    inbound = left.text_input("Envío e impuestos al comprar (EUR)", key="quick_inbound")
+    outbound = right.text_input("Envío que pagas al vender (EUR)", key="quick_outbound")
     left, right = st.columns(2)
     target = left.number_input(
         "ROI que quieres conseguir (%)",
@@ -142,7 +247,7 @@ def _quick(page: Page) -> None:
     fee = right.text_input(
         "Comisión a mano (%)",
         key="quick_fee",
-        help="Opcional. Las tarifas que tengas guardadas se comparan solas.",
+        help="Opcional, para otra plataforma. Las conocidas y tus tarifas se comparan solas.",
     )
     remember(
         "quick_price", "quick_sale", "quick_inbound", "quick_outbound", "quick_roi", "quick_fee"
@@ -156,11 +261,13 @@ def _quick(page: Page) -> None:
         return
     _best(quotes[0])
     _table(quotes, target)
+    _notes(platforms(page.session, include_known=True), quotes)
     reserve = percent(page.settings.analysis.return_reserve_basis_points)
     st.caption(
         f"Estimación, no beneficio realizado. Descuenta un {reserve} de la venta como reserva por "
         "devoluciones, igual que las oportunidades. No incluye impuestos sobre tu beneficio."
     )
+    _share(page)
 
 
 def _quotes(
@@ -186,6 +293,7 @@ def _quotes(
             selling=selling,
             roi_basis_points=target * 100,
             config=page.settings.analysis,
+            include_known=True,
         )
     except ValueError as exc:
         st.error(str(exc))

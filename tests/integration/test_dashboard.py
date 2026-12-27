@@ -299,6 +299,15 @@ def test_calculator_compares_fees_and_saves_nothing(panel: AppTest, session: Ses
     panel.run()
     _go(panel, "Calculadora")
     panel.text_input(key="quick_sale").input("200").run()
+    (table,) = (t.value for t in panel.dataframe if "Marketplace" in t.value)
+    assert set(table["Marketplace"]) == {"StockX (ES)", "GOAT (alias) (ES)", "Vinted (ES)"}
+    for known in fees.KNOWN_FEES:  # las que el usuario retira no vuelven a salir solas
+        fee = fees.create_fee_schedule(
+            session, marketplace=known.marketplace, region="ES", fee_basis_points=0
+        )
+        fees.retire_fee_schedule(session, fee.id)
+    session.commit()
+    panel.run()
     assert "Falta la comisión" in _texts(panel)
     fees.create_fee_schedule(session, marketplace="Caro", region="ES", fee_basis_points=2000)
     session.commit()
@@ -2425,6 +2434,17 @@ def test_examples_are_filtered_by_size_and_budget(panel: AppTest) -> None:
     assert all(len(table.value) == 1 for table in panel.dataframe)
     panel.text_input(key="sheet_budget").set_value("5").run()
     assert "Ningún ejemplo" in panel.info[1].value
+
+
+def test_example_sheet_opens_the_calculator_with_its_numbers(panel: AppTest) -> None:
+    panel.run()
+    _go(panel, "Fichas")
+    panel.button(key="calc_CT8012-047").click().run()
+    assert not panel.exception and [t.value for t in panel.title] == ["Calculadora"]
+    assert panel.text_input(key="quick_price").value == "209,99"
+    # La misma cuenta que la ficha: StockX, 6 € de envío y la reserva por devoluciones.
+    (table,) = (t.value for t in panel.dataframe if "Marketplace" in t.value)
+    assert table.set_index("Marketplace")["Beneficio"]["StockX (ES)"] == "70,92 €"
 
 
 def test_known_fees_are_added_with_one_click(panel: AppTest) -> None:
