@@ -47,6 +47,7 @@ from app.dashboard.views import (
     opportunities,
     overview,
     product,
+    sell,
     settings_page,
     system,
 )
@@ -135,6 +136,13 @@ SECTIONS = {
             "receipt_long",
             "Anota y corrige tus compras, ventas y devoluciones.",
             operations.render,
+        ),
+        View(
+            "Vender",
+            "vender",
+            "storefront",
+            "Cuánto pedir, qué oferta aceptar y el anuncio listo para copiar.",
+            sell.render,
         ),
     ),
     "Análisis": (

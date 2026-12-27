@@ -2,6 +2,14 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.22.0 (27/12/2026)
+
+- «Vender»: página nueva. Escribe lo que te costó y lo que quieres ganar, y te dice cuánto pedir y de cuánto no
+  bajar en cada sitio, también en mano. Si te hacen una oferta, te dice cuánto te quedaría.
+- El anuncio, listo para copiar: título y descripción con la talla en EU, US y UK, el estado y el código. No se
+  publica solo.
+- Desde «Inventario», «Preparar el anuncio» lo abre con los datos de lo que tienes.
+
 ## 0.21.0 (27/12/2026)
 
 - «Calculadora» responde sin configurar nada: ya trae las comisiones de StockX, GOAT y Vinted para quien vende

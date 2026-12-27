@@ -106,6 +106,7 @@ PAGES = {
         (
             "Mira qué lleva más tiempo parado: sale lo primero.",
             "Abre una y escribe el envío para ver el precio mínimo al que venderla.",
+            "«Preparar el anuncio» te da el texto y el precio que pedir.",
             "Pulsa «Registrar anuncio o venta» cuando la publiques o la vendas.",
         ),
         "Una compra aparece aquí cuando la marcas como «Recibida».",
@@ -125,6 +126,16 @@ PAGES = {
             "«Estimado y real» compara lo previsto con lo que pasó.",
             "«Devoluciones» y «Costes» listan el detalle de cada operación.",
         ),
+    ),
+    "Vender": PageGuide(
+        "Cuánto pedir por lo que tienes y el texto del anuncio, para pegarlo donde vendas.",
+        (
+            "Escribe lo que te costó, lo que quieres ganar y dónde lo vendes.",
+            "Si te hacen una oferta, escríbela: te dice cuánto te quedaría.",
+            "Rellena el anuncio y copia el título y la descripción.",
+            "Desde «Inventario», «Preparar el anuncio» lo trae casi todo escrito.",
+        ),
+        "No guarda ni publica nada. Cuando lo vendas, apúntalo en «Operaciones».",
     ),
     "Backtesting": PageGuide(
         "Comprueba con datos del pasado cuánto se habría equivocado ResellBot.",
