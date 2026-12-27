@@ -416,6 +416,16 @@ def test_packet_usage_is_shown(panel: AppTest) -> None:
     )
 
 
+def test_public_calculator_is_off_until_the_user_opens_it(panel: AppTest) -> None:
+    save_settings({"TELEGRAM_BOT_TOKEN": "123:abc", "TELEGRAM_CHAT_ID": "42"})
+    panel.run()
+    assert not get_settings().telegram_public_calculator
+    next(c for c in panel.checkbox if c.key.startswith("public_calculator")).check()
+    _press(panel, "save_public")
+    assert not panel.exception and get_settings().telegram_public_calculator
+    assert get_settings().telegram_chat_id == "42"
+
+
 def test_the_channel_is_saved_apart_from_the_private_chat(panel: AppTest) -> None:
     assert not [w for w in panel.text_input if w.key.startswith("TELEGRAM_CHANNEL_ID")]
     save_settings({"TELEGRAM_BOT_TOKEN": "123:abc", "TELEGRAM_CHAT_ID": "42"})

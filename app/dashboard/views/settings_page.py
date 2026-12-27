@@ -125,6 +125,7 @@ def render(page: Page) -> None:
     _telegram(page)
     if page.settings.telegram_enabled:
         _channel(page)
+        _public_calculator(page)
     _alerts(page)
     st.subheader("Presupuesto")
     _budget(page)
@@ -409,6 +410,32 @@ def _channel(page: Page) -> None:
         channel = st.text_input("Canal", saved, key=_key("TELEGRAM_CHANNEL_ID"))
         if st.button("Guardar canal", key="save_channel"):
             _save(page, {"TELEGRAM_CHANNEL_ID": channel}, "Canal guardado.")
+
+
+def _public_calculator(page: Page) -> None:
+    active = page.settings.telegram_public_calculator
+    state = "Activada" if active else "Apagada"
+    with st.expander(f"Calculadora para tus seguidores: {state.lower()}", key="service_public"):
+        st.badge(state, color="green" if active else "gray")
+        st.write(
+            "Cualquiera que escriba a tu bot en privado puede hacer cuentas: pone «120 180» y le "
+            "dice cuánto queda en StockX, GOAT y Vinted, y lo máximo que pagar."
+        )
+        st.markdown(
+            "- No ve nada tuyo: ni compras, ni precios guardados, ni tus tarifas.\n"
+            "- No se guarda lo que escriben, y hay un límite de mensajes por minuto.\n"
+            "- Contesta mientras tu equipo esté encendido con el programador en marcha.\n"
+            "- Para que lo usen, pon en tu canal el enlace del bot: `t.me/` y su nombre."
+        )
+        wanted = st.checkbox(
+            "Dejar que cualquiera use la calculadora del bot", active, key=_key("public_calculator")
+        )
+        if st.button("Guardar calculadora", key="save_public"):
+            _save(
+                page,
+                {"TELEGRAM_PUBLIC_CALCULATOR": "true" if wanted else "false"},
+                "Calculadora abierta a tus seguidores." if wanted else "Calculadora cerrada.",
+            )
 
 
 def _telegram_call[T](action: Callable[[], T]) -> T | None:

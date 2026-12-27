@@ -1,6 +1,7 @@
 """Tareas, comandos de Telegram y modo simulación (documento 05, §9)."""
 
 import json
+import logging
 import socket
 import sqlite3
 import threading
@@ -17,7 +18,15 @@ import pytest
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.application import decisions, flags, inventory, opportunities, products, task_runner
+from app.application import (
+    decisions,
+    flags,
+    inventory,
+    opportunities,
+    products,
+    public_bot,
+    task_runner,
+)
 from app.application.alerts import AlertOutcome, AlertPolicy, alert_opportunity
 from app.application.bot import handle_command, parse_update
 from app.application.capital import capital_status
@@ -528,6 +537,42 @@ def test_unknown_users_get_nothing(session: Session, who: dict) -> None:
     for text in ("/start", "/capital", "/opportunities", "/pause"):
         assert _ask(session, text, **who) is None
     assert not flags.is_paused(session)
+
+
+def test_open_calculator_answers_strangers_and_shows_nothing_else(session: Session) -> None:
+    _opportunity(session)
+    settings = _settings(telegram_public_calculator=True)
+    stranger = {"chat": 7, "user": 7}
+    assert "quedan 48,60 €" in _ask(session, "120 180 6", settings, **stranger)
+    commands = ("/start", "/help", "/capital", "/inventory", "/opportunities", "/profit", "/pause")
+    for text in (*commands, "DEMO-001", "Marca", "DD1391-100 120€"):
+        assert _ask(session, text, settings, **stranger) == public_bot.HELP
+    assert not flags.is_paused(session)
+    group = {"chat": 7, "user": 7, "kind": "group"}
+    assert _ask(session, "120 180", settings, **group) is None
+    # El dueño conserva sus comandos y también puede hacer cuentas.
+    assert "comprometido" in _ask(session, "/capital", settings)
+    assert "Vinted: quedan" in _ask(session, "120 180", settings)
+
+
+def test_strangers_are_limited_and_the_owner_is_not(
+    sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    sent: list[str] = []
+    updates = [_update("120 180", chat=7, user=7, number=n) for n in range(1, 21)]
+    updates.append(_update("/capital", number=21))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if request.url.path.endswith("/sendMessage"):
+            sent.append(body["chat_id"])
+        return httpx.Response(200, json={"ok": True, "result": updates})
+
+    client = TelegramClient("123:abc", httpx.MockTransport(handler))
+    with caplog.at_level(logging.INFO, logger="app"):
+        poll_once(client, sessions, _settings(telegram_public_calculator=True))
+    assert sent == ["7"] * 6 + ["42"]
+    assert "120 180" not in caplog.text
 
 
 def test_nobody_is_authorized_by_default(session: Session) -> None:

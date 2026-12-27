@@ -23,6 +23,7 @@ from app.application.opportunities import RECOMMENDATION_LABELS, list_opportunit
 from app.application.price_lookup import look_up
 from app.application.price_watches import watch_states
 from app.application.products import variant_label
+from app.application.public_bot import public_reply, quote_text, read_numbers
 from app.application.results import monthly_results
 from app.application.selling import cheapest_break_even
 from app.application.summary import (
@@ -45,7 +46,8 @@ MAX_LENGTH = 4000  # Telegram admite 4096 caracteres
 
 HELP = """Escribe un SKU o un nombre, con la talla si quieres (DD1391-100 42), y te digo
 los precios guardados y cuánto pagar como mucho. Con el precio de la tienda al final
-(DD1391-100 120€), te digo qué deja cada talla.
+(DD1391-100 120€), te digo qué deja cada talla. Con dos precios (120 180), lo que
+quedaría comprando por el primero y vendiendo por el segundo.
 
 Comandos:
 /watches - precios que vigilas
@@ -80,6 +82,15 @@ def _money(minor: int | None, currency: str = BASE_CURRENCY) -> str:
 def is_authorized(command: IncomingCommand, allowed: frozenset[str]) -> bool:
     """El chat debe estar autorizado; en un grupo, también la persona que escribe."""
     return command.chat_id in allowed and (command.is_private or command.user_id in allowed)
+
+
+def is_public(command: IncomingCommand, settings: Settings) -> bool:
+    """Si es alguien de fuera que puede usar la calculadora."""
+    return (
+        settings.telegram_public_calculator
+        and command.is_private
+        and not is_authorized(command, settings.allowed_chat_ids)
+    )
 
 
 def parse_update(update: dict[str, Any]) -> IncomingCommand | None:
@@ -276,9 +287,12 @@ def handle_command(
 ) -> str | None:
     """Respuesta al comando, o ``None`` si no debe responderse.
 
-    A un desconocido no se le contesta: ni siquiera se le confirma que el bot existe.
+    A un desconocido no se le contesta: ni siquiera se le confirma que el bot existe. Si el
+    usuario abre la calculadora, en privado puede hacer cuentas y nada más.
     """
     if not is_authorized(command, settings.allowed_chat_ids):
+        if is_public(command, settings):
+            return public_reply(command.text, settings.analysis)
         logger.warning("Mensaje de Telegram no autorizado", extra={"result": "rejected"})
         return None
     words = command.text.split()
@@ -288,7 +302,10 @@ def handle_command(
     if not name.startswith("/"):
         if not command.is_private:
             return None
-        text = look_up(session, settings, command.text, now) or f"{NOT_FOUND}\n\n{HELP}"
+        text = look_up(session, settings, command.text, now)
+        if text is None and (numbers := read_numbers(command.text)):
+            return quote_text(numbers, settings.analysis)
+        text = text or f"{NOT_FOUND}\n\n{HELP}"
     elif action := COMMANDS.get(name):
         text = action(session, settings, now)
     else:
