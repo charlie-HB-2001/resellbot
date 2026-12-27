@@ -72,6 +72,7 @@ PAGES = (
     "Producto",
     "Inventario",
     "Operaciones",
+    "Vender",
     "Lanzamientos",
     "Tarifas",
     "Ajustes",
@@ -1382,6 +1383,47 @@ def test_inventory_export_has_only_the_filtered_lots(
     (row,) = [dict(zip(header, values, strict=True)) for values in rows]
     assert (row["disponibles"], row["coste_del_lote"], row["moneda"]) == ("2", "60,00", "USD")
     assert row["modo"] == "SIMULADA"
+
+
+def test_ad_is_prepared_from_the_inventory(panel: AppTest, session: Session) -> None:
+    variant = Variant(
+        product=Product(brand="Nike", name="Dunk Low"), size="EU 42", sku="DD1391-100"
+    )
+    session.add(variant)
+    session.flush()
+    inventory.create_purchase(
+        session,
+        variant_id=variant.id,
+        quantity=1,
+        unit_purchase_price_minor=10_000,
+        status=PurchaseStatus.RECEIVED,
+        simulation=True,
+    )
+    session.commit()
+    panel.run()
+    _go(panel, "Vender")
+    assert "Escribe lo que te costó" in _texts(panel) and not panel.code
+    panel.text_input(key="ad_extra").input("De otro producto").run()
+    panel.session_state["open_lot"] = session.scalars(select(InventoryLot.id)).one()
+    _go(panel, "Inventario")
+    _click(panel, "Preparar el anuncio")
+    assert [t.value for t in panel.title] == ["Vender"]
+    assert panel.code[0].value == "Nike Dunk Low, talla EU 42, nuevo"
+    assert "EU 42 (US 8.5 de hombre, UK 7.5)" in panel.code[1].value
+    assert "De otro producto" not in panel.code[1].value
+    # Vinted no cobra: 100 / 0,97 = 103,09; con 20 € de beneficio, 123,71 y se pide 124
+    panel.text_input(key="ad_wanted").input("20").run()
+    metrics = {m.label: m.value for m in panel.metric}
+    assert metrics == {"Pide al menos": "124,00 €", "No bajes de": "103,09 €"}
+    panel.text_input(key="ad_offer").input("95").run()
+    assert "pierdes dinero" in panel.error[0].value
+    panel.text_input(key="ad_offer").input("0").run()
+    assert "mayor que cero" in panel.error[0].value
+    panel.text_input(key="ad_offer").input("110").run()
+    assert "Te quedarían 6,70 €" in panel.success[0].value
+    panel.segmented_control(key="ad_condition").set_value(Condition.USED).run()
+    assert "cuenta cómo está" in panel.error[0].value
+    assert not panel.exception
 
 
 def test_empty_inventory_leads_to_what_is_missing(panel: AppTest, session: Session) -> None:

@@ -74,7 +74,7 @@ Para probarlo sin datos propios, abre «Producto», ve a «Añadir datos» si ya
 alguno y pulsa «Cargar datos de esta fuente»: añade productos **ficticios** marcados como DEMO.
 
 Páginas: Inicio (Resumen), Mercado (Fichas, Calculadora, Oportunidades, Producto, Lanzamientos), Cartera (Inventario,
-Operaciones), Análisis (Backtesting), Configuración (Tarifas, Ajustes, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
+Operaciones, Vender), Análisis (Backtesting), Configuración (Tarifas, Ajustes, Fuentes y sistema) y Ayuda (Cómo funciona). La cabecera
 de cada una indica el modo, el origen de los precios y cuándo se guardó el último.
 
 La estética está en `.streamlit/config.toml` (colores y tipografía) y `app/dashboard/panel.css` (el resto).
@@ -103,6 +103,9 @@ resultado se publican con un botón que pide confirmación. Nunca se publica nad
 «Calculadora» dice si una compra saldría a cuenta y cuánto pagar como máximo en cada marketplace, sin dar
 de alta el producto ni guardar nada. Trae las comisiones de StockX, GOAT y Vinted (`KNOWN_FEES`, en
 `app/application/fees.py`), que se usan mientras no guardes las tuyas, y un enlace para compartir la cuenta. Debajo está el convertidor de tallas (EU, US de hombre y mujer, UK).
+
+«Vender» dice cuánto pedir para ganar lo que quieras, cuánto quedaría con una oferta y escribe el título y la
+descripción del anuncio con sus tallas equivalentes. Solo afirma lo que marcas, y no guarda ni publica nada.
 
 «Oportunidades» filtra y ordena los cálculos guardados. Al marcar una fila se abre su detalle: costes,
 escenarios, precio máximo de compra, puntuación, riesgos y los precios que se usaron. Las decisiones hipotéticas no registran

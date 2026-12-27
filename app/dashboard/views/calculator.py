@@ -183,7 +183,7 @@ def _simple(page: Page) -> None:
         st.caption(
             "En cada sitio se vende a un precio distinto. Mira el de cada uno antes de elegir."
         )
-    _notes(available, quotes)
+    fee_notes(available, quotes[0].estimate.sale_price_minor)
     reserve = percent(page.settings.analysis.return_reserve_basis_points)
     st.caption(
         f"Es una estimación. Ya guarda un {reserve} de la venta por si te devuelven el producto. "
@@ -210,7 +210,7 @@ def _verdict(quote: Quote, where: str) -> None:
         st.text(f"Vendiendo en: {where}. Si pagas más que el máximo, pierdes dinero.")
 
 
-def _notes(available: Sequence[Platform], quotes: Sequence[Quote]) -> None:
+def fee_notes(available: Sequence[Platform], sale_price_minor: int) -> None:
     """De dónde salen las comisiones que el usuario no ha escrito, y lo que no incluyen."""
     known = [p.marketplace for p in available if p.is_known]
     if known:
@@ -218,9 +218,8 @@ def _notes(available: Sequence[Platform], quotes: Sequence[Quote]) -> None:
             f"Comisiones de {', '.join(known)} para vender desde España, leídas en su página el "
             f"{KNOWN_FEES_AT:%d/%m/%Y}. En «Tarifas» está el detalle y puedes poner las tuyas."
         )
-    sale = quotes[0].estimate.sale_price_minor
     for platform in available:
-        if charges_minimum(platform.marketplace, sale):
+        if charges_minimum(platform.marketplace, sale_price_minor):
             st.caption(
                 f"{platform.marketplace} cobra una comisión mínima que esta cuenta no incluye: con "
                 "un precio de venta tan bajo te quedaría algo menos."
@@ -261,7 +260,7 @@ def _quick(page: Page) -> None:
         return
     _best(quotes[0])
     _table(quotes, target)
-    _notes(platforms(page.session, include_known=True), quotes)
+    fee_notes(platforms(page.session, include_known=True), quotes[0].estimate.sale_price_minor)
     reserve = percent(page.settings.analysis.return_reserve_basis_points)
     st.caption(
         f"Estimación, no beneficio realizado. Descuenta un {reserve} de la venta como reserva por "

@@ -35,7 +35,7 @@ from app.dashboard.formatting import (
     local_time,
     money,
 )
-from app.dashboard.views import operations
+from app.dashboard.views import operations, sell
 from app.dashboard.views.operation_forms import day_text
 from app.domain.models import Condition, SaleStatus, WatchDirection
 from app.domain.money import BASE_CURRENCY, MoneyError
@@ -404,6 +404,12 @@ def _detail(page: Page, chosen: Stock) -> None:
             _sale_watch(page, lot.variant)
     actions = st.container(horizontal=True)
     product_button(page, lot.variant.product_id, "lot_product_sheet", actions)
+    if (
+        lot.quantity_available
+        and lot.currency == BASE_CURRENCY
+        and actions.button("Preparar el anuncio", icon=":material/storefront:", key="lot_ad")
+    ):
+        sell.open_for_lot(page, lot)
     if actions.button("Registrar anuncio o venta", key="lot_sale"):
         st.session_state[operations.TABS] = operations.SALES
         st.session_state.pop(draft_key("sale"), None)
