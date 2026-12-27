@@ -2,5 +2,5 @@
 
 from datetime import date
 
-VERSION = "0.20.0"
-RELEASED = date(2026, 12, 26)
+VERSION = "0.21.0"
+RELEASED = date(2026, 12, 27)

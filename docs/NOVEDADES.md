@@ -2,6 +2,15 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.21.0 (27/12/2026)
+
+- «Calculadora» responde sin configurar nada: ya trae las comisiones de StockX, GOAT y Vinted para quien vende
+  desde España. En Sencillo eliges dónde la venderías. Tus tarifas mandan sobre estas.
+- «Compartir esta cuenta»: un enlace que abre la calculadora con los números puestos. Sale en la app publicada,
+  o en tu equipo si has puesto `DASHBOARD_URL`.
+- En cada ficha de ejemplo, «Hacer la cuenta con mi precio» la lleva a la calculadora.
+- Avisa si vendes tan barato que StockX cobraría su comisión mínima.
+
 ## 0.20.0 (26/12/2026)
 
 - «Tarifas» trae las comisiones de StockX, GOAT y Vinted para quien vende desde España, leídas en su página

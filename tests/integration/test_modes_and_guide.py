@@ -22,6 +22,7 @@ from app.domain.models import (
 )
 from app.domain.profitability import AcquisitionCosts, SellingCosts
 from app.infrastructure.database.models import (
+    FeeSchedule,
     Opportunity,
     Product,
     Sale,
@@ -151,6 +152,8 @@ def test_simple_calculator_answers_yes_or_no(panel: AppTest) -> None:
     panel.run()
     _go(panel, "Calculadora")
     panel.text_input(key="quick_sale").input("200")
+    panel.selectbox(key="quick_where").select("Otra plataforma").run()
+    assert "Falta la comisión" in _texts(panel)
     panel.text_input(key="quick_fee").input("10").run()
     # 200 - 10 % - 3 % de reserva = 174
     assert {m.label: m.value for m in panel.metric} == {"Paga como máximo": "174,00 €"}
@@ -161,6 +164,52 @@ def test_simple_calculator_answers_yes_or_no(panel: AppTest) -> None:
     assert "perderías" in panel.error[0].value
     panel.text_input(key="quick_price").input("174").run()
     assert "ni ganas ni pierdes" in panel.warning[0].value
+
+
+def test_simple_calculator_works_without_setting_anything_up(
+    panel: AppTest, session: Session
+) -> None:
+    panel.run()
+    _go(panel, "Calculadora")
+    panel.text_input(key="quick_price").input("100")
+    panel.text_input(key="quick_sale").input("200").run()
+    # StockX: 200 - 12 % - 3 % de reserva = 170
+    assert panel.metric[0].value == "70,00 €"
+    table = panel.dataframe[0].value.set_index("Dónde")["Te quedaría"]
+    assert table["Vinted (ES)"] == "94,00 €"
+    assert "leídas en su página el 26/12/2026" in _texts(panel)
+    assert "comisión mínima" not in _texts(panel)
+    panel.selectbox(key="quick_where").select("Vinted (ES)").run()
+    assert panel.metric[0].value == "94,00 €"
+    panel.text_input(key="quick_sale").input("40").run()
+    assert "StockX cobra una comisión mínima" in _texts(panel)
+    assert not session.scalars(select(FeeSchedule)).all()
+
+
+def test_shared_link_fills_the_calculator_once(
+    panel: AppTest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DASHBOARD_URL", "https://ejemplo.com/panel/")
+    panel.run()
+    panel.query_params.update({"compra": "120", "venta": "180", "envio": "6", "en": "Vinted (ES)"})
+    _go(panel, "Calculadora")
+    assert panel.metric[0].value == "48,60 €"
+    assert panel.code[0].value == (
+        "https://ejemplo.com/panel/calculadora?"
+        "compra=120&venta=180&gastos=0&envio=6&en=Vinted+%28ES%29"
+    )
+    # Lo que se cambia después manda sobre el enlace.
+    panel.text_input(key="quick_price").input("100").run()
+    assert panel.metric[0].value == "68,60 €"
+
+
+def test_wrong_link_is_explained_and_does_not_break(panel: AppTest) -> None:
+    panel.run()
+    panel.query_params.update({"compra": "<b>x", "venta": "180", "en": "Nada"})
+    _go(panel, "Calculadora")
+    assert "Lo que te cuesta" in panel.error[0].value
+    assert panel.selectbox(key="quick_where").value == "StockX (ES)"
+    assert not panel.code  # en este equipo no hay dirección que compartir
 
 
 def test_both_modes_calculate_the_same(panel: AppTest, session: Session, variant: Variant) -> None:
