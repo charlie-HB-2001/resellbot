@@ -18,18 +18,24 @@ ORIGINS = (
 )
 
 
+def _shoe(layer: str, picture: str) -> str:
+    return f'<div class="shoe {layer}"><img src="app/static/zapatillas/{picture}" alt=""></div>'
+
+
 def show_header(
-    title: str, purpose: str, *, simulation: bool, cloud: bool, brief: bool = False
+    title: str, purpose: str, picture: str, *, simulation: bool, cloud: bool, brief: bool = False
 ) -> DeltaGenerator:
     """Devuelve la fila de estado, que se completa cuando la base de datos está comprobada.
 
     ``brief`` deja solo la etiqueta del modo: es para las páginas que se abren a trabajar, donde
-    lo útil debe quedar a la vista.
+    lo útil debe quedar a la vista. ``picture`` es la zapatilla de la página.
     """
     with st.container(key="page_header_brief" if brief else "page_header"):
+        st.html(_shoe("shoe-far", picture) + _shoe("shoe-near", picture))
         st.title(title)
         st.write(purpose)
         status = st.container(horizontal=True, vertical_alignment="center")
+    st.html(_shoe("shoe-page", picture))
     if simulation:
         status.badge("**SIMULACIÓN**", icon=":material/science:", color="yellow")
     else:

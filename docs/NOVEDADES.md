@@ -2,6 +2,12 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.24.0 (28/12/2026)
+
+- Cada página tiene su propia zapatilla, dibujada en píxeles: las TN siguen en «Resumen» y hay trece nuevas.
+- La zapatilla también sale de fondo en toda la página, muy tenue, y gira al subir y bajar. Si tu navegador no
+  sabe hacerlo, o tienes desactivadas las animaciones, se queda quieta.
+
 ## 0.23.0 (27/12/2026)
 
 - Calculadora para tus seguidores: si la activas en «Ajustes > Avisos», cualquiera puede escribir `120 180` a tu

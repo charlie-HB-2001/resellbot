@@ -1,4 +1,5 @@
 import csv
+import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -139,6 +140,19 @@ def test_every_page_opens_without_data(panel: AppTest, page: str) -> None:
     _go(panel, page)
     assert not panel.error
     assert "SIMULACIÓN" in panel.sidebar.warning[0].value
+
+
+def test_every_page_has_its_own_shoe(panel: AppTest) -> None:
+    panel.run()
+    pictures = []
+    for page in PAGES:
+        _go(panel, page)
+        html = " ".join(h.proto.body for h in panel.main.get("html"))
+        found = set(re.findall(r'src="app/static/(zapatillas/[^"]+)"', html))
+        assert len(found) == 1, page
+        pictures += found
+    assert len(set(pictures)) == len(PAGES)
+    assert all((SCRIPT.parent / "static" / picture).is_file() for picture in pictures)
 
 
 def test_empty_panel_shows_simulation_mode(panel: AppTest) -> None:

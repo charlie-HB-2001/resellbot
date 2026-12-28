@@ -77,6 +77,11 @@ class View:
     render: Callable[[Page], None]
     pro_only: bool = False  # en el modo sencillo no sale en el menú, pero se puede abrir
 
+    @property
+    def picture(self) -> str:
+        """La zapatilla de fondo de la página, en ``static/zapatillas``."""
+        return f"{self.url_path or 'resumen'}.png"
+
 
 SECTIONS = {
     "Inicio": (
@@ -278,6 +283,7 @@ def main() -> None:
     status = show_header(
         view.title,
         view.purpose,
+        view.picture,
         simulation=settings.simulation_mode,
         cloud=on_community_cloud(),
         brief=simple and view.title != HOME,

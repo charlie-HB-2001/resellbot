@@ -57,28 +57,70 @@ h1 {
   background: #121212;
 }
 
-/* Dos capas del mismo dibujo, que se desvanecen hacia el texto: una enorme y muy tenue, y otra
-   encima, más nítida. */
-[class*="st-key-page_header"]::before,
-[class*="st-key-page_header"]::after {
-  content: "";
+/* La zapatilla de cada página sale tres veces: enorme y muy tenue en la cabecera, más nítida encima
+   y, fija detrás del contenido, por toda la página. Las tres giran con el desplazamiento; en un
+   navegador que no sepa hacerlo se quedan quietas. */
+[data-testid="stMain"] {
+  isolation: isolate;
+  scroll-timeline: --page block;
+}
+/* Fuera de la columna de elementos, para que ni ocupe sitio ni tape los botones. */
+[data-testid="stElementContainer"]:has(.shoe) {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.shoe {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: url("app/static/cabecera.png") no-repeat;
-  pointer-events: none;
 }
-[class*="st-key-page_header"]::before {
-  background-position: right -4rem top 35%;
-  background-size: 56rem auto;
+.shoe img {
+  position: absolute;
+  max-width: none;
+  aspect-ratio: 880 / 646;
+  object-fit: contain;
+}
+.shoe-far {
   opacity: 0.16;
   mask-image: linear-gradient(90deg, transparent 5%, #000 60%);
 }
-[class*="st-key-page_header"]::after {
-  background-position: right -1rem top 45%;
-  background-size: 24rem auto;
+.shoe-far img {
+  top: -10rem;
+  right: -4rem;
+  width: 56rem;
+}
+.shoe-near {
   opacity: 0.7;
   mask-image: linear-gradient(90deg, transparent 50%, rgb(0 0 0 / 50%) 68%, #000 90%);
+}
+.shoe-near img {
+  top: calc(50% - 8.5rem);
+  right: -1rem;
+  width: 24rem;
+}
+.shoe-page {
+  position: fixed;
+  opacity: 0.12;
+}
+.shoe-page img {
+  right: -6rem;
+  bottom: -2rem;
+  width: 48rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: --page) {
+    .shoe img {
+      animation: shoe-roll linear both;
+      animation-timeline: --page;
+      animation-range: 0 14000px; /* una vuelta cada 1400 px, sea la página corta o larga */
+    }
+  }
+}
+@keyframes shoe-roll {
+  to {
+    rotate: -10turn;
+  }
 }
 [class*="st-key-page_header"] [data-testid="stCaptionContainer"] {
   color: #cfcfcf;
@@ -235,8 +277,8 @@ h1 {
 
 /* Con menos ancho, el texto llega hasta el dibujo: se atenúa. */
 @media (max-width: 1100px) {
-  [class*="st-key-page_header"]::after {
-    opacity: 0.28;
+  .shoe-near {
+    opacity: 0.24;
   }
 }
 
@@ -245,16 +287,27 @@ h1 {
   [class*="st-key-page_header"] {
     padding: 7.25rem 1rem 1rem;
   }
-  [class*="st-key-page_header"]::before {
-    background-position: right -3rem top -5rem;
-    background-size: 28rem auto;
+  .shoe-far {
     mask-image: linear-gradient(#000 3rem, transparent 8rem);
   }
-  [class*="st-key-page_header"]::after {
-    background-position: right 0.75rem top 0.5rem;
-    background-size: 9.5rem auto;
+  .shoe-far img {
+    top: -5rem;
+    right: -3rem;
+    width: 28rem;
+  }
+  .shoe-near {
     opacity: 0.8;
     mask-image: none;
+  }
+  .shoe-near img {
+    top: 0.25rem;
+    right: 0.75rem;
+    width: 9rem;
+  }
+  .shoe-page img {
+    right: -8rem;
+    bottom: 4rem;
+    width: 30rem;
   }
   [class*="st-key-page_header"] h1 {
     padding: 0;
