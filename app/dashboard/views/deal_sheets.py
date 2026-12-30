@@ -5,11 +5,15 @@ from __future__ import annotations
 import streamlit as st
 
 from app.application.deal_sheets import (
+    ADIDAS_TERMS_URL,
+    CHECKED_ON,
     FEE_BASIS_POINTS,
     FEE_URL,
     MIN_SALES,
+    NIKE_TERMS_URL,
     RATE_URL,
     SHIPPING_MINOR,
+    SHIPPING_URL,
     USD_PER_EUR,
     SheetResult,
     SizeResult,
@@ -37,6 +41,14 @@ EXAMPLES, OWN = "Ejemplos", "Tus fichas"
 
 
 def render(page: Page) -> None:
+    st.warning(
+        "**Nike y adidas prohíben comprar en sus tiendas online para revender.** Pueden anular el "
+        "pedido; Nike también puede cerrarte la cuenta y adidas, negarte la devolución. Antes de "
+        "comprar, mira las condiciones de la tienda: "
+        f"[Nike]({NIKE_TERMS_URL}) y [adidas]({ADIDAS_TERMS_URL}), "
+        f"consultadas el {CHECKED_ON:%d/%m/%Y}.",
+        icon=":material/warning:",
+    )
     saved = list_sheets(page.session)
     examples, own = st.tabs([EXAMPLES, OWN], key="sheet_tabs", default=OWN if saved else EXAMPLES)
     with examples:
@@ -150,8 +162,9 @@ def _method(page: Page) -> None:
             f"con el [cambio del BCE]({RATE_URL}) del 24/12/2026 (1 € = {rate} $). GOAT mezcla "
             "pares nuevos y usados, y en Europa el precio puede ser otro.\n"
             f"- **Gastos:** {percent(FEE_BASIS_POINTS)} de comisión, como un vendedor nuevo en "
-            f"[StockX]({FEE_URL}), {_euros(SHIPPING_MINOR)} de envío estimado y un {reserve} de "
-            "reserva por devoluciones.\n"
+            f"[StockX]({FEE_URL}), {_euros(SHIPPING_MINOR)} de envío y un {reserve} de reserva "
+            f"por devoluciones. El envío es la [tarifa base estimada por StockX]({SHIPPING_URL}) "
+            f"desde España, a {CHECKED_ON:%d/%m/%Y}: puede variar.\n"
             "- **Si se vende barato:** la misma cuenta con un precio un 10 % más bajo.\n"
             f"- **Compensa** si no pierdes ni vendiendo barato y hay al menos {MIN_SALES} ventas "
             "de esa talla. Si solo queda dinero al precio central, es **muy justo**.\n"

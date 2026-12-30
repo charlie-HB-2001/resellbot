@@ -24,7 +24,14 @@ from app.domain.sizes import equivalent_sizes
 
 FEE_BASIS_POINTS = 1_200  # StockX, nivel 1: 9 % de comisión y 3 % de cobro
 FEE_URL = "https://stockx.com/help/es-ES/articles/What-are-StockXs-fees-for-Sellers"
-SHIPPING_MINOR = 600  # estimado
+SHIPPING_MINOR = 800  # tarifa base que StockX estima desde España
+SHIPPING_URL = "https://stockx.com/help/articles/how-much-does-shipping-cost-for-sellers"
+NIKE_TERMS_URL = (
+    "https://agreementservice.svs.nike.com/rest/agreement?agreementType=termsOfSale"
+    "&uxId=com.nike.tos&country=ES&language=es&requestType=redirect"
+)
+ADIDAS_TERMS_URL = "https://www.adidas.es/terms_and_conditions"
+CHECKED_ON = date(2026, 12, 29)  # cuándo se leyeron el envío y las condiciones de las tiendas
 LOW_SALE_BASIS_POINTS = 9_000  # «si se vende barato»: un 10 % menos
 MIN_SALES = 30  # con menos ventas de una talla, su precio puede ser casualidad
 USD_PER_EUR = Decimal("1.0695")

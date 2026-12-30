@@ -18,10 +18,10 @@ def test_seven_sheets_with_linked_prices() -> None:
 def test_size_result_matches_a_hand_made_count() -> None:
     sheet = next(r for r in evaluate_sheets(300) if r.sheet.sku == "CT8012-047")
     size = next(s for s in sheet.sizes if s.size == "EU 45")
-    # 339 $ / 1,0695 = 316,97 €; menos 12 % (38,04), 3 % (9,51), 6 de envío y 209,99 de compra
-    assert (size.resale_minor, size.profit_minor) == (31_697, 5_343)
-    # Un 10 % menos: 285,27 - 34,23 - 8,56 - 6 = 236,48
-    assert (size.limit_minor, size.low_profit_minor) == (23_648, 2_649)
+    # 339 $ / 1,0695 = 316,97 €; menos 12 % (38,04), 3 % (9,51), 8 de envío y 209,99 de compra
+    assert (size.resale_minor, size.profit_minor) == (31_697, 5_143)
+    # Un 10 % menos: 285,27 - 34,23 - 8,56 - 8 = 234,48
+    assert (size.limit_minor, size.low_profit_minor) == (23_448, 2_449)
     assert size.verdict is Verdict.BUY
 
 

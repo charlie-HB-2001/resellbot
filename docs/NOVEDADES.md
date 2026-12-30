@@ -2,6 +2,14 @@
 
 La versión instalada se ve al final de «Fuentes y sistema».
 
+## 0.23.1 (30/12/2026)
+
+- «Fichas» avisa de que Nike y adidas prohíben comprar en sus tiendas online para revender, con enlace a sus
+  condiciones.
+- Las fichas cuentan 8 € de envío, la tarifa base que StockX estima desde España, en vez de 6 €. Lo máximo que
+  pagar baja 2 € en todas las tallas, y dos pasan de «Muy justo» a «No compensa». Las fichas que ya guardaste
+  no cambian.
+
 ## 0.23.0 (27/12/2026)
 
 - Calculadora para tus seguidores: si la activas en «Ajustes > Avisos», cualquiera puede escribir `120 180` a tu
