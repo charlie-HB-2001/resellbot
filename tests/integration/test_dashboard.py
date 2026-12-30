@@ -24,6 +24,7 @@ from app.application import (
     own_sheets,
 )
 from app.application.capital import capital_status
+from app.application.deal_sheets import ADIDAS_TERMS_URL, NIKE_TERMS_URL
 from app.application.notifications import NotificationError
 from app.application.opportunities import OpportunityOrder
 from app.config import get_settings
@@ -2382,6 +2383,35 @@ def test_example_sheets_show_the_answer_and_say_they_are_examples(panel: AppTest
     }
 
 
+def test_resale_ban_is_shown_above_both_tabs(panel: AppTest, session: Session) -> None:
+    def notice() -> str:
+        assert not panel.exception
+        # Fuera de las pestañas: se ve en las dos.
+        assert not any("prohíben" in w.value for tab in panel.tabs for w in tab.warning)
+        (found,) = (w.value for w in panel.warning if "prohíben" in w.value)
+        return found
+
+    panel.run()
+    _go(panel, "Fichas")
+    assert [tab.label for tab in panel.tabs][:2] == ["Ejemplos", "Tus fichas"]
+    text = notice()
+    assert f"[Nike]({NIKE_TERMS_URL})" in text and f"[adidas]({ADIDAS_TERMS_URL})" in text
+    assert "29/12/2026" in text
+    panel.selectbox(key="sheet_size").set_value("EU 45")
+    panel.text_input(key="sheet_budget").set_value("5").run()
+    assert notice() == text
+    own_sheets.create_sheet(
+        session,
+        own_sheets.SheetTexts(
+            "Modelo Uno", None, "EU 42", "Tienda", "https://t.example", "StockX", "Baja", "Nada"
+        ),
+        own_sheets.SheetNumbers(9_000, 0, 13_000, 12_000, 1_200, 800, 0),
+    )
+    session.commit()
+    panel.run()
+    assert panel.code and notice() == text
+
+
 def _fill_sheet(panel: AppTest, price: str) -> None:
     values = {
         "Modelo": "Modelo Uno",
@@ -2407,8 +2437,8 @@ def test_own_sheet_gives_a_message_ready_to_publish(panel: AppTest) -> None:
     assert save.disabled and any("No la recomiendes" in w.value for w in panel.warning)
     _fill_sheet(panel, "90")
     _click(panel, "Guardar ficha")
-    # 150 - 10 % = 135; menos 12 %, 3 % de reserva y 6 de envío = 108,75
-    assert "Paga como máximo: 108,75 €" in panel.code[0].value
+    # 150 - 10 % = 135; menos 12 %, 3 % de reserva y 8 de envío = 106,75
+    assert "Paga como máximo: 106,75 €" in panel.code[0].value
     assert next(f for f in panel.text_input if f.label == "Modelo").value == ""
     _click(panel, "Sí, borrarla")
     assert not panel.code
@@ -2484,9 +2514,9 @@ def test_example_sheet_opens_the_calculator_with_its_numbers(panel: AppTest) -> 
     panel.button(key="calc_CT8012-047").click().run()
     assert not panel.exception and [t.value for t in panel.title] == ["Calculadora"]
     assert panel.text_input(key="quick_price").value == "209,99"
-    # La misma cuenta que la ficha: StockX, 6 € de envío y la reserva por devoluciones.
+    # La misma cuenta que la ficha: StockX, 8 € de envío y la reserva por devoluciones.
     (table,) = (t.value for t in panel.dataframe if "Marketplace" in t.value)
-    assert table.set_index("Marketplace")["Beneficio"]["StockX (ES)"] == "70,92 €"
+    assert table.set_index("Marketplace")["Beneficio"]["StockX (ES)"] == "68,92 €"
 
 
 def test_known_fees_are_added_with_one_click(panel: AppTest) -> None:

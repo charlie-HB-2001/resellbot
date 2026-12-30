@@ -5,6 +5,7 @@ vende. Usa el panel en tu equipo, no en Streamlit Community Cloud, que pierde lo
 
 ## Antes de gastar dinero
 
+- [ ] Has leído que la tienda permite la reventa. Nike y adidas la prohíben en sus tiendas online.
 - [ ] Tienes al menos 3 ventas completadas recientes del producto y la talla exactos, de una
       fuente que te permite usar esos datos. No cuentan los anuncios ni los datos DEMO.
 - [ ] La tarifa del marketplace está guardada en «Tarifas» con la fecha en que la comprobaste.

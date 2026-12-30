@@ -152,7 +152,7 @@ def _form(page: Page) -> None:
         "Qué hacer si no se vende",
         key=_key("exit"),
         max_chars=300,
-        placeholder="Devolverla a la tienda",
+        placeholder="Bajar el precio",
     )
     return_by = right.date_input(
         "Devolución hasta (opcional)",

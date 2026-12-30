@@ -21,7 +21,7 @@ por el usuario el 25/12/2026 para KicksDB, su antecesor.
 
 ## Fuentes externas estudiadas
 
-Comprobado el 24/12/2026 en la documentación pública de cada una.
+Comprobado el 24/12/2026 en la documentación pública de cada una; SneakerPulse, el 29/12/2026.
 
 | Fuente | Qué ofrece su API oficial | Situación |
 |--------|---------------------------|-----------|
@@ -29,6 +29,7 @@ Comprobado el 24/12/2026 en la documentación pública de cada una.
 | GOAT (alias) | Precios y [ventas recientes](https://docs.alias.org/) por producto | [Conector hecho](GOAT.md); el token lo concede el equipo de alias |
 | Vinted | Solo gestiona [tus propios anuncios](https://pro-docs.svc.vinted.com), con precio sugerido, para empresas Vinted Pro admitidas | Sin conector: usa el CSV |
 | eBay | Anuncios activos; las ventas, solo para socios aprobados | Sin conector: su [licencia](https://developer.ebay.com/join/api-license-agreement) prohíbe usar sus datos «to suggest or model prices» |
+| SneakerPulse | [Archivos](https://sneakers-pulse.com/free-data) con licencia CC BY 4.0, sin tallas. Las ventas por talla de cada página no muestran licencia y [salen de GOAT y StockX](https://sneakers-pulse.com/methodology) a través de kicks.dev | Sin conector: no añadir ni actualizar fichas con ella hasta aclarar el permiso |
 
 ## Comparar plataformas
 
